@@ -1,0 +1,151 @@
+# ST Guitar: what it is and how it is built
+
+A guitar amp plug-in of the ST family: pedals on a board, an amp head, its cab with two microphones, an EQ and a rack of effects,
+each in its own view. Design approved by David on 2026-12-20: `docs/design/1A` to `1G` (2000 x 1273 px). The window is
+1100 x 700 like ST AG: **1 picture pixel = 0.55 window pixels**. The pictures were drawn from the sources in `docs/design/mockup`
+(run `node gtr/one13.mjs` there); their numbers are in a 1600 x 1018 frame: **1 mockup unit = 0.6875 window pixels**. Where
+the text and a picture disagree, the picture wins; where a picture and its source disagree, the picture wins.
+
+Never mention other companies, their products, presets or artwork: not in code, comments, docs, tests, names or commit messages.
+Amps, cabs and pedals have our own names; microphones are called by type and number only (`micName`, as in ST AG).
+
+## First version: what is built
+Only these, even where a picture shows more:
+- Pedals: the green **Drive** (a mid-hump overdrive). The Add pedal place offers the pedals not on the board (today: Drive, if it
+  was taken off).
+- Amp: **Tight**, a red high-gain head. The row of amps in 1B shows the amps that exist: one today, centred, no arrows.
+- Cab: **4x12 Modern**, a red closed-back straight 4x12, and per side an impulse response from a file instead.
+- Microphones: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84.
+- EQ: ST EQ's engine and display, drawn like the rest of the window.
+- Rack: Compressor, Delay, Reverb.
+- Global: Input, Gate, Doubler, Output, the meters, Bypass, Tuner, oversampling.
+
+## Rules that hold everywhere
+- Read `../st-shell/CLAUDE.md`, and for anything on screen `../st-shell/docs/DESIGN.md` ("Silk style") and `docs/COMPONENTS.md`
+  there. ST Guitar needs the shell's branch `claude/silk-redesign` (pass `-DST_SHELL_DIR=<a checkout of it>`).
+- Colours live in `Source/ui/Style.*` only, by what they are for (no hex anywhere else):
+
+  | For | Colour |
+  |---|---|
+  | lines | `#bdbac6` with per-line opacity |
+  | the Tight amp, the 4x12 Modern cab, the EQ, the notch and the global controls | red `#f2605d` |
+  | Drive | green `#4fca7f` |
+  | Compressor | orange `#f3a14b` |
+  | Delay | blue `#62a6f5` |
+  | Reverb | purple `#a873f2` |
+  | pedal board, rack rails, a side that is off, an impulse-response cab | grey (lines only, no glow) |
+  | a mic panel | the colour of the cab on its side |
+- Gestures of the family on every control: drag, Shift = fine, double-click types a value, Cmd-click (Ctrl on Windows) or
+  Alt-click resets, wheel nudges, right-click menu. Every control has a tooltip. Menus with `st::showMenu`.
+- Nothing pops: things ease with the frame's `dt` (`st::FrameClock`). Repaint only what changed. A frame of the whole window
+  stays under 10 ms at 2x.
+- Audio thread: no allocation, locks, logging or files. Chunks of at most 64 samples, always two channels (mono input is copied).
+  Anything that glides is smoothed. Works at 44.1 to 192 kHz with the same sound.
+- A part that is off gives back its input bit for bit (after a short fade) and costs next to nothing.
+- Parameter IDs, ranges and the order of choices are permanent once on main. So are the public interfaces in `Source/dsp/*.h`.
+
+## Sound
+Signal flow (`dsp/Engine.*`): **Input gain -> Gate -> pedals in board order -> amp -> cab (two mics + room) -> EQ -> Doubler
+-> rack units in rack order -> Output gain**. The pedals and the amp run oversampled (Oversampling in the footer: 1x, 2x (default),
+4x). The latency shown in the footer is what the plug-in reports. A DI guitar peaks around -12 to -6 dBFS; at the default
+settings the output is about as loud as the input.
+
+| Part | Made from | Notes |
+|---|---|---|
+| Gate | new, small | before the pedals, keyed on the input: threshold, fixed fast attack, hold, release, a little hysteresis |
+| Drive | new | input high-pass so only the mids drive the clipping, soft diode clipping in the gain loop, clean sum, tone (low-pass into a treble shelf), level. Level at noon is about unity at drive 0. |
+| Tight (amp) | new | high input (Lo = -6 dB); cascaded preamp stages (coupling high-passes, a tight high-pass before the big gain, asymmetric soft clipping, low-passes between stages), Bright = treble boost before the gain, Crunch = one stage less (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull soft clipping driven by Master, Presence (treble) and Resonance (low peak) in its feedback, a little sag. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
+| Cab and mics | new, on ST AG's `MicDesigner` / `MicConvolver` approach | each side designs one impulse response on a worker thread from cab + speaker + mic + position + distance: a magnitude curve on a log grid (speaker resonance, cone breakup, roll-off; mic response; cap = brighter, cone edge = darker; close = proximity bass for directional mics, far = less bass, more early reflections), made minimum phase, plus the arrival delay by distance (so two mics really comb when mixed, and Phase matters). Zero-latency convolution, crossfaded on change. An impulse-response file replaces cab + mic of its side (wav/aiff, resampled, at most 1 s, kept in the state so a session opens without the file). |
+| Room | shell `Reverb`, small room | fed by each mic's room send (Off at the left end), returned in stereo |
+| EQ | ST AG's port of ST EQ's `Engine` in zero latency (`Source/dsp/Eq*` there) | 8 bands, dynamics, depth, stereo placement; no profile layer |
+| Doubler | ST AG's Widen, Doubled mode | a second take at `dbl_time`, drifting a little, mono-safe |
+| Compressor | ST AG's `Dynamics` (from ST Vox's compressor), one style | threshold, ratio, attack, release, makeup, mix; gain reduction for the meter |
+| Delay | ST AG's `Space` delay, clean | time or note (sync to the host tempo), feedback, tone, mix, ping-pong |
+| Reverb | ST AG's `Space` reverb | Room, Hall, Plate; pre-delay, size, decay, damping, mix |
+| Tuner | ST AG's `Tuner` | down to 55 Hz; while open the output is muted |
+
+## Parameters (IDs permanent)
+Global: `in_gain` (-24..24 dB, 0), `gate_on` (on), `gate_thr` (-90..-20 dB, -62), `dbl_on` (off), `dbl_time` (2..30 ms, 8),
+`out_gain` (-24..24 dB, 0), `os` (choice 1x, 2x, 4x; 2x). Bypass as the shell does it.
+
+Drive: `drv_on` (on), `drv_drive` (0..10, 3.8), `drv_tone` (0..10, 6.2), `drv_level` (0..10, 7.4).
+
+Amp: `amp_model` (choice: Tight), `amp_power` (on), `amp_standby` (off), `amp_input` (choice: High, Low), `amp_gain` (0..10, 7.2),
+`amp_bright` (off), `amp_crunch` (off), `amp_low` (0..10, 5.5), `amp_mid` (0..10, 3.8), `amp_high` (0..10, 6.4),
+`amp_presence` (0..10, 5.8), `amp_resonance` (0..10, 5), `amp_master` (0..10, 4.5).
+
+Each mic side `X` = `l`, `r`: `micX_on` (on), `micX_model` (choice: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84;
+l = Dynamic 57, r = Ribbon 121), `cabX_model` (choice: 4x12 Modern), `micX_speaker` (0..3; l = 0, r = 3), `micX_pos`
+(0..1, 0 = cap centre, 1 = cone edge; l = 0.22 "Cap edge", r = 0.48 "Cone"), `micX_dist` (0..30 cm; l = 2, r = 15),
+`micX_level` (-24..12 dB; l = 0, r = -3), `micX_pan` (-100..100; l = -60, r = 60), `micX_room` (-60..0 dB, -60 = Off; l = -6,
+r = Off), `micX_phase` (off; r = on in 1C).
+
+EQ: `eq_on` and ST AG's manual band parameters with the prefix `eq_` (8 bands). Defaults: the six bands of 1F (low cut 82 Hz,
+bell 125 Hz +2.2, bell 420 Hz -3.6, bell 2.6 kHz +3.4 dynamic range -3, bell 6.3 kHz Q 3.2 -3.4, high cut 11.5 kHz).
+
+Compressor: `cmp_on`, `cmp_thr` (-60..0 dB, -18), `cmp_ratio` (1..20, 4), `cmp_attack` (0.1..100 ms, 10), `cmp_release`
+(10..1000 ms, 120), `cmp_makeup` (0..24 dB, 0), `cmp_mix` (0..100 %, 100).
+Delay: `dly_on`, `dly_time` (1..2000 ms, 380), `dly_sync` (on), `dly_note` (choice 1/32 .. 1/2 with dotted and triplet; 1/8
+dotted), `dly_fb` (0..95 %, 38), `dly_tone` (0..10, 6), `dly_mix` (0..100 %, 24), `dly_pp` (off).
+Reverb: `rev_on`, `rev_type` (choice Room, Hall, Plate; Hall), `rev_pre` (0..200 ms, 20), `rev_size` (0..10, 6), `rev_decay`
+(0.2..12 s, 2.4), `rev_damp` (0..10, 4.4), `rev_mix` (0..100 %, 20).
+
+In `apvts.state` besides the parameters (they belong to presets): `pedals` (the board, left to right: `drive`), `rack` (top to
+bottom: `comp,delay,reverb`), and per side an `IR` child (name, sample rate, samples) when a file is loaded. In `uiState`: the
+view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and five more of our own.
+
+## Window (window pixels; mockup units x 0.6875)
+- Header 0..44 and footer 668..700 as the shell draws them. Footer: Bypass, Tuner | "2x oversampling, 1.3 ms latency" (a menu
+  for the factor) | tempo.
+- **Bar** (every picture): Input meter (x 22) and the filled slider Input (x 43..160, y 85..110, label above at y 77), Gate
+  (x 176..293, switch at the right of its label), Doubler (x 807..924, switch, grey while off), Output (x 941..1057) and its
+  meter (x 1066). The sliders are ST Vox's filled sliders (value inside, fill up to it, a line along its foot; from the middle
+  for Input and Output) in the bar's red. **Notch**: the header reaches down in the middle (shoulders x 351..403 and 697..749,
+  flat bottom y 114) holding the five view icons, line drawings at y 80, 60.5 apart around x 550: Pedals, Amp, Cab, EQ,
+  Effects. The chosen one is red, glows, and has a short lit line under it. No captions.
+- **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
+  right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.
+- **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
+  Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click.
+- **Cab** (1C, 1D, 1E): the head on its cab in the middle (click the head to go to Amp); each mic drawn on its speaker, dragged
+  over the four speakers to set speaker and position, with its L / R tag. A panel each side, in its cab's colour: the mic menu
+  (models, then "Impulse response...") joined to its power button (drawn like the menu, never lit), the cab menu, four knobs like
+  the amp's (Position, Distance, Level, Pan: value, then the engraved caption; their scale lit up to the value), Room send as a
+  filled slider in the same lines that reads Off at the left, Phase. A side that is off is faded, without glow, and its mic on
+  the cab fades too. When the two sides use different cabs (today: one side an impulse response), the cab is split down the
+  middle by a wavy line and each half takes its side's cab colour (1D).
+- **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
+  lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
+  along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures.
+- **Effects** (1G): the units on grey rails; drag a unit by its ears; right-click to take it off; the dashed place below adds a
+  missing one. Compressor: gain reduction needle; Delay: the time and its note in the window, Sync and Ping-pong switches;
+  Reverb: Room / Hall / Plate lamps to click.
+
+## Drawing (how the line art is made)
+- Hardware is drawn in thin lines: each line in grey with its own opacity, plus the same lines in the part's colour at
+  opacity `0.55 x level`, where level follows the part's output (smoothed, about 0.7 at a normal level; 0 = grey). Lit things
+  (on, the value, the chosen) are the colour mixed a little toward white, with a blurred copy under them. Outlines get a soft halo
+  in the colour (5 px wide, blurred 8 px, opacity `0.26 x level`).
+- The swirling lines are contour fields: a distance field from the outline inwards combined (smooth minimum) with the features to
+  flow round (knobs, windows, text), cut by marching squares and smoothed. See `contours`, `sdRR`, `sdC` in
+  `mockup/gtr/amp3.mjs`, `stack` in `amp5.mjs`, `field` in `hw.mjs`, `side` in `ui10.mjs`.
+- Make the fields and paths once per size (message thread or a worker), draw them into cached images (grey layer, colour layer,
+  lit layer), and at frame time only composite those with the level's opacity. Never rebuild a field per frame.
+
+## Who owns what
+`Source/Params.*`, `Source/PluginProcessor.*`, `Source/dsp/Settings.h`, `Source/dsp/Engine.*`, `Source/ui/Style.*`,
+`Source/ui/ViewState.h`, `Source/ui/Editor.*`, `Source/ui/Bar.*` and `Source/art/*` (the line kit) belong to the foundation.
+After it, each branch owns its own files and touches the others' only through their headers:
+
+| Branch | Files |
+|---|---|
+| `build/amp` | `dsp/Drive.*`, `dsp/Amp.*`, `tests/AmpTests.cpp` |
+| `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
+| `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
+| `build/amp-view` | `ui/AmpArt.*`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
+| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/EqView.*` (+ its parts), `tests/ViewTests.cpp` |
+
+## Verify
+`StGuitarPluginTests [--list] [--only a,b]` runs every suite in `tests/`; `--snapshot <dir>` renders the window in each view and
+state at 2x: look at them next to `docs/design`. `auval -v aufx Stgr StAu`. Plug-in code `Stgr`, bundle id
+`com.staudio.stguitar`: permanent.
