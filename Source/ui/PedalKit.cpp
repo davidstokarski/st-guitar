@@ -154,6 +154,49 @@ void InkText::paint (juce::Graphics& g, float level)
 }
 
 //==============================================================================
+void LevelComposite::paint (juce::Graphics& g, juce::Rectangle<int> a, float level, const Draw& draw)
+{
+    const float s = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (a.isEmpty()) return;
+    if (std::abs (s - scale) > 0.001f || a != area)
+    {
+        scale = s;
+        area = a;
+        const int w = juce::jmax (1, (int) std::ceil ((float) a.getWidth() * s)), h = juce::jmax (1, (int) std::ceil ((float) a.getHeight() * s));
+        auto render = [&] (float l)
+        {
+            juce::Image image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+            juce::Graphics gi (image);
+            gi.addTransform (juce::AffineTransform::translation ((float) -a.getX(), (float) -a.getY()).scaled (s));
+            draw (gi, l);
+            return image;
+        };
+        zero = render (0.0f);
+        one = render (1.0f);
+        mixed = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        mixedAt = -1;
+    }
+    const int at = juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 256.0f);
+    if (at != mixedAt)
+    {
+        mixedAt = at;
+        const juce::Image::BitmapData z (zero, juce::Image::BitmapData::readOnly), o (one, juce::Image::BitmapData::readOnly),
+                                      m (mixed, juce::Image::BitmapData::writeOnly);
+        const int n = m.width * m.pixelStride;
+        for (int y = 0; y < m.height; ++y)
+        {
+            const auto* p0 = z.getLinePointer (y);
+            const auto* p1 = o.getLinePointer (y);
+            auto* d = m.getLinePointer (y);
+            // premultiplied pixels mixed between two premultiplied pixels stay valid
+            for (int i = 0; i < n; ++i)
+                d[i] = (juce::uint8) (p0[i] + ((((int) p1[i] - (int) p0[i]) * at) >> 8));
+        }
+    }
+    g.drawImageTransformed (mixed, juce::AffineTransform::scale (1.0f / scale).translated ((float) a.getX(), (float) a.getY()));
+}
+
+//==============================================================================
 void paintLampLight (juce::Graphics& g, juce::Point<float> c, float r, juce::Colour colour, float amount, float level)
 {
     if (amount <= 0.002f) return;
@@ -342,6 +385,7 @@ void Hardware::finish()
     setSize ((int) std::ceil (artBounds.getWidth() * u), (int) std::ceil (artBounds.getHeight() * u));
     body.setTransform (mapping);
     ink.setTransform (mapping);
+    composite.invalidate();
     for (auto& c : controls) { c->place(); c->rebuild(); }
 }
 
@@ -357,8 +401,22 @@ void Hardware::paint (juce::Graphics& g)
 {
     paintedGlow = glow();
     paintedOn = onAmount.current;
-    body.paint (g, paintedGlow, 0.35f + 0.65f * paintedOn);
-    ink.paint (g, paintedGlow);
+    const float lit = 0.35f + 0.65f * paintedOn;
+    if (juce::exactlyEqual (onAmount.current, onAmount.target))
+    {
+        // the switch rests: one image for any level
+        if (! juce::exactlyEqual (lit, compositeLit)) { composite.invalidate(); compositeLit = lit; }
+        composite.paint (g, getLocalBounds(), paintedGlow, [this, lit] (juce::Graphics& gi, float l)
+        {
+            body.paint (gi, l, lit);
+            ink.paint (gi, l);
+        });
+    }
+    else
+    {
+        body.paint (g, paintedGlow, lit);
+        ink.paint (g, paintedGlow);
+    }
     paintLive (g);
 }
 

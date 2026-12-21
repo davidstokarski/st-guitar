@@ -69,6 +69,26 @@ private:
     void build();
 };
 
+/** A drawing whose look follows a level (LineArt's colour layer, lettering's ink): drawn once at level 0 and once at 1, then
+    any level is one pass over the pixels mixing the two and one image to draw, instead of a stack of images every frame.
+    (Exact for the layers; where coloured ink crosses a glowing line the true mix is slightly curved: under 2 % there.) */
+class LevelComposite
+{
+public:
+    using Draw = std::function<void (juce::Graphics&, float level)>;    // draws in the component's coordinates
+    /** Drops the pictures (the drawing or what it is drawn with changed). */
+    void invalidate() noexcept { scale = 0.0f; }
+    /** Draws `area` (component coordinates) as it looks at `level`, drawing the two pictures first when needed. */
+    void paint (juce::Graphics&, juce::Rectangle<int> area, float level, const Draw&);
+    bool isReady() const noexcept { return scale > 0.0f; }
+
+private:
+    juce::Image zero, one, mixed;
+    float scale = 0.0f;
+    int mixedAt = -1;
+    juce::Rectangle<int> area;
+};
+
 /** A lamp's light (hwKit's led when it is on): a soft radial glow and the lit jewel. `amount` eases it in and out. */
 void paintLampLight (juce::Graphics&, juce::Point<float> centre, float r, juce::Colour, float amount, float level);
 
@@ -174,8 +194,9 @@ protected:
     juce::AffineTransform mapping;
     juce::Rectangle<float> artBounds;
     std::atomic<float>* switchValue = nullptr;
-    float level = 0.0f, paintedGlow = -1.0f, paintedOn = -1.0f;
+    float level = 0.0f, paintedGlow = -1.0f, paintedOn = -1.0f, compositeLit = -1.0f;
     st::Animated onAmount;
+    LevelComposite composite;                     // the body and its lettering at any level, while the switch rests
 };
 
 } // namespace stg
