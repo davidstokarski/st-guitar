@@ -71,7 +71,7 @@ namespace
     test::Shot twoSides ("1D_cab_two_sides", [] (StGuitarProcessor& p) { test::showView (p, View::cab); loadTestImpulseResponse (p, 1); });
     test::Shot micOff ("1E_cab_mic_off", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::mic (1, "on"), 0.0f); });
     // dragging the left mic over the lower left speaker (its rim lit), the right mic under the mouse
-    test::Shot dragging ("3C_cab_dragging_mic", [] (StGuitarProcessor& p) { test::showView (p, View::cab); }, [] (StGuitarEditor& e)
+    test::Shot dragging ("4A_cab_dragging_mic", [] (StGuitarProcessor& p) { test::showView (p, View::cab); }, [] (StGuitarEditor& e)
     {
         auto& cab = dynamic_cast<CabView&> (e.getViewComponent (View::cab));
         auto& h = cab.getMicHandle (0);
@@ -82,7 +82,7 @@ namespace
         r.mouseEnter (mouse (r, r.getLocalBounds().getCentre().toFloat()));
     });
     // the amp on standby (lamps out), the guitar in the Low input, Bright and Crunch on, other values
-    test::Shot standby ("3D_amp_standby_low", [] (StGuitarProcessor& p)
+    test::Shot standby ("4B_amp_standby_low", [] (StGuitarProcessor& p)
     {
         test::showView (p, View::amp);
         test::set (p, ids::ampStandby, 1.0f);
@@ -93,7 +93,7 @@ namespace
         test::set (p, ids::ampMaster, 0.0f);
     });
     // the right side's room send on and phase off, the left mic in the middle of the cap: the panels' other states
-    test::Shot panelStates ("3E_cab_panel_states", [] (StGuitarProcessor& p)
+    test::Shot panelStates ("4C_cab_panel_states", [] (StGuitarProcessor& p)
     {
         test::showView (p, View::cab);
         test::set (p, ids::mic (1, "room"), -18.0f);
