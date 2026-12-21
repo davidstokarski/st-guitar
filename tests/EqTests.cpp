@@ -493,6 +493,31 @@ static test::Suite eqSpectralPlugin ("eq: a spectral band re-times the plug-in",
     test::check (p->getEngine().eq.isSpectral() && with > before && with - before == p->getEngine().eq.latencySamples(), "the spectral stage's latency is reported: "
                  + juce::String (before) + " -> " + juce::String (with));
     test::runGuitar (*p, 20);
+
+    // an impulse comes out at the reported latency (Init: nothing else moves the peak; the spectral band at rest)
+    auto q = test::prepared();
+    q->presets.loadPreset (0);
+    test::set (*q, ids::band (0, "used"), 1.0f);
+    test::set (*q, ids::band (0, "shape"), (float) Shape::bell);
+    test::set (*q, ids::band (0, "gain"), 0.0f);
+    test::set (*q, ids::band (0, "dyn_range"), -6.0f);
+    test::set (*q, ids::band (0, "dyn_auto"), 0.0f);
+    test::set (*q, ids::band (0, "dyn_thresh"), 0.0f);
+    test::set (*q, ids::band (0, "dyn_spectral"), 1.0f);
+    q->applyPendingChanges();
+    const int reported = q->getLatencySamples();
+    juce::AudioBuffer<float> silent (2, 512), b (2, 8192);
+    juce::MidiBuffer midi;
+    for (int k = 0; k < 40; ++k) { silent.clear(); q->processBlock (silent, midi); }
+    b.clear();
+    b.setSample (0, 100, 1.0f);
+    b.setSample (1, 100, 1.0f);
+    q->processBlock (b, midi);
+    int at = 0;
+    for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > std::abs (b.getSample (0, at))) at = i;
+    std::cout << "  with a spectral band the plug-in reports " << reported << " samples; an impulse comes out " << at - 100 << " samples later" << std::endl;
+    test::check (reported > 0 && std::abs (at - 100 - reported) <= 1, "the latency is not what is reported");
+
     test::set (*p, ids::band (3, "dyn_spectral"), 0.0f);
     p->applyPendingChanges();
     test::check (! p->getEngine().eq.isSpectral() && p->getLatencySamples() == before, "and taken back");
