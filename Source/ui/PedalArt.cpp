@@ -98,10 +98,11 @@ void PedalUnit::build()
         const float captionY = y + kr * 1.6f + 16.0f;
         engrave (x, captionY, k.caption, 9.5f);
         auto area = juce::Rectangle<float> (2.9f * kr, 2.9f * kr).withCentre ({ x, y + 0.1f * kr });
-        area = area.getUnion ({ x - kr * 1.2f, captionY - 10.0f, kr * 2.4f, 14.0f });
+        const float capW = juce::GlyphArrangement::getStringWidth (hw::engraved (9.5f), hw::upper (k.caption));
+        area = area.getUnion ({ x - juce::jmax (kr * 1.2f, capW * 0.5f + 8.0f), captionY - 12.0f, juce::jmax (kr * 2.4f, capW + 16.0f), 17.0f });
         auto& c = addControl (*k.id, HardwareControl::Kind::knob, area, k.tooltip);
         c.drawValue = [kx = x, ky = y, kkr = kr] (art::LineArt& la, float v) { hw::knob (la, kx, ky, kkr, v); };
-        c.showValueAt ({ x, captionY }, 9.5f);
+        c.showValueAt ({ x, captionY }, 9.5f, capW);
         c.entryArea = { x - 32.0f, captionY - 12.0f, 64.0f, 16.0f };
         feats.push_back (art::Feature::circle ({ x, y + 4.0f }, kr * 1.62f));
     }

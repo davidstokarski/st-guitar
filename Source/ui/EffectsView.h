@@ -48,6 +48,7 @@ private:
     std::array<st::Animated, (size_t) numUnits> glide, presence;
     std::array<float, (size_t) numUnits> lastTop {};
     AddPlace addPlace;
+    LiftShadow shadow;
     st::Animated placeGlide;
     RackOrder order;
     RackId lifted = RackId::count;

@@ -118,7 +118,7 @@ public:
     /** The plain value (for tests and the views). */
     float getValue01() const noexcept { return normValue; }
     /** Shows the value in place of the caption (its baseline, art units) while the control is touched. */
-    void showValueAt (juce::Point<float> artBaseline, float size);
+    void showValueAt (juce::Point<float> artBaseline, float size, float coverWidth = 0.0f);
     /** Draw again with a new mapping (the hardware was built for another scale). */
     void place();
     void rebuild();
@@ -139,7 +139,7 @@ private:
     art::LineArt art;
     bool dragging = false, showsValue = false;
     juce::Point<float> valueAt;
-    float valueSize = 9.0f;
+    float valueSize = 9.0f, valueCover = 0.0f;
     float position = 0.0f;
     juce::Point<float> last;
     void valueChanged() override;
@@ -197,6 +197,27 @@ protected:
     float level = 0.0f, paintedGlow = -1.0f, paintedOn = -1.0f, compositeLit = -1.0f;
     st::Animated onAmount;
     LevelComposite composite;                     // the body and its lettering at any level, while the switch rests
+};
+
+//==============================================================================
+/** The soft shadow under a pedal or a unit that is lifted to be moved: just behind it, eased in when it is picked up and out
+    when it is let go. */
+class LiftShadow : public juce::Component
+{
+public:
+    LiftShadow();
+    /** Follows `h` (its body: `artBody`, art units), shown while `lifted`. Call after moving it. */
+    void follow (Hardware& h, juce::Rectangle<float> artBody, bool lifted);
+    /** Eases; true while it is to be seen. */
+    bool tick (double dt);
+    bool isFor (const Hardware* h) const noexcept { return h == target; }
+    void paint (juce::Graphics&) override;
+
+private:
+    const Hardware* target = nullptr;
+    st::Animated amount;
+    juce::Rectangle<int> body;                       // local
+    float painted = -1.0f;
 };
 
 } // namespace stg

@@ -76,6 +76,7 @@ private:
     std::array<st::Animated, (size_t) numPedals> glide, presence;
     std::array<float, (size_t) numPedals> lastLeft {};      // where a pedal was last (it fades out there when taken off)
     AddPlace addPlace;
+    LiftShadow shadow;
     st::Animated placeGlide;
     BoardOrder order;
     PedalId lifted = PedalId::count;

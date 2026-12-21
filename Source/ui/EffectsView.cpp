@@ -26,6 +26,7 @@ EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
     }
     addPlace.onClick = [this] { st::showMenu (addMenu(), &addPlace, {}, true); };
     addAndMakeVisible (addPlace);
+    addChildComponent (shadow);
     arrange (proc.getRack(), false);
 }
 
@@ -95,6 +96,7 @@ void EffectsView::layoutUnits()
         const float out = id == lifted ? 4.0f : 0.0f;
         const auto origin = juce::Point<float> (rackX - out, top).transformedBy (fromMockup()) - unit.originInLocal();
         unit.setTopLeftPosition (juce::roundToInt (origin.x), juce::roundToInt (origin.y));
+        shadow.follow (unit, { 0.0f, 0.0f, RackUnit::width, RackUnit::height }, id == lifted);
     }
     addPlace.place ({ rackX, placeTop (order) + placeGlide.current, rackW, placeH }, fromMockup());
 }
@@ -233,6 +235,7 @@ void EffectsView::tick (double dt)
     if (moves) layoutUnits();
     for (auto& unit : units)
         if (unit->isVisible()) unit->tick (dt);
+    shadow.tick (dt);
     addPlace.tick (dt);
 }
 

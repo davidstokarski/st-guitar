@@ -148,10 +148,11 @@ void RackUnit::build()
     {
         const float capY = ky + 42.0f;
         auto area = juce::Rectangle<float> (2.9f * 19.0f, 2.9f * 19.0f).withCentre ({ x, ky - 6.0f + 1.9f });
-        area = area.getUnion ({ x - 30.0f, capY - 10.0f, 60.0f, 14.0f });
+        const float capW = juce::GlyphArrangement::getStringWidth (hw::engraved (8.5f), hw::upper (k.caption));
+        area = area.getUnion ({ x - juce::jmax (30.0f, capW * 0.5f + 8.0f), capY - 12.0f, juce::jmax (60.0f, capW + 16.0f), 17.0f });
         auto& c = addControl (id, HardwareControl::Kind::knob, area, k.tooltip);
         c.drawValue = [x, ky] (art::LineArt& la, float v) { hw::knob (la, x, ky - 6.0f, 19.0f, v); };
-        c.showValueAt ({ x, capY }, 8.5f);
+        c.showValueAt ({ x, capY }, 8.5f, capW);
         c.entryArea = { x - 32.0f, capY - 12.0f, 64.0f, 16.0f };
         return &c;
     };

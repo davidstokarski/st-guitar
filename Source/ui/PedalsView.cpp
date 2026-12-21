@@ -86,6 +86,7 @@ PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
     }
     addPlace.onClick = [this] { st::showMenu (addMenu(), &addPlace, {}, true); };
     addAndMakeVisible (addPlace);
+    addChildComponent (shadow);
     arrange (proc.getBoard(), false);
 }
 
@@ -186,6 +187,7 @@ void PedalsView::layoutPedals()
         const float rise = id == lifted ? 6.0f : 0.0f;
         const auto origin = juce::Point<float> (left, pedalTop - rise).transformedBy (fromMockup()) - pedal.originInLocal();
         pedal.setTopLeftPosition (juce::roundToInt (origin.x), juce::roundToInt (origin.y));
+        shadow.follow (pedal, { 0.0f, 0.0f, PedalUnit::width, PedalUnit::height + PedalUnit::front }, id == lifted);
     }
     addPlace.place ({ placeLeft (order) + placeGlide.current, pedalTop + placeDrop, placeW, placeH }, fromMockup());
 }
@@ -326,6 +328,7 @@ void PedalsView::tick (double dt)
     if (moves) layoutPedals();
     for (auto& p : pedals)
         if (p->isVisible()) p->tick (dt);
+    shadow.tick (dt);
     addPlace.tick (dt);
 }
 

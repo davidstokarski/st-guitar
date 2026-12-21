@@ -254,7 +254,8 @@ void HardwareControl::paint (juce::Graphics& g)
         const float u = std::sqrt (std::abs (toHere.getDeterminant()));
         const auto f = art::font (valueSize * u, st::fonts::Weight::semibold);
         const auto text = withMinus (param.getText (normValue, 32));
-        const float w = juce::GlyphArrangement::getStringWidth (f, text) + 12.0f * u;
+        // wide enough to cover the caption under it
+        const float w = juce::jmax (juce::GlyphArrangement::getStringWidth (f, text) + 12.0f * u, (valueCover + 10.0f) * u);
         const auto box = juce::Rectangle<float> (w, valueSize * 1.9f * u).withCentre ({ at.x, at.y - valueSize * 0.36f * u });
         g.setColour (style::hardwareFace());
         g.fillRoundedRectangle (box, box.getHeight() * 0.5f);
@@ -265,11 +266,12 @@ void HardwareControl::paint (juce::Graphics& g)
     }
 }
 
-void HardwareControl::showValueAt (juce::Point<float> artBaseline, float size)
+void HardwareControl::showValueAt (juce::Point<float> artBaseline, float size, float coverWidth)
 {
     showsValue = true;
     valueAt = artBaseline;
     valueSize = size;
+    valueCover = coverWidth;
 }
 
 void HardwareControl::mouseEnter (const juce::MouseEvent&) { repaint(); }
@@ -418,6 +420,48 @@ void Hardware::paint (juce::Graphics& g)
         ink.paint (g, paintedGlow);
     }
     paintLive (g);
+}
+
+//==============================================================================
+LiftShadow::LiftShadow()
+{
+    setInterceptsMouseClicks (false, false);
+    setVisible (false);
+}
+
+void LiftShadow::follow (Hardware& h, juce::Rectangle<float> artBody, bool lifted)
+{
+    if (lifted && target != &h)
+    {
+        target = &h;
+        amount.snap (0.0f);
+    }
+    if (target != &h) return;
+    amount.setTarget (lifted ? 1.0f : 0.0f);
+    const auto b = artBody.transformedBy (h.toLocal()).translated ((float) h.getX(), (float) h.getY()).getSmallestIntegerContainer();
+    const int spread = 30;
+    setBounds (b.expanded (spread).translated (0, 6));
+    body = b.translated (-getX(), -getY());
+    if (lifted && ! isVisible())
+    {
+        setVisible (true);
+        toBehind (&h);
+    }
+}
+
+bool LiftShadow::tick (double dt)
+{
+    if (target == nullptr) return false;
+    amount.tick (dt, 12.0f);
+    if (amount.current < 0.002f && amount.target <= 0.0f) { setVisible (false); target = nullptr; return false; }
+    if (std::abs (amount.current - painted) > 0.01f) repaint();
+    return true;
+}
+
+void LiftShadow::paint (juce::Graphics& g)
+{
+    painted = amount.current;
+    juce::DropShadow (style::shadow().withMultipliedAlpha (0.7f * amount.current), 32, { 0, 6 }).drawForRectangle (g, body.expanded (6));
 }
 
 } // namespace stg

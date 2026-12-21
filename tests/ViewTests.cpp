@@ -251,6 +251,25 @@ static test::Suite rackDrag ("views: dragging a unit by its ears reorders the ra
     w.frames (60);
     test::check (toText (p.getRack()) == "comp,delay,reverb" && toText (fx.getShownOrder()) == "comp,delay,reverb", "undo puts the order back");
 
+    // a lifted unit casts a shadow, which goes when it is let go
+    auto findShadow = [&fx]() -> LiftShadow*
+    {
+        for (auto* c : fx.getChildren()) if (auto* sh = dynamic_cast<LiftShadow*> (c)) return sh;
+        return nullptr;
+    };
+    {
+        auto* sh = findShadow();
+        const float y0 = (float) fx.getUnit (RackId::delay).getBounds().getCentreY();
+        fx.lift (RackId::delay, y0);
+        w.frames (30);
+        const auto& kids = fx.getChildren();
+        test::check (sh != nullptr && sh->isVisible() && sh->isFor (&fx.getUnit (RackId::delay))
+                     && kids.indexOf (sh) == kids.indexOf (&fx.getUnit (RackId::delay)) - 1, "a lifted unit casts a shadow, just behind it");
+        fx.cancelDrag();
+        w.frames (60);
+        test::check (sh != nullptr && ! sh->isVisible(), "and it goes when the unit is let go");
+    }
+
     // the view's own calls, down by one place
     const float y = (float) fx.getUnit (RackId::comp).getBounds().getCentreY();
     fx.lift (RackId::comp, y);
@@ -420,6 +439,29 @@ namespace
     }
     test::Shot tunerOpen ("3F_tuner_open", [] (StGuitarProcessor& p) { test::showView (p, View::amp); p.getEngine().tunerOpen.store (true); },
                           [] (StGuitarEditor& e) { if (auto* t = findTuner (e)) t->hold ({ 40, -12.0f }); });
+    test::Shot dragging ("3H_effects_dragging_reverb_up", [] (StGuitarProcessor& p) { test::showView (p, View::effects); }, [] (StGuitarEditor& e)
+    {
+        auto& fx = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        const float y = (float) fx.getUnit (RackId::reverb).getBounds().getCentreY();
+        fx.lift (RackId::reverb, y);
+        fx.dragTo (y - 1.4f * EffectsView::pitch * art::kMockupUnit);
+    });
+    test::Shot turning ("3I_pedal_knob_turning", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); }, [] (StGuitarEditor& e)
+    {
+        auto& board = dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals));
+        if (auto* k = board.getPedal (PedalId::drive).findControl (ids::driveDrive))
+        {
+            const auto at = k->getLocalBounds().getCentre().toFloat();
+            k->mouseDown (mouse (*k, at));
+            k->mouseDrag (mouse (*k, at.translated (0.0f, -20.0f), juce::ModifierKeys::leftButtonModifier, at, true));
+        }
+    });
+    test::Shot typing ("3J_rack_value_entry", [] (StGuitarProcessor& p) { test::showView (p, View::effects); }, [] (StGuitarEditor& e)
+    {
+        auto& fx = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        if (auto* k = fx.getUnit (RackId::delay).findControl (ids::delayFeedback))
+            k->mouseDoubleClick (mouse (*k, k->getLocalBounds().getCentre().toFloat()));
+    });
     test::Shot tunerInTune ("3G_tuner_in_tune", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.getEngine().tunerOpen.store (true); },
                             [] (StGuitarEditor& e) { if (auto* t = findTuner (e)) t->hold ({ 45, 1.0f }); });
 }
