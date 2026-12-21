@@ -40,6 +40,69 @@ namespace
 
     float scaleOf (const juce::AffineTransform& t) { return std::sqrt (std::abs (t.getDeterminant())); }
 
+    /** dst = src x q / 255 (premultiplied, so every channel), where `used` says src has something (all if empty). */
+    void scaled (juce::Image& dst, const juce::Image& src, const juce::RectangleList<int>& used, int q)
+    {
+        if (! dst.isValid() || dst.getBounds() != src.getBounds())
+            dst = juce::Image (juce::Image::ARGB, src.getWidth(), src.getHeight(), true);
+        const juce::Image::BitmapData s (src, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData d (dst, juce::Image::BitmapData::writeOnly);
+        if (s.pixelStride != 4 || d.pixelStride != 4) return;
+        const auto k = (juce::uint32) (q * 257);
+        auto run = [&] (const juce::Rectangle<int>& r)
+        {
+            for (int y = r.getY(); y < r.getBottom(); ++y)
+            {
+                const auto* a = s.getPixelPointer (r.getX(), y);
+                auto* b = d.getPixelPointer (r.getX(), y);
+                for (int i = 0, n = r.getWidth() * 4; i < n; ++i) b[i] = (juce::uint8) (((juce::uint32) a[i] * k + 32768u) >> 16);
+            }
+        };
+        if (used.isEmpty()) run (src.getBounds());
+        else for (auto& r : used) run (r.getIntersection (src.getBounds()));
+    }
+
+    /** The tiles of an image that are not empty, merged along rows; empty if most of it is used (it is then drawn whole). */
+    juce::RectangleList<int> usedTiles (const juce::Image& img)
+    {
+        juce::RectangleList<int> used;
+        if (! img.isValid()) return used;
+        constexpr int tile = 16;
+        const juce::Image::BitmapData d (img, juce::Image::BitmapData::readOnly);
+        if (d.pixelFormat != juce::Image::ARGB) return used;
+        int area = 0;
+        for (int ty = 0; ty < d.height; ty += tile)
+        {
+            const int th = juce::jmin (tile, d.height - ty);
+            int runStart = -1;
+            for (int tx = 0; tx <= d.width; tx += tile)
+            {
+                bool any = false;
+                if (tx < d.width)
+                {
+                    const int tw = juce::jmin (tile, d.width - tx);
+                    for (int y = ty; y < ty + th && ! any; ++y)
+                    {
+                        const auto* row = d.getLinePointer (y) + tx * d.pixelStride;
+                        for (int x = 0; x < tw; ++x)
+                            if (reinterpret_cast<const juce::PixelARGB*> (row + x * d.pixelStride)->getAlpha() != 0) { any = true; break; }
+                    }
+                }
+                if (any && runStart < 0) runStart = tx;
+                if (! any && runStart >= 0)
+                {
+                    const int w = juce::jmin (tx, d.width) - runStart;
+                    used.addWithoutMerging ({ runStart, ty, w, th });
+                    area += w * th;
+                    runStart = -1;
+                }
+            }
+        }
+        if (area > (d.width * d.height * 17) / 20) return {};
+        if (used.isEmpty()) used.addWithoutMerging ({ 0, 0, 0, 0 });       // nothing at all
+        return used;
+    }
+
     /** Multiplies a premultiplied ARGB image by a mask's alpha (same size). */
     void applyMask (juce::Image& img, const juce::Image& m)
     {
@@ -199,12 +262,15 @@ void LineArt::setMask (Mask m)
     release();
 }
 
-bool LineArt::isRenderedFor (float pixelScale) const noexcept { return images.base.isValid() && std::abs (images.scale - pixelScale) < 0.001f; }
+bool LineArt::isRenderedFor (float pixelScale) const noexcept
+{
+    return images.shown.isValid() && (images.layers || ! keepLayers) && std::abs (images.scale - pixelScale) < 0.001f;
+}
 
 size_t LineArt::imageBytes() const noexcept
 {
     size_t total = 0;
-    for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over })
+    for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over, &images.shown, &images.added })
         if (i->isValid()) total += (size_t) i->getWidth() * (size_t) i->getHeight() * 4;
     return total;
 }
@@ -337,11 +403,65 @@ void LineArt::render (float pixelScale)
         mask (m, juce::AffineTransform::translation ((float) -images.area.getX(), (float) -images.area.getY()).scaled (pixelScale));
         for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over }) applyMask (*i, m);
     }
+    combine();
+}
+
+void LineArt::combine()
+{
+    // over = lit, then what is on top; shown = base, then over
+    juce::Image over;
+    if (images.lit.isValid() || images.over.isValid())
+    {
+        over = newImage();
+        juce::Graphics g (over);
+        if (images.lit.isValid()) g.drawImageAt (images.lit, 0, 0);
+        if (images.over.isValid()) g.drawImageAt (images.over, 0, 0);
+    }
+    images.shown = images.base.createCopy();
+    if (over.isValid())
+    {
+        juce::Graphics g (images.shown);
+        g.drawImageAt (over, 0, 0);
+    }
+    // added = (1 - over's alpha) x colour + colour's alpha x over, the colour layer at its full 0.55. Painted at the level over
+    // `shown` it gives what painting the colour layer at 0.55 x level between the base and what is over it gives.
+    images.added = {};
+    if (images.tinted.isValid())
+    {
+        images.added = newImage();
+        const juce::Image::BitmapData t (images.tinted, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData a (images.added, juce::Image::BitmapData::writeOnly);
+        std::unique_ptr<juce::Image::BitmapData> o;
+        if (over.isValid()) o = std::make_unique<juce::Image::BitmapData> (over, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < a.height; ++y)
+            for (int x = 0; x < a.width; ++x)
+            {
+                const auto* tp = reinterpret_cast<const juce::PixelARGB*> (t.getPixelPointer (x, y));
+                auto* ap = reinterpret_cast<juce::PixelARGB*> (a.getPixelPointer (x, y));
+                const int ta = (tp->getAlpha() * 141 + 128) >> 8;                          // x 0.55
+                if (ta == 0) { ap->setARGB (0, 0, 0, 0); continue; }
+                const int tr = (tp->getRed() * 141 + 128) >> 8, tg = (tp->getGreen() * 141 + 128) >> 8, tb = (tp->getBlue() * 141 + 128) >> 8;
+                if (o == nullptr) { ap->setARGB ((juce::uint8) ta, (juce::uint8) tr, (juce::uint8) tg, (juce::uint8) tb); continue; }
+                const auto* op = reinterpret_cast<const juce::PixelARGB*> (o->getPixelPointer (x, y));
+                const int oa = op->getAlpha(), keep = 255 - oa;
+                auto mix = [&] (int tc, int oc) { return (juce::uint8) juce::jmin (ta, (keep * tc + ta * oc + 127) / 255); };
+                ap->setARGB ((juce::uint8) ta, mix (tr, op->getRed()), mix (tg, op->getGreen()), mix (tb, op->getBlue()));
+            }
+    }
+    images.usedAdded = usedTiles (images.added);
+    images.layers = keepLayers;
+    if (! keepLayers) images.base = images.tinted = images.lit = images.over = {};
 }
 
 void LineArt::paint (juce::Graphics& g, float level, float litAmount)
 {
     if (ops.empty()) return;
+    const bool combined = litAmount >= 0.999f;
+    if (! combined && ! keepLayers)
+    {
+        keepLayers = true;                        // the four layers are needed from now on
+        images = {};
+    }
     render (juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor()));
     const auto place = juce::AffineTransform::scale (1.0f / images.scale).translated ((float) images.area.getX(), (float) images.area.getY());
     auto put = [&] (const juce::Image& i, float opacity)
@@ -350,10 +470,30 @@ void LineArt::paint (juce::Graphics& g, float level, float litAmount)
         g.setOpacity (juce::jmin (1.0f, opacity));
         g.drawImageTransformed (i, place);
     };
-    put (images.base, 1.0f);
-    put (images.tinted, 0.55f * juce::jlimit (0.0f, 1.0f, level));
-    put (images.lit, litAmount);
-    put (images.over, 1.0f);
+    if (combined)
+    {
+        put (images.shown, 1.0f);
+        // the colour at the level: a copy of it multiplied by the level, drawn at full opacity (drawing at an opacity
+        // below 1 is many times slower on macOS), made again only when the level changes
+        const int q = juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 255.0f);
+        if (q >= 255) put (images.added, 1.0f);
+        else if (q > 0 && images.added.isValid())
+        {
+            if (q != images.addedLevel || ! images.addedAtLevel.isValid())
+            {
+                scaled (images.addedAtLevel, images.added, images.usedAdded, q);
+                images.addedLevel = q;
+            }
+            put (images.addedAtLevel, 1.0f);
+        }
+    }
+    else
+    {
+        put (images.base, 1.0f);
+        put (images.tinted, 0.55f * juce::jlimit (0.0f, 1.0f, level));
+        put (images.lit, litAmount);
+        put (images.over, 1.0f);
+    }
     g.setOpacity (1.0f);
 }
 

@@ -275,7 +275,7 @@ void MicPanel::refresh()
     rebuild (cab, stamp + cabText + (ir ? "r" : ""), [&] (LineArt& a)
     {
         const auto cf = font (13.5f);
-        const float gap = juce::GlyphArrangement::getStringWidth (cf, "Cab  ");
+        const float gap = juce::GlyphArrangement::getStringWidth (cf, "Cab ");
         a.text ("Cab", X + 2.0f, y + 92.0f, cf, ir ? style::textFaint() : style::textDim());
         a.text (cabText, X + 2.0f + gap, y + 92.0f, cf, ir ? style::textFaint() : style::text());
         a.line (chevron (X + W - 8.0f, y + 87.0f), ir ? 0.4f : 0.7f);

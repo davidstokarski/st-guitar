@@ -106,8 +106,18 @@ private:
     {
         float scale = 0.0f;
         juce::Rectangle<int> area;                // component pixels the images cover
-        juce::Image base, tinted, lit, over;
+        juce::Image base, tinted, lit, over;        // the layers, kept only while something is lit at less than 1
+        /** What shows at level 0 (base, lit, over) and what the colour adds over it (painted at the level): the four layers'
+            result over any background, in two images. */
+        juce::Image shown, added;
+        juce::RectangleList<int> usedAdded;       // the parts of `added` (image pixels) with something in them (empty: all)
+        bool layers = false;                      // the four layers are there
+        /** `added` already multiplied by the last level painted (images are drawn far faster at full opacity). */
+        juce::Image addedAtLevel;
+        int addedLevel = -1;                      // 0..255
     } images;
+    bool keepLayers = false;                      // paint has been asked for a lit amount below 1
+    void combine();
 
     juce::Rectangle<float> opBounds (const Op&) const;
     juce::Image newImage() const;
