@@ -64,7 +64,9 @@ namespace
 void registerFactoryPresets (st::PresetManager& p)
 {
     // The approved pictures: the defaults, with the right mic's phase turned round.
-    p.addFactoryPreset ("Heavy Rhythm", "Rhythm", { { ids::mic (1, "phase"), 1.0f } }, chain ("drive", "comp,delay,reverb"));
+    p.addFactoryPreset ("Heavy Rhythm", "Rhythm",
+        Values { { ids::mic (1, "phase"), 1.0f }, { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } },   // 24 dB/oct cuts, as pictured
+        chain ("drive", "comp,delay,reverb"));
 
     // Tighter and doubled: a harder gate, the drive as a clean boost, the second take wide.
     p.addFactoryPreset ("Tight Doubled", "Rhythm",
