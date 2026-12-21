@@ -220,6 +220,16 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
 {
     jassert (n <= kMaxChunk);
     n = juce::jmin (n, kMaxChunk);
+    {
+        // what comes in broken (inf, NaN) is silence: it would stay in the delay lines, and 0 x NaN is NaN in the mix
+        float in = 0.0f;
+        for (int i = 0; i < n; ++i) in += std::abs (left[i]) + std::abs (right[i]);
+        if (! std::isfinite (in))
+        {
+            std::fill_n (left, n, 0.0f);
+            std::fill_n (right, n, 0.0f);
+        }
+    }
     float dryL[kMaxChunk], dryR[kMaxChunk];
     std::copy_n (left, n, dryL);
     std::copy_n (right, n, dryR);

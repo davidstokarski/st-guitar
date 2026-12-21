@@ -1,0 +1,211 @@
+#include "Harness.h"
+#include "Guitar.h"
+#if JUCE_MAC
+ #include <filesystem>
+ #include <unistd.h>
+#endif
+#if ! JUCE_WINDOWS
+ #include <time.h>
+#endif
+
+namespace test
+{
+namespace
+{
+    struct S { juce::String name; std::function<void()> run; };
+    struct J { juce::String name; std::function<void (StGuitarProcessor&)> setup; std::function<void (StGuitarEditor&)> afterOpen; float scale; int ticks; MakeView make; };
+    std::vector<S>& suites() { static std::vector<S> v; return v; }
+    std::vector<J>& shots()  { static std::vector<J> v; return v; }
+    int passed = 0, failed = 0, skips = 0;
+    juce::File shotDir;
+    juce::String shotFilter;
+}
+
+void check (bool ok, const juce::String& what)
+{
+    if (ok) { ++passed; return; }
+    ++failed;
+    std::cout << "  FAILED: " << what << std::endl;
+}
+
+bool homeIsScratch()
+{
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFileName().startsWith ("st-guitar-tests-");
+   #else
+    return juce::SystemStats::getEnvironmentVariable ("CI", {}).isNotEmpty();   // a throw-away machine
+   #endif
+}
+
+Suite::Suite (const char* name, std::function<void()> run) { suites().push_back ({ name, std::move (run) }); }
+Shot::Shot (const char* name, std::function<void (StGuitarProcessor&)> setup, std::function<void (StGuitarEditor&)> afterOpen, float scale, int ticks)
+{
+    shots().push_back ({ name, std::move (setup), std::move (afterOpen), scale, ticks, {} });
+}
+ViewShot::ViewShot (const char* name, std::function<void (StGuitarProcessor&)> setup, MakeView make, int ticks)
+{
+    shots().push_back ({ name, std::move (setup), {}, 1.0f, ticks, std::move (make) });
+}
+
+void set (StGuitarProcessor& p, const juce::String& id, float v) { auto& prm = p.param (id); prm.setValueNotifyingHost (prm.convertTo0to1 (v)); }
+float get (StGuitarProcessor& p, const juce::String& id) { auto& prm = p.param (id); return prm.convertFrom0to1 (prm.getValue()); }
+juce::String text (StGuitarProcessor& p, const juce::String& id, float v) { auto& prm = p.param (id); return prm.getText (prm.convertTo0to1 (v), 64); }
+
+void showView (StGuitarProcessor& p, stg::View v)
+{
+    p.uiState.setProperty ("view", (int) v, nullptr);
+    p.getEngine().levelOverride.store (0.7f);
+}
+
+std::unique_ptr<StGuitarProcessor> prepared (double sampleRate, int blockSize, int inputs)
+{
+    auto p = std::make_unique<StGuitarProcessor>();
+    p->setPlayConfigDetails (inputs, 2, sampleRate, blockSize);
+    p->prepareToPlay (sampleRate, blockSize);
+    return p;
+}
+
+void runGuitar (StGuitarProcessor& p, int blocks, int blockSize)
+{
+    static TestGuitar guitar;
+    juce::AudioBuffer<float> b (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), blockSize);
+    juce::MidiBuffer midi;
+    for (int k = 0; k < blocks; ++k)
+    {
+        guitar.render (b, p.getSampleRateOrDefault());
+        p.processBlock (b, midi);
+    }
+}
+
+//==============================================================================
+namespace
+{
+    struct Snapshots : juce::Timer
+    {
+        std::unique_ptr<StGuitarProcessor> p;
+        std::unique_ptr<juce::Component> ed;
+        size_t index = 0;
+        int ticks = 0;
+        bool opened = false;
+
+        void timerCallback() override
+        {
+            auto& jobs = shots();
+            while (ed == nullptr && index < jobs.size() && shotFilter.isNotEmpty() && ! jobs[index].name.contains (shotFilter)) ++index;
+            if (index >= jobs.size()) { stopTimer(); juce::JUCEApplicationBase::quit(); return; }
+            auto& j = jobs[index];
+            if (ed == nullptr)
+            {
+                p = std::make_unique<StGuitarProcessor>();
+                p->setPlayConfigDetails (2, 2, 48000.0, 512);
+                p->prepareToPlay (48000.0, 512);
+                if (j.setup) j.setup (*p);
+                p->applyPendingChanges();
+                runGuitar (*p, 200);
+                if (j.make) ed = j.make (*p);
+                else
+                {
+                    ed.reset (p->createEditor());
+                    ed->setSize (juce::roundToInt ((float) StGuitarEditor::designWidth * j.scale), juce::roundToInt ((float) StGuitarEditor::designHeight * j.scale));
+                }
+                ticks = 0;
+                opened = false;
+            }
+            runGuitar (*p, 2);
+            if (! opened && ticks > 6) { if (j.afterOpen) j.afterOpen (dynamic_cast<StGuitarEditor&> (*ed)); opened = true; }
+            if (++ticks > j.ticks)
+            {
+                auto file = shotDir.getChildFile (j.name + ".png");
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f), out);
+                std::cout << "wrote " << file.getFullPathName() << std::endl;
+                ed.reset();
+                p.reset();
+                ++index;
+            }
+        }
+    };
+
+    struct SnapshotApp : juce::JUCEApplicationBase
+    {
+        std::unique_ptr<Snapshots> s;
+        const juce::String getApplicationName() override { return "StGuitarSnapshots"; }
+        const juce::String getApplicationVersion() override { return "1"; }
+        bool moreThanOneInstanceAllowed() override { return true; }
+        void initialise (const juce::String&) override { shotDir.createDirectory(); s = std::make_unique<Snapshots>(); s->startTimerHz (60); }
+        void shutdown() override { s.reset(); }
+        void anotherInstanceStarted (const juce::String&) override {}
+        void systemRequestedQuit() override { quit(); }
+        void suspended() override {}
+        void resumed() override {}
+        void unhandledException (const std::exception*, const juce::String&, int) override {}
+    };
+    juce::JUCEApplicationBase* createApp() { return new SnapshotApp(); }
+
+}
+
+static int run (int argc, char** argv)
+{
+    const juce::StringArray args (argv + 1, argc - 1);
+    auto value = [&args] (const char* key) { const int i = args.indexOf (key); return i >= 0 && i + 1 < args.size() ? args[i + 1] : juce::String(); };
+
+    if (args.contains ("--list")) { for (auto& s : suites()) std::cout << s.name << "\n"; return 0; }
+    if (args.contains ("--snapshot"))
+    {
+        shotDir = juce::File::getCurrentWorkingDirectory().getChildFile (value ("--snapshot"));
+        shotFilter = value ("--shot");
+        juce::JUCEApplicationBase::createInstance = &createApp;
+        return st::runTestApp (argc, argv);
+    }
+
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto only = juce::StringArray::fromTokens (value ("--only"), ",", "");
+    int ran = 0;
+    for (auto& s : suites())
+    {
+        bool wanted = only.isEmpty();
+        for (auto& o : only) wanted = wanted || s.name.containsIgnoreCase (o);
+        if (! wanted) continue;
+        ++ran;
+        const int f0 = failed, p0 = passed;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        std::cout << s.name << std::endl;
+        s.run();
+        std::cout << "  " << (failed == f0 ? "ok" : "FAILED") << " (" << (passed - p0) << " passed, " << (failed - f0) << " failed, "
+                  << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 2) << " s)" << std::endl;
+    }
+    std::cout << (failed == 0 && ran > 0 ? "ALL PASSED" : "FAILED") << " (" << ran << " suites, " << passed << " checks, " << failed << " failures"
+              << (skips > 0 ? ", " + juce::String (skips) + " SKIPPED" : juce::String()) << ")" << std::endl;
+    return failed == 0 && ran > 0 ? 0 : 1;
+}
+
+double threadMs()
+{
+   #if JUCE_WINDOWS
+    return juce::Time::getMillisecondCounterHiRes();
+   #else
+    timespec t {};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
+    return 1000.0 * (double) t.tv_sec + 1.0e-6 * (double) t.tv_nsec;
+   #endif
+}
+}
+
+int main (int argc, char** argv)
+{
+   #if JUCE_MAC
+    // Presets and shared settings live in the home folder, and the system does not go by HOME: without this the tests would
+    // read (and write) the user's own. Must come before anything asks for the folder.
+    const auto home = std::filesystem::temp_directory_path() / ("st-guitar-tests-" + std::to_string (getpid()));
+    std::filesystem::create_directories (home / "Library");
+    setenv ("CFFIXED_USER_HOME", home.c_str(), 1);
+    const int result = test::run (argc, argv);
+    std::error_code ignored;
+    std::filesystem::remove_all (home, ignored);
+    return result;
+   #else
+    return test::run (argc, argv);
+   #endif
+
+}

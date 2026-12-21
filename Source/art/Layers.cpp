@@ -11,22 +11,31 @@ juce::Font font (float size, st::fonts::Weight w, float tracking)
 
 namespace
 {
-    void boxLine (juce::uint8* p, int n, int stride, int r, std::vector<juce::uint32>& sums, std::vector<juce::uint8>& src)
+    /** Three box passes of radius r along one line of n pixels (4 channels each), in floats: no rounding between passes. */
+    void boxLine (juce::uint8* p, int n, int stride, int r, std::vector<float>& a, std::vector<float>& b)
     {
-        src.resize ((size_t) n * 4);
-        for (int i = 0; i < n; ++i) std::memcpy (&src[(size_t) i * 4], p + (size_t) i * (size_t) stride, 4);
-        const int win = 2 * r + 1;
-        sums.assign (4, 0);
-        for (int k = 0; k <= r && k < n; ++k)
-            for (int c = 0; c < 4; ++c) sums[(size_t) c] += src[(size_t) k * 4 + (size_t) c];
+        a.resize ((size_t) n * 4);
+        b.resize ((size_t) n * 4);
         for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 4; ++c) a[(size_t) i * 4 + (size_t) c] = (float) p[(size_t) i * (size_t) stride + (size_t) c];
+        const float scale = 1.0f / (float) (2 * r + 1);
+        for (int pass = 0; pass < 3; ++pass)
         {
-            auto* out = p + (size_t) i * (size_t) stride;
-            for (int c = 0; c < 4; ++c) out[c] = (juce::uint8) (sums[(size_t) c] / (juce::uint32) win);
-            const int add = i + r + 1, rem = i - r;
-            if (add < n) for (int c = 0; c < 4; ++c) sums[(size_t) c] += src[(size_t) add * 4 + (size_t) c];
-            if (rem >= 0) for (int c = 0; c < 4; ++c) sums[(size_t) c] -= src[(size_t) rem * 4 + (size_t) c];
+            float sums[4] {};
+            for (int k = 0; k <= r && k < n; ++k)
+                for (int c = 0; c < 4; ++c) sums[c] += a[(size_t) k * 4 + (size_t) c];
+            for (int i = 0; i < n; ++i)
+            {
+                for (int c = 0; c < 4; ++c) b[(size_t) i * 4 + (size_t) c] = sums[c] * scale;
+                const int add = i + r + 1, rem = i - r;
+                if (add < n) for (int c = 0; c < 4; ++c) sums[c] += a[(size_t) add * 4 + (size_t) c];
+                if (rem >= 0) for (int c = 0; c < 4; ++c) sums[c] -= a[(size_t) rem * 4 + (size_t) c];
+            }
+            std::swap (a, b);
         }
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 4; ++c)
+                p[(size_t) i * (size_t) stride + (size_t) c] = (juce::uint8) juce::jlimit (0, 255, (int) (a[(size_t) i * 4 + (size_t) c] + 0.5f));
     }
 
     float scaleOf (const juce::AffineTransform& t) { return std::sqrt (std::abs (t.getDeterminant())); }
@@ -39,13 +48,9 @@ void blur (juce::Image& img, float sigma)
     if (d.pixelFormat != juce::Image::ARGB) return;
     // three box passes of radius r spread like a Gaussian of sigma^2 = r^2 + r
     const int r = juce::jmax (1, juce::roundToInt (std::sqrt (sigma * sigma + 0.25f) - 0.5f));
-    std::vector<juce::uint32> sums;
-    std::vector<juce::uint8> src;
-    for (int pass = 0; pass < 3; ++pass)
-    {
-        for (int y = 0; y < d.height; ++y) boxLine (d.getLinePointer (y), d.width, d.pixelStride, r, sums, src);
-        for (int x = 0; x < d.width; ++x) boxLine (d.getPixelPointer (x, 0), d.height, d.lineStride, r, sums, src);
-    }
+    std::vector<float> a, b;
+    for (int y = 0; y < d.height; ++y) boxLine (d.getLinePointer (y), d.width, d.pixelStride, r, a, b);
+    for (int x = 0; x < d.width; ++x) boxLine (d.getPixelPointer (x, 0), d.height, d.lineStride, r, a, b);
 }
 
 void drawText (juce::Graphics& g, const juce::String& s, float x, float baseline, const juce::Font& f, juce::Justification j)
