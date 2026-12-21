@@ -13,7 +13,7 @@ void Engine::prepare (double sampleRate, const EngineSettings& now)
     prepareOversampled();
 
     gate.prepare (fs);
-    cab.prepare (fs);
+    cab.prepare (fs, now.cab);                      // the responses for the settings it starts with, before the first chunk
     room.prepare (fs);
     eq.prepare (fs, now.eq.needsSpectral());
     doubler.prepare (fs);

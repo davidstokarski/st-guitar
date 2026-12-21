@@ -1,0 +1,876 @@
+#include "Harness.h"
+#include "Guitar.h"
+#include <complex>
+
+// The cab, its two mics and the room (build/cab): the designs, the convolution, the crossfades, files, the room, the cost.
+// STG_CAB_LISTEN=<folder> also renders listening files there ("cab: listening files").
+
+using namespace stg;
+
+#if JUCE_MAC
+extern "C" void (*malloc_logger) (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
+#endif
+
+namespace
+{
+    using Cpx = std::complex<double>;
+    float db (double v) { return (float) (20.0 * std::log10 (juce::jmax (1.0e-12, v))); }
+
+    /** Counts what this thread allocates or frees while it lives (macOS). */
+    struct MemoryWatch
+    {
+        static inline thread_local int count = 0;
+       #if JUCE_MAC
+        static void seen (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) { ++count; }
+        MemoryWatch() { count = 0; malloc_logger = seen; }
+        ~MemoryWatch() { malloc_logger = nullptr; }
+       #endif
+    };
+
+    /** The defaults of the parameters (1C without the right mic's phase). */
+    CabParams defaults()
+    {
+        CabParams p;
+        auto& l = p.mics[0];
+        l.model = MicModel::dynamic57; l.speaker = 0; l.position = 0.22f; l.distanceCm = 2.0f; l.levelDb = 0.0f; l.pan = -0.6f;
+        l.roomDb = -6.0f; l.roomOn = true;
+        auto& r = p.mics[1];
+        r.model = MicModel::ribbon121; r.speaker = 3; r.position = 0.48f; r.distanceCm = 15.0f; r.levelDb = -3.0f; r.pan = 0.6f;
+        r.roomDb = limits::roomOffDb; r.roomOn = false;
+        return p;
+    }
+
+    /** One mic in the middle, at 0 dB, without room; the other side off. */
+    CabParams solo (MicModel m, float pos, float cm, int speaker = 0)
+    {
+        CabParams p;
+        auto& a = p.mics[0];
+        a.model = m; a.speaker = speaker; a.position = pos; a.distanceCm = cm; a.levelDb = 0.0f; a.pan = 0.0f; a.roomOn = false; a.roomDb = limits::roomOffDb;
+        p.mics[1] = a;
+        p.mics[1].on = false;
+        return p;
+    }
+
+    CabDesignInput input (MicModel m, float pos, float cm, int speaker = 0) { return { CabModel::modern4x12, speaker, m, pos, cm }; }
+
+    /** The response of samples at a frequency. */
+    Cpx dft (const std::vector<float>& h, double fs, double hz)
+    {
+        const Cpx turn = std::polar (1.0, -st::dsp::kTwoPi * hz / fs);
+        Cpx at (1.0, 0.0), sum;
+        for (float v : h) { sum += (double) v * at; at *= turn; }
+        return sum;
+    }
+
+    /** Power spectrum of a response, read as the average power over a band around a frequency (dB). */
+    struct Spectrum
+    {
+        double fs = 48000.0;
+        int size = 0;
+        std::vector<double> power;
+
+        Spectrum (const std::vector<float>& h, double rate) : fs (rate)
+        {
+            const int order = (int) std::ceil (std::log2 (juce::jmax ((double) h.size() * 2.0, fs * 2.0)));     // bins of 0.5 Hz or finer
+            size = 1 << order;
+            juce::dsp::FFT f (order);
+            std::vector<float> w ((size_t) size * 2, 0.0f);
+            std::copy (h.begin(), h.end(), w.begin());
+            f.performRealOnlyForwardTransform (w.data(), true);
+            power.resize ((size_t) size / 2 + 1);
+            for (size_t k = 0; k < power.size(); ++k) power[k] = (double) w[2 * k] * w[2 * k] + (double) w[2 * k + 1] * w[2 * k + 1];
+        }
+        /** Average over `octaves` around hz. */
+        float at (double hz, double octaves = 1.0 / 3.0) const
+        {
+            const double lo = hz * std::exp2 (-0.5 * octaves), hi = hz * std::exp2 (0.5 * octaves);
+            const int a = juce::jmax (1, (int) std::floor (lo * size / fs)), b = juce::jmin ((int) power.size() - 1, (int) std::ceil (hi * size / fs));
+            double sum = 0.0;
+            for (int k = a; k <= b; ++k) sum += power[(size_t) k];
+            return (float) (10.0 * std::log10 (juce::jmax (1.0e-24, sum / (b - a + 1))));
+        }
+        /** Average from lo to hi. */
+        float band (double lo, double hi) const { return at (std::sqrt (lo * hi), std::log2 (hi / lo)); }
+        /** Weighted loudness, as the cab scales files and designs (dB, 0 = as loud as the input). */
+        float loudness() const
+        {
+            double p = 0.0, w = 0.0;
+            for (size_t k = 1; k < power.size(); ++k)
+            {
+                const double hz = (double) k * fs / size;
+                if (hz < 20.0 || hz > 20000.0) continue;
+                const double weight = CabDesign::loudnessWeight ((float) hz) / hz;
+                p += weight * power[k];
+                w += weight;
+            }
+            return (float) (10.0 * std::log10 (p / w));
+        }
+    };
+
+    std::vector<float> designed (const CabDesignInput& in, double fs = 48000.0) { return CabDesign::design (in, fs, (int) (fs * 0.5)); }
+
+    /** A cab, played in chunks; after a chunk that asked the worker for something it waits for it (as a bounce would want). */
+    struct Rig
+    {
+        double fs;
+        CabParams p;
+        Cab cab;
+
+        explicit Rig (double rate, const CabParams& start = defaults()) : fs (rate), p (start) { cab.prepare (fs, p); }
+
+        void play (const float* in, float* l, float* r, int n, float* sl = nullptr, float* sr = nullptr)
+        {
+            float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
+            float* x[2] { a, b };
+            float* send[2] { c, d };
+            for (int pos = 0; pos < n; pos += kMaxChunk)
+            {
+                const int m = juce::jmin (kMaxChunk, n - pos);
+                std::copy_n (in + pos, m, a);
+                std::copy_n (in + pos, m, b);
+                cab.process (x, m, p, send);
+                if (l != nullptr) std::copy_n (a, m, l + pos);
+                if (r != nullptr) std::copy_n (b, m, r + pos);
+                if (sl != nullptr) std::copy_n (c, m, sl + pos);
+                if (sr != nullptr) std::copy_n (d, m, sr + pos);
+                if (cab.isDesigning()) cab.waitForDesigns (5000);
+            }
+        }
+        /** Silence for a while: what is waiting fades in, the past is forgotten. */
+        void quiet (int n) { std::vector<float> z ((size_t) n, 0.0f); play (z.data(), nullptr, nullptr, n); }
+        /** What one sample of 1 gives (left channel), after the cab has settled. */
+        std::vector<float> response (int n)
+        {
+            quiet ((int) (fs * 0.2));
+            cab.reset();
+            std::vector<float> in ((size_t) n, 0.0f), out ((size_t) n);
+            in[0] = 1.0f;
+            play (in.data(), out.data(), nullptr, n);
+            return out;
+        }
+    };
+
+    /** The test guitar through a simple distorting amp (high-pass, gain, tanh, a gentle low-pass), mono. */
+    std::vector<float> distortedGuitar (double fs, double seconds, float gain = 25.0f)
+    {
+        TestGuitar guitar;
+        juce::AudioBuffer<float> b (1, (int) (fs * seconds));
+        guitar.render (b, fs);
+        std::vector<float> out ((size_t) b.getNumSamples());
+        const float hp = (float) std::exp (-st::dsp::kTwoPi * 90.0 / fs), lp = 1.0f - (float) std::exp (-st::dsp::kTwoPi * 9000.0 / fs);
+        float x1 = 0.0f, y1 = 0.0f, z = 0.0f;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float x = b.getSample (0, i);
+            y1 = hp * (y1 + x - x1);
+            x1 = x;
+            const float v = 0.5f * std::tanh (gain * y1);
+            z += lp * (v - z);
+            out[(size_t) i] = z;
+        }
+        return out;
+    }
+
+    double rmsOf (const float* x, int n) { double s = 0.0; for (int i = 0; i < n; ++i) s += (double) x[i] * x[i]; return std::sqrt (s / juce::jmax (1, n)); }
+
+    const juce::StringArray micNamesShort { "57", "121", "421", "87", "84" };
+}
+
+//==============================================================================
+static test::Suite character ("cab: each mic shows its character", []
+{
+    // the same place for all: the cap edge at 8 cm; differences between mics are the mics
+    std::vector<Spectrum> s;
+    for (int m = 0; m < (int) MicModel::count; ++m) s.emplace_back (designed (input ((MicModel) m, 0.22f, 8.0f)), 48000.0);
+    auto rel = [&s] (MicModel m, double lo, double hi) { const auto& x = s[(size_t) m]; return x.band (lo, hi) - x.band (800.0, 1600.0); };
+
+    const float presence57 = rel (MicModel::dynamic57, 4000.0, 6500.0), presence121 = rel (MicModel::ribbon121, 4000.0, 6500.0);
+    const float presence87 = rel (MicModel::large87, 4000.0, 6500.0), presence421 = rel (MicModel::dynamic421, 2500.0, 6500.0);
+    const float top57 = rel (MicModel::dynamic57, 5000.0, 9000.0), top121 = rel (MicModel::ribbon121, 5000.0, 9000.0);
+    const float air87 = rel (MicModel::large87, 8000.0, 12000.0), air84 = rel (MicModel::small84, 8000.0, 12000.0), air57 = rel (MicModel::dynamic57, 8000.0, 12000.0);
+    const float low421 = rel (MicModel::dynamic421, 70.0, 140.0), low57 = rel (MicModel::dynamic57, 70.0, 140.0), low84 = rel (MicModel::small84, 70.0, 140.0);
+    const float low87 = rel (MicModel::large87, 70.0, 140.0);
+    std::cout << "    4-6.5 kHz vs 1 kHz: 57 " << presence57 << ", 121 " << presence121 << ", 87 " << presence87 << " dB; 5-9 kHz: 57 " << top57
+              << ", 121 " << top121 << "; 8-12 kHz: 87 " << air87 << ", 84 " << air84 << ", 57 " << air57 << "; 70-140 Hz: 421 " << low421
+              << ", 57 " << low57 << ", 87 " << low87 << ", 84 " << low84 << std::endl;
+
+    test::check (presence57 - presence121 > 5.0f, "the 57's presence peak stands above the ribbon: " + juce::String (presence57 - presence121, 1) + " dB");
+    test::check (presence57 - presence87 > 3.0f, "and above the flatter large condenser: " + juce::String (presence57 - presence87, 1) + " dB");
+    test::check (top57 - top121 > 4.0f, "the ribbon is darker above 5 kHz: " + juce::String (top57 - top121, 1) + " dB");
+    test::check (presence421 > rel (MicModel::large87, 2500.0, 6500.0) + 1.5f, "the 421 has a broad presence");
+    test::check (low421 > low57 + 2.0f && low421 > low84 + 3.0f, "the 421 has fuller lows than the 57 and the 84: " + juce::String (low421 - low57, 1) + ", " + juce::String (low421 - low84, 1) + " dB");
+    test::check (air87 > air57 + 1.0f && air84 > air57 + 1.0f, "the condensers reach further up than the 57");
+    test::check (low84 < low87 - 1.0f, "the small condenser is tight in the lows: " + juce::String (low84 - low87, 1) + " dB against the large one");
+
+    // the speaker on its own: resonance near 100 Hz, breakup between 1.5 and 4 kHz, steep above 5.5 kHz with a dip near 7 kHz
+    const auto& c = s[(size_t) MicModel::large87];
+    const float res = c.at (100.0, 0.3), below = c.at (45.0, 0.3), breakup = c.band (2000.0, 4000.0), steep = c.at (10000.0, 0.3);
+    const float mid = c.at (1100.0, 0.3);
+    test::check (res > below + 6.0f, "the closed box rolls off below its resonance: " + juce::String (res - below, 1) + " dB");
+    test::check (breakup > mid, "the cone breaks up between 2 and 4 kHz: " + juce::String (breakup - mid, 1) + " dB over 1 kHz");
+    test::check (steep < breakup - 20.0f, "steep above: 10 kHz is " + juce::String (breakup - steep, 1) + " dB under the breakup");
+    float dip = 0.0f;
+    for (double hz = 6300.0; hz < 7800.0; hz += 50.0) dip = juce::jmin (dip, CabDesign::magnitudeDb (input (MicModel::large87, 0.22f, 8.0f), (float) hz) - 0.5f * (CabDesign::magnitudeDb (input (MicModel::large87, 0.22f, 8.0f), (float) hz * 0.85f) + CabDesign::magnitudeDb (input (MicModel::large87, 0.22f, 8.0f), (float) hz * 1.15f)));
+    test::check (dip < -3.0f, "a dip near 7 kHz: " + juce::String (dip, 1) + " dB");
+
+    // the four speakers differ a little, not much
+    float most = 0.0f;
+    for (int sp = 1; sp < limits::numSpeakers; ++sp)
+        for (double hz : { 100.0, 400.0, 1600.0, 2500.0, 3700.0, 5000.0 })
+            most = juce::jmax (most, std::abs (CabDesign::magnitudeDb (input (MicModel::dynamic57, 0.22f, 2.0f, sp), (float) hz) - CabDesign::magnitudeDb (input (MicModel::dynamic57, 0.22f, 2.0f, 0), (float) hz)));
+    test::check (most > 0.3f && most < 4.0f, "the four speakers are a little different: up to " + juce::String (most, 1) + " dB");
+
+    // the measured response follows magnitudeDb (the displays draw that)
+    float worst = 0.0f;
+    const auto in = input (MicModel::dynamic57, 0.22f, 2.0f);
+    const auto h = designed (in);
+    for (double hz = 60.0; hz < 9000.0; hz *= 1.12)
+        worst = juce::jmax (worst, std::abs (db (std::abs (dft (h, 48000.0, hz))) - CabDesign::magnitudeDb (in, (float) hz)));
+    test::check (worst < 0.5f, "the design measures as magnitudeDb says: within " + juce::String (worst, 2) + " dB");
+});
+
+static test::Suite proximity ("cab: proximity bass and distance", []
+{
+    auto bass = [] (MicModel m, float cm) { Spectrum s (designed (input (m, 0.3f, cm)), 48000.0); return s.at (100.0, 0.5) - s.band (800.0, 1600.0); };
+    float gain[(int) MicModel::count];
+    juce::String text;
+    for (int m = 0; m < (int) MicModel::count; ++m)
+    {
+        gain[m] = bass ((MicModel) m, 2.0f) - bass ((MicModel) m, 30.0f);
+        text << micNamesShort[m] << " " << juce::String (gain[m], 1) << "  ";
+    }
+    std::cout << "    bass at 100 Hz, 2 cm against 30 cm: " << text << "dB" << std::endl;
+    const float ribbon = gain[(int) MicModel::ribbon121], d57 = gain[(int) MicModel::dynamic57];
+    test::check (ribbon > d57 + 0.5f, "a figure of eight gains the most bass close up");
+    test::check (d57 > gain[(int) MicModel::large87] + 0.3f && d57 > gain[(int) MicModel::small84] + 0.3f, "the 57 more than the condensers");
+    for (int m = 0; m < (int) MicModel::count; ++m) test::check (gain[m] > 2.0f, micNamesShort[m] + ": more bass close than far");
+    // the 57 is thin from afar
+    test::check (bass (MicModel::dynamic57, 30.0f) < bass (MicModel::dynamic421, 30.0f) - 2.0f, "the 57 is thin from afar");
+
+    // further away: the reflections of the room grow against the direct sound
+    auto roughness = [] (float cm)
+    {
+        const auto h = designed (input (MicModel::large87, 0.3f, cm));
+        // the ripple of the fine response around its smooth form, 150..900 Hz
+        Spectrum s (h, 48000.0);
+        double sum = 0.0;
+        int n = 0;
+        for (double hz = 150.0; hz < 900.0; hz *= 1.01, ++n) sum += std::abs (s.at (hz, 0.005) - s.at (hz, 0.5));
+        return sum / n;
+    };
+    const double near = roughness (1.0f), far = roughness (30.0f);
+    test::check (far > 2.0 * near, "early reflections from afar: ripple " + juce::String (near, 2) + " dB close, " + juce::String (far, 2) + " dB at 30 cm");
+
+    // the level stays: every mic, place and distance within a little of the others (a bit softer from afar)
+    float lo = 1.0e9f, hi = -1.0e9f;
+    for (int m = 0; m < (int) MicModel::count; ++m)
+        for (float pos : { 0.0f, 0.5f, 1.0f })
+            for (float cm : { 0.0f, 10.0f, 30.0f })
+            {
+                const float l = Spectrum (designed (input ((MicModel) m, pos, cm)), 48000.0).loudness() + 0.05f * cm;
+                lo = juce::jmin (lo, l);
+                hi = juce::jmax (hi, l);
+            }
+    std::cout << "    weighted loudness of 45 designs: " << lo << " .. " << hi << " dB" << std::endl;
+    test::check (hi - lo < 1.0f && std::abs (lo) < 1.0f && std::abs (hi) < 1.0f, "the designs are as loud as each other: " + juce::String (lo, 2) + " .. " + juce::String (hi, 2) + " dB");
+});
+
+static test::Suite place ("cab: the cap is brighter, the cone edge darker", []
+{
+    for (int m = 0; m < (int) MicModel::count; ++m)
+    {
+        Spectrum cap (designed (input ((MicModel) m, 0.0f, 2.0f)), 48000.0), edge (designed (input ((MicModel) m, 1.0f, 2.0f)), 48000.0);
+        const float bright = (cap.band (2500.0, 6000.0) - cap.band (300.0, 900.0)) - (edge.band (2500.0, 6000.0) - edge.band (300.0, 900.0));
+        const float body = (edge.band (200.0, 500.0) - edge.band (1000.0, 2000.0)) - (cap.band (200.0, 500.0) - cap.band (1000.0, 2000.0));
+        if (m == 0) std::cout << "    57: cap " << bright << " dB brighter, edge " << body << " dB fuller in the low mids" << std::endl;
+        test::check (bright > 6.0f, micNamesShort[m] + ": the cap is brighter by " + juce::String (bright, 1) + " dB");
+        test::check (body > 1.5f, micNamesShort[m] + ": the edge has fuller low mids by " + juce::String (body, 1) + " dB");
+    }
+    // from afar the place counts for less
+    Spectrum capFar (designed (input (MicModel::dynamic57, 0.0f, 30.0f)), 48000.0), edgeFar (designed (input (MicModel::dynamic57, 1.0f, 30.0f)), 48000.0);
+    Spectrum capNear (designed (input (MicModel::dynamic57, 0.0f, 1.0f)), 48000.0), edgeNear (designed (input (MicModel::dynamic57, 1.0f, 1.0f)), 48000.0);
+    const float far = capFar.band (2500.0, 6000.0) - edgeFar.band (2500.0, 6000.0), near = capNear.band (2500.0, 6000.0) - edgeNear.band (2500.0, 6000.0);
+    test::check (far < 0.75f * near, "from afar the place matters less: " + juce::String (near, 1) + " dB close, " + juce::String (far, 1) + " dB at 30 cm");
+});
+
+static test::Suite arrival ("cab: the arrival delay is distance / 343 m/s", []
+{
+    for (double fs : { 48000.0, 192000.0 })
+    {
+        const auto base = designed (input (MicModel::large87, 0.3f, 0.0f), fs);
+        for (float cm : { 2.0f, 15.0f, 30.0f })
+        {
+            const auto h = designed (input (MicModel::large87, 0.3f, cm), fs);
+            // the slope of the phase between the two, 1 .. 4 kHz (above the proximity bass, where the room's reflections are dull)
+            double sx = 0, sy = 0, sxx = 0, sxy = 0, last = 0.0, unwrapped = 0.0;
+            int n = 0;
+            for (double hz = 1000.0; hz <= 4000.0; hz += 5.0, ++n)
+            {
+                const double phase = std::arg (dft (h, fs, hz) / dft (base, fs, hz));
+                double step = phase - last;
+                while (step > juce::MathConstants<double>::pi) step -= juce::MathConstants<double>::twoPi;
+                while (step < -juce::MathConstants<double>::pi) step += juce::MathConstants<double>::twoPi;
+                unwrapped = n == 0 ? phase : unwrapped + step;
+                last = phase;
+                sx += hz; sy += unwrapped; sxx += hz * hz; sxy += hz * unwrapped;
+            }
+            const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            const double ms = -slope / juce::MathConstants<double>::twoPi * 1000.0, want = cm * 0.01 / 343.0 * 1000.0;
+            if (fs < 50000.0) std::cout << "    " << cm << " cm: " << juce::String (ms, 4) << " ms, sound needs " << juce::String (want, 4) << " ms" << std::endl;
+            test::check (std::abs (ms - want) < 0.02, juce::String (fs / 1000.0, 1) + " kHz, " + juce::String (cm) + " cm: " + juce::String (ms, 4) + " ms, want " + juce::String (want, 4));
+        }
+    }
+    test::check (std::abs (CabDesign::arrivalSeconds (34.3f) - 0.001f) < 1.0e-7f, "arrivalSeconds");
+});
+
+static test::Suite comb ("cab: two mics comb, Phase flips it", []
+{
+    auto deepest = [] (const std::vector<float>& h, double lo, double hi)
+    {
+        double at = lo, low = 1.0e9;
+        for (double hz = lo; hz <= hi; hz += 2.0) if (const double v = std::abs (dft (h, 48000.0, hz)); v < low) { low = v; at = hz; }
+        return at;
+    };
+    // the paths differ by 13 cm: the first notch at 1/(2 dt), with Phase the first one at 1/dt
+    const double dt = (15.0 - 2.0) * 0.01 / 343.0, first = 0.5 / dt, second = 1.0 / dt;
+    for (bool sameMics : { true, false })
+    {
+        Rig rig (48000.0);
+        for (auto& m : rig.p.mics) { m.pan = 0.0f; m.levelDb = 0.0f; m.roomOn = false; }
+        if (sameMics) for (auto& m : rig.p.mics) { m.model = MicModel::large87; m.position = 0.3f; m.speaker = 0; }
+        const auto same = rig.response (8192);
+        rig.p.mics[1].phase = true;
+        const auto flipped = rig.response (8192);
+        const double notch = deepest (same, 0.7 * first, 1.4 * first), notchFlipped = deepest (flipped, 0.7 * second, 1.4 * second);
+        const float there = db (std::abs (dft (same, 48000.0, notch)) / std::abs (dft (flipped, 48000.0, notch)));
+        const float thereFlipped = db (std::abs (dft (flipped, 48000.0, notchFlipped)) / std::abs (dft (same, 48000.0, notchFlipped)));
+        const float low = db (std::abs (dft (same, 48000.0, 120.0))) - db (std::abs (dft (flipped, 48000.0, 120.0)));
+        const juce::String what (sameMics ? "two 87s at 2 and 15 cm" : "the default mics");
+        std::cout << "    " << what << ": notch at " << juce::roundToInt (notch) << " Hz (" << juce::roundToInt (first) << " by the paths), " << there
+                  << " dB against Phase; with Phase at " << juce::roundToInt (notchFlipped) << " Hz (" << juce::roundToInt (second) << "), " << thereFlipped
+                  << " dB; 120 Hz in phase " << low << " dB over Phase" << std::endl;
+        // the mics' own phase moves the notches a little (more so between different mics)
+        const double near = sameMics ? 0.06 : 0.2;
+        test::check (std::abs (notch / first - 1.0) < near, what + ": the first notch where the paths put it: " + juce::String (notch, 0) + " Hz");
+        test::check (std::abs (notchFlipped / second - 1.0) < near, what + ": with Phase, the next: " + juce::String (notchFlipped, 0) + " Hz");
+        test::check (there < -10.0f && thereFlipped < -10.0f, what + ": Phase turns a notch into a peak and back: " + juce::String (there, 1) + ", " + juce::String (thereFlipped, 1) + " dB");
+        test::check (low > (sameMics ? 12.0f : 2.0f), what + ": in phase the lows add, with Phase they cancel: " + juce::String (low, 1) + " dB at 120 Hz");
+    }
+});
+
+static test::Suite convolution ("cab: the convolution is exact, at every rate, also for long files", []
+{
+    for (double fs : { 44100.0, 96000.0, 192000.0 })
+    {
+        juce::Random rng (3);
+        // a second of decaying noise as a file at the session's rate: every partition size takes part
+        auto file = std::make_shared<ImpulseResponse>();
+        file->sampleRate = fs;
+        file->samples.resize ((size_t) fs);
+        for (size_t i = 0; i < file->samples.size(); ++i) file->samples[i] = (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-(float) i / (float) (fs * 0.2));
+        Rig rig (fs, solo (MicModel::dynamic57, 0.2f, 2.0f));
+        rig.cab.setImpulseResponse (0, file);
+        rig.quiet (kMaxChunk);
+        const auto h = rig.response ((int) fs + 512);
+        // compare with the file as the cab scaled it: one gain for all
+        double num = 0.0, den = 0.0;
+        for (size_t i = 0; i < file->samples.size(); ++i) { num += (double) h[i] * file->samples[i]; den += (double) file->samples[i] * file->samples[i]; }
+        const double g = num / den;
+        // and a signal through it against plain convolution, at a few places
+        const int n = (int) (fs * 1.2);
+        std::vector<float> in ((size_t) n), out ((size_t) n);
+        for (auto& v : in) v = rng.nextFloat() * 2.0f - 1.0f;
+        rig.cab.reset();
+        rig.play (in.data(), out.data(), nullptr, n);
+        double worst = 0.0, scale = 0.0;
+        for (int at : { 10, 700, 5000, (int) (fs * 0.5) + 33, n - 1 })
+        {
+            double want = 0.0;
+            for (int k = 0; k <= at && k < (int) file->samples.size(); ++k) want += g * file->samples[(size_t) k] * in[(size_t) (at - k)];
+            worst = juce::jmax (worst, std::abs (want - out[(size_t) at]));
+            scale = juce::jmax (scale, std::abs (want));
+        }
+        test::check (worst < 2.0e-4 * scale, juce::String (fs / 1000.0, 1) + " kHz: out of the partitions as plain convolution: error " + juce::String (worst / scale, 7));
+        double tail = 0.0;
+        for (size_t i = file->samples.size() + 16; i < h.size(); ++i) tail = juce::jmax (tail, (double) std::abs (h[i]));
+        test::check (tail < 1.0e-5, "nothing after the response: " + juce::String (tail));
+    }
+
+    // a design through the cab is the design (in the middle, -3 dB)
+    Rig rig (48000.0, solo (MicModel::ribbon121, 0.6f, 12.0f));
+    const auto h = rig.response (8192);
+    const auto want = designed (input (MicModel::ribbon121, 0.6f, 12.0f));
+    double worst = 0.0;
+    for (size_t i = 0; i < want.size(); ++i) worst = juce::jmax (worst, std::abs ((double) h[i] - std::sqrt (0.5) * want[i]));
+    test::check (worst < 1.0e-5, "the cab plays the design: " + juce::String (worst));
+});
+
+static test::Suite rates ("cab: the same response at 44.1 to 192 kHz", []
+{
+    for (auto in : { input (MicModel::dynamic57, 0.22f, 2.0f), input (MicModel::ribbon121, 0.48f, 15.0f, 3), input (MicModel::small84, 1.0f, 30.0f, 2) })
+    {
+        const auto ref = designed (in, 48000.0);
+        for (double fs : { 44100.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+        {
+            const auto h = designed (in, fs);
+            float worst = 0.0f, at = 0.0f, phase = 0.0f;
+            for (double hz = 40.0; hz < 14000.0; hz *= 1.05)
+            {
+                const auto a = dft (h, fs, hz), b = dft (ref, 48000.0, hz);
+                if (const float d = std::abs (db (std::abs (a)) - db (std::abs (b))); d > worst) { worst = d; at = (float) hz; }
+                if (hz < 10000.0) phase = juce::jmax (phase, (float) std::abs (std::arg (a / b)));
+            }
+            test::check (worst < 0.2f && phase < 0.02f, juce::String (fs / 1000.0, 1) + " kHz " + micName (in.mic) + ": within "
+                                                         + juce::String (worst, 2) + " dB (at " + juce::String (juce::roundToInt (at)) + " Hz), phase "
+                                                         + juce::String (phase, 3) + " rad");
+        }
+    }
+    // and through the cab, at every rate
+    for (double fs : { 44100.0, 192000.0 })
+    {
+        Rig rig (fs);
+        rig.p.mics[1].on = false;
+        const Spectrum played (rig.response ((int) (fs * 0.2)), fs), want (designed (input (MicModel::dynamic57, 0.22f, 2.0f), fs), fs);
+        float worst = 0.0f;
+        for (double hz = 60.0; hz < 12000.0; hz *= 1.1) worst = juce::jmax (worst, std::abs (played.at (hz) - want.at (hz) - db (std::cos (0.1 * juce::MathConstants<double>::pi))));
+        test::check (worst < 0.05f, juce::String (fs / 1000.0, 1) + " kHz through the cab: within " + juce::String (worst, 3) + " dB");
+    }
+});
+
+static test::Suite fades ("cab: changes crossfade without clicks", []
+{
+    const double fs = 48000.0;
+    const int n = (int) (fs * 0.6), at = (int) (fs * 0.2);
+    std::vector<float> sine ((size_t) n);
+    for (int i = 0; i < n; ++i) sine[(size_t) i] = 0.5f * (float) std::sin (st::dsp::kTwoPi * 220.0 * i / fs);
+
+    // the biggest step from one sample to the next: around the change, against the steady sound before and after
+    auto jumps = [&] (const juce::String& what, std::function<void (CabParams&)> change, std::function<void (Rig&)> also = {})
+    {
+        Rig rig (fs, solo (MicModel::dynamic57, 0.0f, 0.0f));
+        rig.p.mics[0].pan = -0.6f;
+        std::vector<float> l ((size_t) n), r ((size_t) n);
+        rig.play (sine.data(), l.data(), r.data(), at);
+        change (rig.p);
+        if (also) also (rig);
+        rig.play (sine.data() + at, l.data() + at, r.data() + at, n - at);
+        auto most = [&] (int a, int b) { float m = 0.0f; for (int i = a + 1; i < b; ++i) m = juce::jmax (m, std::abs (l[(size_t) i] - l[(size_t) i - 1]), std::abs (r[(size_t) i] - r[(size_t) i - 1])); return m; };
+        const float before = most (at - 4800, at), during = most (at, at + 4800), after = most (n - 4800, n);
+        test::check (during <= 1.05f * juce::jmax (before, after) + 1.0e-4f, what + ": steps of " + juce::String (during, 4) + " while it changes, "
+                                                                                + juce::String (before, 4) + " before, " + juce::String (after, 4) + " after");
+        return during;
+    };
+    jumps ("another mic, place and distance", [] (CabParams& p) { p.mics[0].model = MicModel::ribbon121; p.mics[0].position = 1.0f; p.mics[0].distanceCm = 30.0f; });
+    jumps ("another speaker", [] (CabParams& p) { p.mics[0].speaker = 3; });
+    jumps ("Phase", [] (CabParams& p) { p.mics[0].phase = true; });
+    jumps ("level and pan", [] (CabParams& p) { p.mics[0].levelDb = -12.0f; p.mics[0].pan = 1.0f; });
+    auto file = std::make_shared<ImpulseResponse>();
+    file->sampleRate = 44100.0;
+    file->samples = CabDesign::design (input (MicModel::large87, 0.8f, 20.0f), 44100.0, 8000);
+    jumps ("a file instead of the design", [] (CabParams&) {}, [file] (Rig& r) { r.cab.setImpulseResponse (0, file); });
+
+    // a knob turned all the way while playing: a design every few milliseconds, no click anywhere
+    Rig rig (fs, solo (MicModel::dynamic57, 0.0f, 2.0f));
+    std::vector<float> l ((size_t) n), r ((size_t) n);
+    float worst = 0.0f, steady = 0.0f;
+    for (int pos = 0; pos < n; pos += kMaxChunk)
+    {
+        rig.p.mics[0].position = juce::jlimit (0.0f, 1.0f, (float) (pos - at) / (float) (fs * 0.3));
+        rig.p.mics[0].distanceCm = 2.0f + 20.0f * rig.p.mics[0].position;
+        const int m = juce::jmin (kMaxChunk, n - pos);
+        float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
+        float* x[2] { a, b };
+        float* send[2] { c, d };
+        std::copy_n (sine.data() + pos, m, a);
+        std::copy_n (sine.data() + pos, m, b);
+        rig.cab.process (x, m, rig.p, send);
+        std::copy_n (a, m, l.data() + pos);
+        if (pos % 640 == 0) juce::Thread::sleep (2);                      // the worker keeps up as it would in real time
+    }
+    for (int i = 1; i < n; ++i) (i < at ? steady : worst) = juce::jmax (i < at ? steady : worst, std::abs (l[(size_t) i] - l[(size_t) i - 1]));
+    test::check (worst < 1.6f * steady, "a knob turned while playing: steps of " + juce::String (worst, 4) + ", " + juce::String (steady, 4) + " before");
+});
+
+static test::Suite off ("cab: a side that is off is silent, the room is off at its left end", []
+{
+    const double fs = 48000.0;
+    const auto guitar = distortedGuitar (fs, 1.0);
+    const int n = (int) guitar.size();
+    Rig rig (fs);
+    std::vector<float> l ((size_t) n), r ((size_t) n), sl ((size_t) n), sr ((size_t) n);
+    rig.play (guitar.data(), l.data(), r.data(), n / 2);
+    test::check (rig.cab.sideRms (0) > 0.01f && rig.cab.sideRms (1) > 0.01f, "both sides glow: " + juce::String (rig.cab.sideRms (0)) + ", " + juce::String (rig.cab.sideRms (1)));
+    for (auto& m : rig.p.mics) m.on = false;
+    rig.play (guitar.data() + n / 2, l.data() + n / 2, r.data() + n / 2, n / 2, sl.data() + n / 2, sr.data() + n / 2);
+    const int quiet = n / 2 + (int) (fs * 0.03);
+    bool silent = true;
+    for (int i = quiet; i < n; ++i) silent = silent && l[(size_t) i] == 0.0f && r[(size_t) i] == 0.0f && sl[(size_t) i] == 0.0f && sr[(size_t) i] == 0.0f;
+    test::check (silent, "both off: nothing comes out after the fade (30 ms)");
+    test::check (rig.cab.sideRms (0) == 0.0f && rig.cab.sideRms (1) == 0.0f, "and they don't glow");
+    float fade = 0.0f;
+    for (int i = n / 2 + 1; i < quiet; ++i) fade = juce::jmax (fade, std::abs (l[(size_t) i] - l[(size_t) i - 1]));
+    float playing = 0.0f;
+    for (int i = n / 2 - 4800; i < n / 2; ++i) playing = juce::jmax (playing, std::abs (l[(size_t) i] - l[(size_t) i - 1]));
+    test::check (fade <= playing * 1.05f, "it fades: steps " + juce::String (fade, 4) + " against " + juce::String (playing, 4) + " while playing");
+
+    // one side off: only the other one is heard
+    Rig one (fs);
+    one.p.mics[1].on = false;
+    for (auto& m : one.p.mics) m.pan = 0.0f;
+    const auto alone = one.response (4096);
+    const auto want = designed (input (MicModel::dynamic57, 0.22f, 2.0f));
+    double worst = 0.0;
+    for (size_t i = 0; i < want.size() && i < alone.size(); ++i) worst = juce::jmax (worst, std::abs ((double) alone[i] - std::sqrt (0.5) * want[i]));
+    test::check (worst < 1.0e-5, "the right side off: the left alone");
+
+    // the room's sends: Off gives nothing to the room, and the room gives nothing back
+    Room room;
+    room.prepare (fs);
+    Rig sends (fs);
+    for (auto& m : sends.p.mics) { m.roomOn = false; m.roomDb = limits::roomOffDb; }
+    sends.quiet ((int) (fs * 0.05));
+    std::vector<float> a ((size_t) n), b ((size_t) n), c ((size_t) n), d ((size_t) n);
+    sends.play (guitar.data(), a.data(), b.data(), n, c.data(), d.data());
+    bool none = true;
+    for (int i = 0; i < n; ++i) none = none && c[(size_t) i] == 0.0f && d[(size_t) i] == 0.0f;
+    test::check (none, "sends Off: nothing goes to the room");
+    std::vector<float> roomL ((size_t) n, 0.0f), roomR ((size_t) n, 0.0f);
+    for (int pos = 0; pos < n; pos += kMaxChunk)
+    {
+        const float* s[2] { c.data() + pos, d.data() + pos };
+        float* o[2] { roomL.data() + pos, roomR.data() + pos };
+        room.process (s, o, juce::jmin (kMaxChunk, n - pos));
+    }
+    bool back = true;
+    for (int i = 0; i < n; ++i) back = back && roomL[(size_t) i] == 0.0f && roomR[(size_t) i] == 0.0f;
+    test::check (back, "and the room gives nothing back");
+
+    // a send at -6 dB: the room rings on after the guitar stops, a short room
+    Rig lively (fs);
+    lively.p.mics[1].roomOn = true;
+    lively.p.mics[1].roomDb = -6.0f;
+    std::vector<float> in ((size_t) (n * 2), 0.0f);
+    std::copy (guitar.begin(), guitar.end(), in.begin());
+    std::vector<float> e ((size_t) (n * 2)), f ((size_t) (n * 2)), g ((size_t) (n * 2)), h ((size_t) (n * 2));
+    lively.play (in.data(), e.data(), f.data(), n * 2, g.data(), h.data());
+    room.reset();
+    std::vector<float> wetL ((size_t) (n * 2), 0.0f), wetR ((size_t) (n * 2), 0.0f);
+    for (int pos = 0; pos < n * 2; pos += kMaxChunk)
+    {
+        const float* s[2] { g.data() + pos, h.data() + pos };
+        float* o[2] { wetL.data() + pos, wetR.data() + pos };
+        room.process (s, o, juce::jmin (kMaxChunk, n * 2 - pos));
+    }
+    const double dry = rmsOf (e.data() + n / 2, n / 2), wet = rmsOf (wetL.data() + n / 2, n / 2);
+    const double after = rmsOf (wetL.data() + n + (int) (fs * 0.15), (int) (fs * 0.1)), late = rmsOf (wetL.data() + n + (int) (fs * 0.9), (int) (fs * 0.1));
+    std::cout << "    room at -6 dB sends: " << db (wet / dry) << " dB against the mics; 150 ms after the end " << db (after / wet) << " dB, 900 ms after " << db (late / wet) << " dB" << std::endl;
+    test::check (wet > 0.0 && db (wet / dry) > -20.0f && db (wet / dry) < -6.0f, "the room is there, under the mics: " + juce::String (db (wet / dry), 1) + " dB");
+    test::check (after > 1.0e-3 * wet && db (late / wet) < -40.0f, "a short room: it rings on, then it's gone");
+    // stereo: the room spreads what comes in on one side
+    double cross = 0.0, pl = 0.0, pr = 0.0;
+    for (int i = n / 2; i < n; ++i) { cross += (double) wetL[(size_t) i] * wetR[(size_t) i]; pl += (double) wetL[(size_t) i] * wetL[(size_t) i]; pr += (double) wetR[(size_t) i] * wetR[(size_t) i]; }
+    test::check (std::abs (cross / std::sqrt (pl * pr)) < 0.7, "the room comes back in stereo: correlation " + juce::String (cross / std::sqrt (pl * pr), 2));
+});
+
+static test::Suite files ("cab: impulse responses from files, at another rate", []
+{
+    // a response at 44.1 kHz (a design of our own, so we know what it should sound like) in a 96 kHz session
+    const auto want = CabDesign::design (input (MicModel::large87, 0.7f, 10.0f, 1), 44100.0, 8192);
+    auto dir = juce::File::createTempFile ("stg-cab-ir");
+    dir.createDirectory();
+    auto write = [&dir] (const juce::String& name, int channels, std::function<float (int, int)> sample, int n)
+    {
+        auto wav = dir.getChildFile (name + ".wav");
+        juce::AudioBuffer<float> b (channels, n);
+        for (int c = 0; c < channels; ++c) for (int i = 0; i < n; ++i) b.setSample (c, i, sample (c, i));
+        std::unique_ptr<juce::OutputStream> out (wav.createOutputStream().release());
+        auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (channels).withBitsPerSample (32)
+                                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        if (writer != nullptr) writer->writeFromAudioSampleBuffer (b, 0, n);
+        return wav;
+    };
+    const auto mono = write ("Mono", 1, [&] (int, int i) { return 0.3f * want[(size_t) i]; }, (int) want.size());
+    const auto other = CabDesign::design (input (MicModel::ribbon121, 0.2f, 3.0f, 2), 44100.0, 8192);
+    const auto stereo = write ("Stereo", 2, [&] (int c, int i) { return c == 0 ? 0.5f * want[(size_t) i] : 0.4f * other[(size_t) i]; }, (int) want.size());
+
+    auto p = test::prepared (96000.0);
+    auto& cab = p->getEngine().cab;
+    test::check (p->loadImpulseResponse (0, mono), "the file loads");
+    test::check (cab.waitForDesigns (5000), "the worker takes it");
+    CabParams q = defaults();
+    for (auto& m : q.mics) { m.pan = 0.0f; m.roomOn = false; }
+    q.mics[1].on = false;
+    auto measure = [&] ()
+    {
+        float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
+        float* x[2] { a, b };
+        float* send[2] { c, d };
+        for (int k = 0; k < 100; ++k) { std::fill_n (a, kMaxChunk, 0.0f); std::fill_n (b, kMaxChunk, 0.0f); cab.process (x, kMaxChunk, q, send); }
+        cab.reset();
+        std::vector<float> h (96000 / 4);
+        for (size_t pos = 0; pos < h.size(); pos += kMaxChunk)
+        {
+            std::fill_n (a, kMaxChunk, 0.0f);
+            std::fill_n (b, kMaxChunk, 0.0f);
+            if (pos == 0) a[0] = b[0] = 1.0f;
+            cab.process (x, kMaxChunk, q, send);
+            std::copy_n (a, kMaxChunk, h.data() + pos);
+        }
+        return h;
+    };
+    const Spectrum file (want, 44100.0);
+    auto compare = [&] (const juce::String& what, const Spectrum& got)
+    {
+        const float offset = got.band (800.0, 1600.0) - file.band (800.0, 1600.0);
+        float worst = 0.0f;
+        for (double hz = 50.0; hz < 15000.0; hz *= 1.08) worst = juce::jmax (worst, std::abs (got.at (hz, 1.0 / 6.0) - file.at (hz, 1.0 / 6.0) - offset));
+        test::check (worst < 0.5f, what + ": the response of the file, within " + juce::String (worst, 2) + " dB from 50 Hz to 15 kHz");
+        const float loud = got.loudness() - db (std::sqrt (0.5));
+        test::check (std::abs (loud) < 0.3f, what + ": as loud as a design: " + juce::String (loud, 2) + " dB");
+        const float above = got.at (30000.0, 0.5) - got.band (800.0, 1600.0);
+        test::check (above < -60.0f, what + ": nothing above what the file has: " + juce::String (above, 1) + " dB at 30 kHz");
+    };
+    compare ("44.1 kHz mono in 96 kHz", Spectrum (measure(), 96000.0));
+
+    // a stereo file: its channels are mixed
+    test::check (p->loadImpulseResponse (0, stereo), "a stereo file loads");
+    test::check (cab.waitForDesigns (5000), "taken");
+    std::vector<float> mixed (want.size());
+    for (size_t i = 0; i < want.size(); ++i) mixed[i] = 0.25f * want[i] + 0.2f * other[i];
+    const Spectrum mixedSpectrum (mixed, 44100.0);
+    const Spectrum got (measure(), 96000.0);
+    float worst = 0.0f;
+    const float offset = got.band (800.0, 1600.0) - mixedSpectrum.band (800.0, 1600.0);
+    for (double hz = 50.0; hz < 15000.0; hz *= 1.08) worst = juce::jmax (worst, std::abs (got.at (hz, 1.0 / 6.0) - mixedSpectrum.at (hz, 1.0 / 6.0) - offset));
+    test::check (worst < 0.5f, "stereo: the sum of its channels, within " + juce::String (worst, 2) + " dB");
+
+    // cleared: the design again
+    p->clearImpulseResponse (0);
+    test::check (cab.waitForDesigns (5000) && cab.getImpulseResponse (0) == nullptr, "cleared");
+    const Spectrum back (measure(), 96000.0), design (designed (input (MicModel::dynamic57, 0.22f, 2.0f), 96000.0), 96000.0);
+    float diff = 0.0f;
+    for (double hz = 60.0; hz < 12000.0; hz *= 1.1) diff = juce::jmax (diff, std::abs (back.at (hz) - design.at (hz) - db (std::sqrt (0.5))));
+    test::check (diff < 0.05f, "and the designed cab plays again: within " + juce::String (diff, 3) + " dB");
+
+    // the whole plug-in plays it, and a session with the file opens with it
+    juce::MemoryBlock state;
+    test::check (p->loadImpulseResponse (1, mono), "on the right side");
+    p->getStateInformation (state);
+    auto second = test::prepared (44100.0);
+    second->setStateInformation (state.getData(), (int) state.getSize());
+    test::check (second->getEngine().cab.waitForDesigns (5000) && second->getEngine().cab.getImpulseResponse (1) != nullptr, "a session opens with its file");
+    test::runGuitar (*second, 40);
+    test::check (second->getEngine().level (Part::cabRight) > 0.05f, "and plays it");
+    dir.deleteRecursively();
+});
+
+static test::Suite extremes ("cab: no NaN at the extremes", []
+{
+    bool finite = true;
+    float peak = 0.0f;
+    for (double fs : { 44100.0, 192000.0 })
+        for (int m = 0; m < (int) MicModel::count; ++m)
+            for (float pos : { 0.0f, 1.0f })
+                for (float cm : { 0.0f, limits::maxMicDistanceCm })
+                    for (int sp : { 0, 3 })
+                        for (float v : designed (input ((MicModel) m, pos, cm, sp), fs))
+                        {
+                            finite = finite && std::isfinite (v);
+                            peak = juce::jmax (peak, std::abs (v));
+                        }
+    test::check (finite && peak < 4.0f, "every design is finite: peak " + juce::String (peak));
+    test::check (std::isfinite (CabDesign::magnitudeDb (input (MicModel::ribbon121, -5.0f, 999.0f, 17), 0.0f))
+                 && std::isfinite (CabDesign::magnitudeDb (input (MicModel::small84, 7.0f, -3.0f, -2), 96000.0f)), "out of range: still numbers");
+
+    // loud and broken input, every setting at its end
+    Rig rig (48000.0);
+    for (auto& m : rig.p.mics) { m.levelDb = 12.0f; m.roomDb = 0.0f; m.distanceCm = 0.0f; m.position = 1.0f; m.model = MicModel::ribbon121; }
+    std::vector<float> in (48000), l (48000), r (48000), sl (48000), sr (48000);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = (i / 50) % 2 == 0 ? 8.0f : -8.0f;
+    in[1000] = std::numeric_limits<float>::quiet_NaN();
+    in[2000] = std::numeric_limits<float>::infinity();
+    rig.play (in.data(), l.data(), r.data(), (int) in.size(), sl.data(), sr.data());
+    finite = true;
+    for (size_t i = 0; i < in.size(); ++i) finite = finite && std::isfinite (l[i]) && std::isfinite (r[i]) && std::isfinite (sl[i]) && std::isfinite (sr[i]);
+    test::check (finite, "loud square waves with NaN and inf in them: finite out");
+    test::check (std::isfinite (rig.cab.sideRms (0)) && std::isfinite (rig.cab.sideRms (1)), "and the glow is a number");
+
+    // an empty file and a silly rate
+    auto empty = std::make_shared<ImpulseResponse>();
+    empty->sampleRate = 1.0;
+    rig.cab.setImpulseResponse (0, empty);
+    rig.play (in.data(), l.data(), r.data(), 4800);
+    finite = true;
+    for (int i = 0; i < 4800; ++i) finite = finite && std::isfinite (l[(size_t) i]);
+    test::check (finite, "an empty file: no harm");
+});
+
+static test::Suite loudness ("cab: the default mics are about as loud as the input", []
+{
+    const double fs = 48000.0;
+    const auto guitar = distortedGuitar (fs, 4.0);
+    const int n = (int) guitar.size();
+    Rig rig (fs);
+    std::vector<float> l ((size_t) n), r ((size_t) n);
+    rig.play (guitar.data(), l.data(), r.data(), n);
+    const int from = (int) (fs * 0.5);
+    const float in = db (rmsOf (guitar.data() + from, n - from));
+    const float out = db (std::sqrt (0.5 * (std::pow (rmsOf (l.data() + from, n - from), 2) + std::pow (rmsOf (r.data() + from, n - from), 2))));
+    std::cout << "    the distorted guitar " << in << " dB RMS in, " << out << " dB out of the two default mics" << std::endl;
+    test::check (std::abs (out - in) < 3.0f, "the default mics are about as loud as the input: " + juce::String (out - in, 1) + " dB");
+
+    // and every mic alone, in the middle at the cap edge, close to the others
+    float lo = 1.0e9f, hi = -1.0e9f;
+    for (int m = 0; m < (int) MicModel::count; ++m)
+        for (float cm : { 2.0f, 15.0f })
+        {
+            Rig one (fs, solo ((MicModel) m, 0.3f, cm));
+            one.play (guitar.data(), l.data(), r.data(), n);
+            const float level = db (rmsOf (l.data() + from, n - from) * std::sqrt (2.0)) - in;
+            lo = juce::jmin (lo, level);
+            hi = juce::jmax (hi, level);
+        }
+    std::cout << "    one mic at a time: " << lo << " .. " << hi << " dB against the input" << std::endl;
+    test::check (hi - lo < 4.0f, "one mic at a time, any of them: within " + juce::String (hi - lo, 1) + " dB of each other");
+});
+
+static test::Suite cost ("cab: cost and memory", []
+{
+    for (double fs : { 48000.0, 96000.0, 192000.0 })
+    {
+        const auto guitar = distortedGuitar (fs, 2.0);
+        const int n = (int) guitar.size();
+        auto run = [&] (Rig& rig, Room& room, bool withRoom)
+        {
+            double best = 1.0e9;
+            for (int round = 0; round < 3; ++round)
+            {
+                float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
+                float* x[2] { a, b };
+                float* send[2] { c, d };
+                const auto t = juce::Time::getHighResolutionTicks();
+                for (int pos = 0; pos < n; pos += kMaxChunk)
+                {
+                    const int m = juce::jmin (kMaxChunk, n - pos);
+                    std::copy_n (guitar.data() + pos, m, a);
+                    std::copy_n (guitar.data() + pos, m, b);
+                    rig.cab.process (x, m, rig.p, send);
+                    if (withRoom) room.process (send, x, m);
+                }
+                best = juce::jmin (best, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t));
+            }
+            return 100.0 * best / (n / fs);
+        };
+        Rig rig (fs);
+        rig.p.mics[1].roomOn = true;
+        rig.p.mics[1].roomDb = -10.0f;
+        Room room;
+        room.prepare (fs);
+        const double both = run (rig, room, true), cabOnly = run (rig, room, false);
+        // two files of a second
+        auto file = std::make_shared<ImpulseResponse>();
+        file->sampleRate = 44100.0;
+        file->samples.resize (44100);
+        juce::Random rng (2);
+        for (size_t i = 0; i < file->samples.size(); ++i) file->samples[i] = (rng.nextFloat() - 0.5f) * std::exp (-(float) i / 9000.0f);
+        Rig withFiles (fs);
+        withFiles.cab.setImpulseResponse (0, file);
+        withFiles.cab.setImpulseResponse (1, file);
+        withFiles.quiet (kMaxChunk);
+        withFiles.cab.waitForDesigns (5000);
+        const double longFiles = run (withFiles, room, false);
+        for (auto& m : rig.p.mics) m.on = false;
+        rig.quiet ((int) (fs * 0.05));
+        const double offCost = run (rig, room, false);
+        std::cout << "    " << juce::roundToInt (fs) << " Hz: two mics + room " << juce::String (both, 2) << " % of a core (cab "
+                  << juce::String (cabOnly, 2) << " %), two 1 s files " << juce::String (longFiles, 2) << " %, both off " << juce::String (offCost, 3) << " %" << std::endl;
+        test::check (both < (fs > 100000.0 ? 12.0 : 4.0), "affordable: " + juce::String (both, 2) + " %");
+        test::check (offCost < 0.1, "off costs next to nothing: " + juce::String (offCost, 3) + " %");
+    }
+
+    // no allocation on the audio thread: playing, changing designs, files, sides off and on, resets
+    Rig rig (48000.0);
+    Room room;
+    room.prepare (48000.0);
+    const auto guitar = distortedGuitar (48000.0, 2.0);
+    auto file = std::make_shared<ImpulseResponse>();
+    file->sampleRate = 96000.0;
+    file->samples = CabDesign::design (input (MicModel::small84, 0.4f, 6.0f), 96000.0, 20000);
+    int touched = 0;
+    {
+        float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
+        float* x[2] { a, b };
+        float* send[2] { c, d };
+        const MemoryWatch watch;
+        for (int pos = 0, k = 0; pos + kMaxChunk <= (int) guitar.size(); pos += kMaxChunk, ++k)
+        {
+            if (k == 100) rig.p.mics[0].model = MicModel::dynamic421;
+            if (k == 300) rig.p.mics[1].position = 0.9f;
+            if (k == 500) rig.p.mics[0].on = false;
+            if (k == 700) rig.p.mics[0].on = true;
+            if (k == 900) rig.cab.reset();
+            if (k == 1000) rig.p.mics[1].phase = true;
+            if (k == 1100) { rig.p.mics[0].roomOn = false; room.reset(); }
+            std::copy_n (guitar.data() + pos, kMaxChunk, a);
+            std::copy_n (guitar.data() + pos, kMaxChunk, b);
+            rig.cab.process (x, kMaxChunk, rig.p, send);
+            room.process (send, x, kMaxChunk);
+            if (k % 20 == 0) juce::Thread::sleep (3);                       // the worker has time to design and hand over
+        }
+        touched = MemoryWatch::count;
+    }
+    test::check (touched == 0, "the audio thread allocates nothing: " + juce::String (touched) + " times");
+    test::check (! rig.cab.isDesigning(), "and the worker has caught up");
+    (void) file;
+});
+
+//==============================================================================
+static test::Suite listen ("cab: listening files (STG_CAB_LISTEN=<folder>)", []
+{
+    const auto where = juce::SystemStats::getEnvironmentVariable ("STG_CAB_LISTEN", {});
+    if (where.isEmpty()) { std::cout << "    (not asked for)" << std::endl; return; }
+    juce::File dir (where);
+    dir.createDirectory();
+    const double fs = 48000.0;
+    const auto guitar = distortedGuitar (fs, 6.0);
+    const int n = (int) guitar.size();
+    auto save = [&] (const juce::String& name, const std::vector<float>& l, const std::vector<float>& r)
+    {
+        auto file = dir.getChildFile (name + ".wav");
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> out (file.createOutputStream().release());
+        juce::AudioBuffer<float> b (2, (int) l.size());
+        for (int i = 0; i < b.getNumSamples(); ++i) { b.setSample (0, i, 0.7f * l[(size_t) i]); b.setSample (1, i, 0.7f * r[(size_t) i]); }
+        auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (2).withBitsPerSample (24));
+        if (writer != nullptr) writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        std::cout << "    " << file.getFullPathName() << std::endl;
+    };
+    save ("00 distorted guitar, no cab", guitar, guitar);
+    const char* places[] { "cap", "edge", "cone" };
+    const float positions[] { 0.0f, 1.0f, 0.5f };
+    for (int m = 0; m < (int) MicModel::count; ++m)
+        for (int k = 0; k < 3; ++k)
+            for (float cm : { 2.0f, 15.0f })
+            {
+                Rig rig (fs, solo ((MicModel) m, positions[k], cm));
+                std::vector<float> l ((size_t) n), r ((size_t) n);
+                rig.play (guitar.data(), l.data(), r.data(), n);
+                save (juce::String (m + 1).paddedLeft ('0', 2) + " " + micName ((MicModel) m) + ", " + places[k] + ", " + juce::String ((int) cm) + " cm", l, r);
+            }
+    for (bool phase : { false, true })
+    {
+        Rig rig (fs);
+        rig.p.mics[1].phase = phase;
+        Room room;
+        room.prepare (fs);
+        std::vector<float> l ((size_t) n), r ((size_t) n), sl ((size_t) n), sr ((size_t) n);
+        rig.play (guitar.data(), l.data(), r.data(), n, sl.data(), sr.data());
+        for (int pos = 0; pos < n; pos += kMaxChunk)
+        {
+            const float* s[2] { sl.data() + pos, sr.data() + pos };
+            float* o[2] { l.data() + pos, r.data() + pos };
+            room.process (s, o, juce::jmin (kMaxChunk, n - pos));
+        }
+        save (phase ? "21 the two default mics with room, Phase on the right (Heavy Rhythm)" : "20 the two default mics with room", l, r);
+    }
+});
