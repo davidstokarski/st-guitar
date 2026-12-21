@@ -143,7 +143,8 @@ After it, each branch owns its own files and touches the others' only through th
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
 | `build/amp-view` | `ui/AmpArt.*`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
-| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/EqView.*` (+ its parts), `tests/ViewTests.cpp` |
+| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
+| `build/eq-view` | `ui/EqView.*` (+ its parts, `ui/Eq*.*`), `tests/EqViewTests.cpp` |
 
 ## Verify
 `StGuitarPluginTests [--list] [--only a,b]` runs every suite in `tests/`; `--snapshot <dir>` renders the window in each view and
