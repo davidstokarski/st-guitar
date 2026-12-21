@@ -1,18 +1,93 @@
 #pragma once
-#include "ViewBase.h"
+#include "PedalArt.h"
 
 namespace stg
 {
 
-/** The pedal board (picture 1A): the pedals in their order on a grey board, each drawn in its colour (art/PedalArt.h), glowing with its level; drag to reorder, click a footswitch to turn it on, the knobs are the amp's.
-    Stub of the foundation: shows its name until branch build/views builds it. */
+/** A dashed place to add something (a pedal to the board, an effect to the rack): a plus in a ring and its words. A click
+    opens the menu of what can be added. Drawn in the pictures' units. */
+class AddPlace : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    /** `wide`: the plus sits left of the words (the rack's); else above them (the board's). */
+    AddPlace (const juce::String& text, const juce::String& tooltip, bool wide);
+    /** The dashed box in the pictures' units, and how they map to the parent. */
+    void place (juce::Rectangle<float> box, const juce::AffineTransform& toParent);
+    juce::Rectangle<float> getBox() const noexcept { return box; }
+    std::function<void()> onClick;
+    void tick (double dt);
+
+    void paint (juce::Graphics&) override;
+    bool hitTest (int x, int y) override;
+    void mouseEnter (const juce::MouseEvent&) override { hover.setTarget (1.0f); }
+    void mouseExit (const juce::MouseEvent&) override { hover.setTarget (0.0f); }
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    const juce::String text;
+    const bool wide;
+    juce::Rectangle<float> box;
+    juce::AffineTransform mapping;           // pictures' units to local
+    juce::Path dashes;
+    st::Animated hover;
+};
+
+/** The pedal board (picture 1A): the board in grey lines (no glow) with a dark shadow under it, the pedals standing on it in
+    a row, left to right in the order they play (`pedals` in the state), each in its colour and glowing with its level; the
+    dashed place after the last one adds a pedal, the hint under the board says what to do.
+
+    Drag a pedal along the board to move it (the others make room, everything glides); right-click a pedal to take it off.
+    Its footswitch turns it on and off, its knobs are the pedal's parameters. */
 class PedalsView : public ViewBase
 {
 public:
     PedalsView (StGuitarProcessor&, ViewState&);
+    ~PedalsView() override;
     void tick (double dt) override;
+    void shown (bool) override;
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    PedalUnit& getPedal (PedalId p) noexcept { return *pedals[(size_t) p]; }
+    AddPlace& getAddPlace() noexcept { return addPlace; }
+    /** The order on screen; while a pedal is dragged, the one it would be dropped into. */
+    const BoardOrder& getShownOrder() const noexcept { return order; }
+
+    // What the mouse does (and the tests): x is the pointer in this view's coordinates.
+    void lift (PedalId, float x);
+    void dragTo (float x);
+    void drop();
+    void cancelDrag();
+    bool isDragging() const noexcept { return lifted != PedalId::count; }
+    /** The menu of a pedal (right-click) and of the dashed place. */
+    juce::PopupMenu menuFor (PedalId);
+    juce::PopupMenu addMenu();
+    void takeOff (PedalId);
+    void add (PedalId);
+
+    /** The pictures' geometry (their units): the board, the row of pedals and the place after them, the hint. */
+    static constexpr float boardX = 160.0f, boardW = 1280.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
+    static constexpr float pedalTop = 300.0f, gap = 50.0f, placeW = 230.0f, placeH = 400.0f, placeDrop = 52.0f, rowCentre = 800.0f, hintY = 902.0f;
+
+private:
+    static constexpr int numPedals = (int) PedalId::count;
+    art::LineArt board;
+    std::array<std::unique_ptr<PedalUnit>, (size_t) numPedals> pedals;
+    std::array<st::Animated, (size_t) numPedals> glide, presence;
+    std::array<float, (size_t) numPedals> lastLeft {};      // where a pedal was last (it fades out there when taken off)
+    AddPlace addPlace;
+    st::Animated placeGlide;
+    BoardOrder order;
+    PedalId lifted = PedalId::count;
+    float liftX = 0.0f, liftGrab = 0.0f;                    // pictures' units
+    bool placed = false;
+
+    /** The left edge of each pedal in an order (by kind), and of the dashed place. */
+    std::array<float, (size_t) numPedals> lefts (const BoardOrder&) const;
+    float placeLeft (const BoardOrder&) const;
+    void arrange (const BoardOrder&, bool animate);
+    void layoutPedals();
+    void buildBoard();
 };
 
 } // namespace stg
