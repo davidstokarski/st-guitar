@@ -1,18 +1,57 @@
 #pragma once
 #include "ViewBase.h"
+#include "AmpArt.h"
+#include "MicPanel.h"
 
 namespace stg
 {
 
-/** The cab and its mics (pictures 1C - 1E): the cab in the middle (split down the middle with a squiggle when the sides differ), a mic panel either side (MicPanel.h) in its cab's colour; a side that is off is faded and does not glow.
-    Stub of the foundation: shows its name until branch build/amp-view builds it. */
+/** The cab and its mics (pictures 1C - 1E, `cabView` in docs/design/mockup/gtr/one13.mjs): the stack in the middle with
+    each side's mic on its speaker (L / R tags), a mic panel either side (MicPanel.h) in its cab's colour. When the sides
+    differ (another cab, or an impulse response on one side) the cab is split down the middle by a wavy line, each half in
+    its side's colour (1D). A side that is off is faded and does not glow, its mic on the cab fades too (1E).
+
+    Drag a mic over the four speakers: it snaps to the speaker it is over (its rim lights while dragging) and the distance
+    from the speaker's middle sets the position (cap centre .. cone edge); Shift drags finely, double-click types the
+    position, Cmd- or Alt-click puts it back, the wheel moves it in or out, right-click chooses the speaker. Click the head
+    to open the Amp view. */
 class CabView : public ViewBase
 {
 public:
     CabView (StGuitarProcessor&, ViewState&);
+    ~CabView() override;
     void tick (double dt) override;
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    const art::AmpArt& getArt() const noexcept { return art; }
+    MicPanel& getPanel (int side) const noexcept { return *panels[(size_t) side]; }
+    juce::Component& getMicHandle (int side) const noexcept;
+    juce::Component& getHead() const noexcept;
+    /** Where a side's mic aims (its capsule), in this view's coordinates. */
+    juce::Point<float> micOnScreen (int side) const;
+    /** A point on a speaker (0..3) at a position (0..1) and an angle round it, in this view's coordinates. */
+    juce::Point<float> speakerOnScreen (int speaker, float position, float angle) const;
+    /** How faded each mic on the cab is (1 = not at all). */
+    float getMicAlpha (int side) const noexcept { return micAlpha[(size_t) side].current; }
+    /** The angle round its speaker a side's mic sits at (editor-only, kept in uiState). */
+    float micAngle (int side) const;
+    void setMicAngle (int side, float degrees);
+
+private:
+    struct MicHandle;
+    struct HeadLink;
+
+    art::AmpArt art;
+    std::array<std::unique_ptr<MicPanel>, 2> panels;
+    std::array<std::unique_ptr<MicHandle>, 2> handles;
+    std::unique_ptr<HeadLink> head;
+    float ampLevel = 0.0f;
+    std::array<float, 2> sideLevels { 0.0f, 0.0f };
+    std::array<st::Animated, 2> micAlpha;
+    st::Animated lamp;
+
+    void placeHandles();
 };
 
 } // namespace stg

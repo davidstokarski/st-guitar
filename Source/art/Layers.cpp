@@ -39,6 +39,23 @@ namespace
     }
 
     float scaleOf (const juce::AffineTransform& t) { return std::sqrt (std::abs (t.getDeterminant())); }
+
+    /** Multiplies a premultiplied ARGB image by a mask's alpha (same size). */
+    void applyMask (juce::Image& img, const juce::Image& m)
+    {
+        if (! img.isValid() || ! m.isValid()) return;
+        juce::Image::BitmapData d (img, juce::Image::BitmapData::readWrite);
+        const juce::Image::BitmapData k (m, juce::Image::BitmapData::readOnly);
+        if (d.pixelFormat != juce::Image::ARGB || k.pixelFormat != juce::Image::ARGB) return;
+        for (int y = 0; y < juce::jmin (d.height, k.height); ++y)
+            for (int x = 0; x < juce::jmin (d.width, k.width); ++x)
+            {
+                auto* p = reinterpret_cast<juce::PixelARGB*> (d.getPixelPointer (x, y));
+                const auto a = reinterpret_cast<const juce::PixelARGB*> (k.getPixelPointer (x, y))->getAlpha();
+                if (a == 0) p->setARGB (0, 0, 0, 0);
+                else if (a < 255) p->multiplyAlpha ((int) a);
+            }
+    }
 }
 
 void blur (juce::Image& img, float sigma)
@@ -176,6 +193,12 @@ void LineArt::setTransform (juce::AffineTransform t)
 
 void LineArt::release() { images = {}; }
 
+void LineArt::setMask (Mask m)
+{
+    mask = std::move (m);
+    release();
+}
+
 bool LineArt::isRenderedFor (float pixelScale) const noexcept { return images.base.isValid() && std::abs (images.scale - pixelScale) < 0.001f; }
 
 size_t LineArt::imageBytes() const noexcept
@@ -306,6 +329,13 @@ void LineArt::render (float pixelScale)
             g.setColour (o.paint);
             drawText (g, o.string, o.x, o.y, o.typeface, o.justification);
         }
+    }
+    // only in part
+    if (mask)
+    {
+        auto m = newImage();
+        mask (m, juce::AffineTransform::translation ((float) -images.area.getX(), (float) -images.area.getY()).scaled (pixelScale));
+        for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over }) applyMask (*i, m);
     }
 }
 

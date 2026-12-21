@@ -72,6 +72,12 @@ public:
     void paint (juce::Graphics&, float level, float lit = 1.0f);
     /** Frees the images (they come back at the next paint). */
     void release();
+
+    /** Shows the drawing only in part (fades at its ends, places cleared behind text): `paint` draws a mask into an empty
+        image covering the drawing, in component coordinates through `toImage`; the drawing shows as much as the mask's
+        alpha. Applied once when the images are rendered (setting it drops them). An empty function: no mask. */
+    using Mask = std::function<void (juce::Image& mask, const juce::AffineTransform& toImage)>;
+    void setMask (Mask);
     /** Bytes the images take. */
     size_t imageBytes() const noexcept;
 
@@ -94,6 +100,7 @@ private:
     std::vector<Op> ops;
     juce::Colour colour { 0xfff2605d };
     juce::AffineTransform transform;
+    Mask mask;
 
     struct Images
     {
