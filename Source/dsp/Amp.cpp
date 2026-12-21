@@ -1,5 +1,7 @@
 #include "Amp.h"
 
+#include <cstring>
+
 namespace stg
 {
 
@@ -23,8 +25,6 @@ namespace stg
 namespace
 {
     constexpr int kBlock = 8;                          // knobs ease and coefficients follow per block of this many samples
-
-    struct Gains { double input, pre, bright, crunch, master; };
 
     constexpr double kV1 = 1.6, kV2 = 20.0, kV3 = 12.0, kV4 = 10.0;           // the stages' gains
     constexpr double kCathode2 = 0.45, kCathode3 = 0.35, kCathode4 = 0.5;      // their low-frequency gain (partly bypassed cathodes)
@@ -94,30 +94,63 @@ void Amp::reset() noexcept
     }
     fresh = true;
     silent = false;
+    linked = true;
 }
 
 //==============================================================================
 void Amp::updateGains() noexcept
 {
-    inputGain = 1.0 - 0.5 * input.value;
-    preGain = pregain (gain.value);
+    set.input = 1.0 - 0.5 * input.value;
+    set.pre = pregain (gain.value);
     const double g = juce::jlimit (0.0, 1.0, gain.value / 10.0);
-    brightGain = std::pow (10.0, bright.value * (3.0 + 12.0 * std::pow (1.0 - g, 1.5)) / 20.0);   // +15 dB at Gain 0 .. +3 dB at 10
-    crunchMix = crunch.value;
+    set.bright = std::pow (10.0, bright.value * (3.0 + 12.0 * std::pow (1.0 - g, 1.5)) / 20.0);   // +15 dB at Gain 0 .. +3 dB at 10
+    set.crunch = crunch.value;
     const double m = master.value / 10.0;
-    masterGain = kMasterMax * m * m;
+    set.master = kMasterMax * m * m;
 }
 
 void Amp::updateStack() noexcept
 {
-    stack.design (toneStack ((float) low.value, (float) mid.value, (float) high.value), fs);
+    set.stack.design (toneStack ((float) low.value, (float) mid.value, (float) high.value), fs);
 }
 
 void Amp::updateFeedback() noexcept
 {
     using st::dsp::SvfMode;
-    resonanceFilter = st::dsp::SvfCoeffs::design (SvfMode::bell, fs, 95.0, 0.9, 0.9 * resonance.value);        // 0 .. +9 dB
-    presenceFilter = st::dsp::SvfCoeffs::design (SvfMode::highShelf, fs, 3000.0, 0.6, 0.9 * presence.value - 1.0);   // -1 .. +8 dB
+    set.resonance = st::dsp::SvfCoeffs::design (SvfMode::bell, fs, 95.0, 0.9, 0.9 * resonance.value);            // 0 .. +9 dB
+    set.presence = st::dsp::SvfCoeffs::design (SvfMode::highShelf, fs, 3000.0, 0.6, 0.9 * presence.value - 1.0);  // -1 .. +8 dB
+}
+
+double Amp::tick (Channel& c, double x, const Glide& g) noexcept
+{
+    double y = c.dcIn.hp (g.input * x, gDcIn);
+
+    // V1, then the tight coupling, Bright and the pre-gain
+    y = stage (c, 0, kV1 * c.grid1.lp (y, gGrid1));
+    y = g.pre * c.bright.highShelf (c.tight.hp (y, gTight), gBright, g.bright);
+
+    // V2
+    y = kV2 * c.cathode2.lowShelf (c.grid2.lp (y, gGrid2), gCathode2, kCathode2);
+    const double two = c.couple3.hp (stage (c, 1, y), gCouple3);
+
+    // V3, which Crunch leaves out (keeping the polarity of the full chain)
+    y = kV3 * c.cathode3.lowShelf (c.grid3.lp (two, gGrid3), gCathode3, kCathode3);
+    const double three = stage (c, 2, y);
+    y = three + g.crunch * (-two - three);
+
+    // V4
+    y = kV4 * c.cathode4.lowShelf (c.grid4.lp (c.couple4.hp (y, gCouple4), gGrid4), gCathode4, kCathode4);
+    y = c.plate4.lp (stage (c, 3, y), gPlate4);
+
+    // tone stack, Master, the power amp's feedback shaping, the power tubes with their sagging supply
+    y = g.master * g.stack.run (y, c.stack);
+    y = c.presence.run (c.resonance.run (y, g.resonance), g.presence);
+    const double headroom = 1.0 / (1.0 + kSag * c.sag);
+    const double out = headroom * c.power.run (y / headroom, pentode);
+    const double level = std::abs (out);
+    c.sag += (level > c.sag ? sagAttack : sagRelease) * (level - c.sag);
+
+    return kOutput * c.transformerHigh.lp (c.transformerLow.hp (out, gTransformerLow), gTransformerHigh);
 }
 
 double Amp::stage (Channel& c, int index, double u) noexcept
@@ -170,74 +203,71 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
         silent = false;
     }
 
+    // a mono guitar comes in as two equal channels: then one runs and the other is a copy (bit for bit what it would be)
+    if (linked && std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) != 0)
+    {
+        channels[1] = channels[0];
+        linked = false;
+    }
+
     for (int start = 0; start < n; start += kBlock)
     {
         const int end = juce::jmin (n, start + kBlock);
-        const Gains from { inputGain, preGain, brightGain, crunchMix, masterGain };
+        const double inv = 1.0 / (double) (end - start);
         bool gains = false, tone = false, feedback = false;
         for (auto* e : { &gain, &master, &input, &bright, &crunch }) gains = e->step (ease) || gains;
         for (auto* e : { &low, &mid, &high }) tone = e->step (ease) || tone;
         for (auto* e : { &presence, &resonance }) feedback = e->step (ease) || feedback;
-        const circuit::ToneStack stackFrom = stack;
-        const st::dsp::SvfCoeffs resonanceFrom = resonanceFilter, presenceFrom = presenceFilter;
-        if (gains) updateGains();
-        if (tone) { updateStack(); stackStep = circuit::ToneStack::step (stackFrom, stack, 1.0 / (double) (end - start)); }
+
+        // everything the knobs set glides sample by sample from where the last block left it (a step per block would buzz)
+        Glide now = set, step;
+        if (gains)
+        {
+            updateGains();
+            step.input = (set.input - now.input) * inv;
+            step.pre = (set.pre - now.pre) * inv;
+            step.bright = (set.bright - now.bright) * inv;
+            step.crunch = (set.crunch - now.crunch) * inv;
+            step.master = (set.master - now.master) * inv;
+        }
+        if (tone)
+        {
+            updateStack();
+            step.stack = circuit::ToneStack::step (now.stack, set.stack, inv);
+        }
         if (feedback)
         {
             updateFeedback();
-            resonanceStep = circuit::svfStep (resonanceFrom, resonanceFilter, 1.0 / (double) (end - start));
-            presenceStep = circuit::svfStep (presenceFrom, presenceFilter, 1.0 / (double) (end - start));
+            step.resonance = circuit::svfStep (now.resonance, set.resonance, inv);
+            step.presence = circuit::svfStep (now.presence, set.presence, inv);
         }
 
-        // gains glide sample by sample from where the last block left them (a step per block would buzz)
-        const double inv = 1.0 / (double) (end - start);
-        const double dInput = (inputGain - from.input) * inv, dPre = (preGain - from.pre) * inv, dBright = (brightGain - from.bright) * inv,
-                     dCrunch = (crunchMix - from.crunch) * inv, dMaster = (masterGain - from.master) * inv;
-
-        for (int ch = 0; ch < 2; ++ch)
+        for (int i = start; i < end; ++i)
         {
-            auto& c = channels[(size_t) ch];
-            float* d = x[ch];
-            double gInput = from.input, gPre = from.pre, gBrightShelf = from.bright, gCrunch = from.crunch, gMaster = from.master;
-            circuit::ToneStack ts = stackFrom;              // the filters' coefficients glide too while their knobs move
-            st::dsp::SvfCoeffs rs = resonanceFrom, ps = presenceFrom;
-            for (int i = start; i < end; ++i)
+            if (gains)
             {
-                if (tone) ts.add (stackStep);
-                if (feedback) { circuit::svfAdd (rs, resonanceStep); circuit::svfAdd (ps, presenceStep); }
-                gInput += dInput;
-                gPre += dPre;
-                gBrightShelf += dBright;
-                gCrunch += dCrunch;
-                gMaster += dMaster;
-                double y = c.dcIn.hp (gInput * (double) d[i], gDcIn);
-
-                // V1, then the tight coupling, Bright and the pre-gain
-                y = stage (c, 0, kV1 * c.grid1.lp (y, gGrid1));
-                y = gPre * c.bright.highShelf (c.tight.hp (y, gTight), gBright, gBrightShelf);
-
-                // V2
-                y = kV2 * c.cathode2.lowShelf (c.grid2.lp (y, gGrid2), gCathode2, kCathode2);
-                const double two = c.couple3.hp (stage (c, 1, y), gCouple3);
-
-                // V3, which Crunch leaves out (keeping the polarity of the full chain)
-                y = kV3 * c.cathode3.lowShelf (c.grid3.lp (two, gGrid3), gCathode3, kCathode3);
-                const double three = stage (c, 2, y);
-                y = three + gCrunch * (-two - three);
-
-                // V4
-                y = kV4 * c.cathode4.lowShelf (c.grid4.lp (c.couple4.hp (y, gCouple4), gGrid4), gCathode4, kCathode4);
-                y = c.plate4.lp (stage (c, 3, y), gPlate4);
-
-                // tone stack, Master, the power amp's feedback shaping, the power tubes with their sagging supply
-                y = gMaster * ts.run (y, c.stack);
-                y = c.presence.run (c.resonance.run (y, rs), ps);
-                const double headroom = 1.0 / (1.0 + kSag * c.sag);
-                const double out = headroom * c.power.run (y / headroom, pentode);
-                const double level = std::abs (out);
-                c.sag += (level > c.sag ? sagAttack : sagRelease) * (level - c.sag);
-
-                d[i] = (float) (kOutput * c.transformerHigh.lp (c.transformerLow.hp (out, gTransformerLow), gTransformerHigh));
+                now.input += step.input;
+                now.pre += step.pre;
+                now.bright += step.bright;
+                now.crunch += step.crunch;
+                now.master += step.master;
+            }
+            if (tone) now.stack.add (step.stack);
+            if (feedback)
+            {
+                circuit::svfAdd (now.resonance, step.resonance);
+                circuit::svfAdd (now.presence, step.presence);
+            }
+            if (linked)
+            {
+                x[0][i] = x[1][i] = (float) tick (channels[0], (double) x[0][i], now);
+            }
+            else
+            {
+                const double left = tick (channels[0], (double) x[0][i], now);   // the two chains overlap in the processor
+                const double right = tick (channels[1], (double) x[1][i], now);
+                x[0][i] = (float) left;
+                x[1][i] = (float) right;
             }
         }
     }

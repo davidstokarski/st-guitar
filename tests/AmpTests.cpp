@@ -500,10 +500,11 @@ static test::Suite feedbackSuite ("amp: Presence lifts the highs, Resonance the 
 
 static test::Suite aliasing ("amp: aliasing at 2x stays well below the harmonics (3 kHz, full gain)", []
 {
-    for (int withDrive = 0; withDrive < 2; ++withDrive)
+    for (int run = 0; run < 4; ++run)
     {
+        const int withDrive = run == 1 ? 1 : 0, os = run < 2 ? 1 : run == 2 ? 0 : 2;     // 2x amp, 2x drive + amp; then 1x, 4x for the record
         const double fs = 44100.0;                        // 3 kHz doesn't divide it, so aliases fall between the harmonics
-        Rig rig (fs, 1, withDrive == 1, true);
+        Rig rig (fs, os, withDrive == 1, true);
         rig.ap.gain = 10.0f;
         rig.ap.master = 6.0f;
         const auto out = rig.run (sine (fs, 3000.0, 0.25f, 4.0));
@@ -527,8 +528,13 @@ static test::Suite aliasing ("amp: aliasing at 2x stays well below the harmonics
         }
         const float peakDbc = (float) (10.0 * std::log10 (aliasPeak / fund)), harmDbc = (float) (10.0 * std::log10 (harmPeak / fund));
         const float ratio = (float) (10.0 * std::log10 (alias / harm));
-        measured (peakDbc < -40.0f && peakDbc < harmDbc - 25.0f && ratio < -35.0f, juce::String (withDrive == 1 ? "drive + amp" : "amp")
-                  + ": strongest alias " + str (peakDbc) + " dBc (at " + str ((float) aliasAt, 0) + " Hz), strongest harmonic " + str (harmDbc)
+        const auto what = juce::String (withDrive == 1 ? "drive + amp" : "amp") + " at " + oversamplingNames[os];
+        if (os != 1)
+        {
+            say (what + " (for the record): strongest alias " + str (peakDbc) + " dBc, all aliases " + str (ratio) + " dB under all harmonics");
+            continue;
+        }
+        measured (peakDbc < -40.0f && peakDbc < harmDbc - 25.0f && ratio < -35.0f, what + ": strongest alias " + str (peakDbc) + " dBc (at " + str ((float) aliasAt, 0) + " Hz), strongest harmonic " + str (harmDbc)
                   + " dBc, all aliases " + str (ratio) + " dB under all harmonics");
     }
 });
@@ -681,6 +687,22 @@ static test::Suite smooth ("amp: knobs and switches move without clicks", []
 
 static test::Suite cpu ("amp: what the drive and the amp cost", []
 {
+    for (int k = 0; k < 2; ++k)
+    {
+        // each part alone at 2x (the oversampler's own cost taken out)
+        Rig bare (48000.0, 1, false, false), rig (48000.0, 1, k == 0, k == 1);
+        const auto g = guitar (48000.0, 10.0);
+        std::vector<float> l (g), r (g);
+        double t0 = test::threadMs();
+        bare.process (l.data(), r.data(), (int) l.size());
+        const double over = test::threadMs() - t0;
+        l = g;
+        r = g;
+        t0 = test::threadMs();
+        rig.process (l.data(), r.data(), (int) l.size());
+        const double ms = (test::threadMs() - t0 - over) / 10.0;
+        say (juce::String (k == 0 ? "the drive" : "the amp") + " alone at 2x: " + str ((float) ms, 1) + " ms per second of stereo audio");
+    }
     for (int os = 0; os <= kMaxOversamplingIndex; ++os)
     {
         Rig rig (48000.0, os);
@@ -825,4 +847,37 @@ static test::Suite presets ("amp: every factory preset plays at a sensible level
         if (! all[(size_t) i].isFactory) continue;
         measured (level > -32.0f && level < -8.0f && top < 1.0f, all[(size_t) i].name + ": " + str (level) + " dBFS RMS, peak " + str (db (top)));
     }
+});
+
+static test::Suite stereo ("amp: two different channels each sound as they would alone (a mono guitar runs once)", []
+{
+    // the amp runs one chain while both channels are the same; when they part it carries on with two, and each channel
+    // must come out bit for bit as if it had been alone
+    const double fs = 48000.0;
+    const auto a = guitar (fs, 3.0);
+    auto b = a;
+    for (size_t i = (size_t) fs; i < b.size(); ++i) b[i] = 0.7f * a[i] + 0.3f * a[i - 37];     // parts after a second
+
+    Rig both (fs, 1), left (fs, 1), right (fs, 1);
+    std::vector<float> l (a), r (b);
+    both.process (l.data(), r.data(), (int) l.size());
+    const auto la = left.run (a), rb = right.run (b);
+    size_t diff = 0;
+    for (size_t i = 0; i < l.size(); ++i) diff += (std::memcmp (&l[i], &la[i], sizeof (float)) != 0 || std::memcmp (&r[i], &rb[i], sizeof (float)) != 0) ? 1 : 0;
+    measured (diff == 0, "samples that differ from each channel alone: " + juce::String ((int) diff));
+
+    // what a stereo input costs (both chains run)
+    std::vector<float> g = guitar (fs, 10.0), h (g);
+    for (size_t i = 1; i < h.size(); ++i) h[i] = 0.9f * g[i] + 0.1f * g[i - 1];
+    Rig bare (fs, 1, false, false), rig (fs, 1);
+    auto l2 = g, r2 = h;
+    double t0 = test::threadMs();
+    bare.process (l2.data(), r2.data(), (int) l2.size());
+    const double over = test::threadMs() - t0;
+    l2 = g;
+    r2 = h;
+    t0 = test::threadMs();
+    rig.process (l2.data(), r2.data(), (int) l2.size());
+    say ("a stereo input at 48 kHz 2x: drive + amp " + str ((float) ((test::threadMs() - t0 - over) / 10.0), 1)
+         + " ms per second (the oversampler " + str ((float) (over / 10.0), 1) + " ms)");
 });
