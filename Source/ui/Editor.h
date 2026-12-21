@@ -29,6 +29,8 @@ public:
     void stepFrame (double dt) { onFrame (dt); }
     /** Shows a view at once, without the cross-fade (tests). */
     void showViewNow (stg::View);
+    /** Every ST plug-in in the session, by track (the header's multiview button). */
+    void openMultiView();
 
 private:
     StGuitarProcessor& proc;
@@ -39,6 +41,7 @@ private:
     stg::Footer footer;
     st::Animated dim;
     std::unique_ptr<st::FrameClock> clock;
+    std::unique_ptr<st::MultiView> multiView;
     juce::Image backdrop;
     float backdropScale = 0.0f;
 

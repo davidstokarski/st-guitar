@@ -7,6 +7,7 @@ StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
 {
     header.setProductName ("Guitar");
     header.setLogoColour (st::Theme::get().silkMark);
+    header.setMultiViewCallback ([this] { openMultiView(); });
 
     views[(size_t) View::pedals]  = std::make_unique<PedalsView> (p, view);
     views[(size_t) View::amp]     = std::make_unique<AmpView> (p, view);
@@ -34,6 +35,22 @@ StGuitarEditor::~StGuitarEditor()
 {
     view.removeChangeListener (this);
     clock.reset();
+    multiView.reset();
+}
+
+void StGuitarEditor::openMultiView()
+{
+    if (multiView != nullptr) { multiView.reset(); return; }
+    st::MultiView::Options o;
+    o.leftmostKind = "ST Guitar";
+    multiView = std::make_unique<st::MultiView> (proc, o);
+    multiView->onClose = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StGuitarEditor> (this)] { if (safe != nullptr) safe->multiView.reset(); });
+    };
+    getContent().addAndMakeVisible (*multiView);
+    multiView->setBounds (getContent().getLocalBounds());
+    multiView->toFront (true);
 }
 
 void StGuitarEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -85,6 +102,7 @@ void StGuitarEditor::layout (juce::Rectangle<int>)
     for (auto& v : views) v->setBounds (0, ViewBase::top, designWidth, ViewBase::bottom - ViewBase::top);
     bar.setBounds (0, Bar::top, designWidth, Bar::height);
     footer.setBounds (0, footerTop, designWidth, Footer::height);
+    if (multiView != nullptr) multiView->setBounds (getContent().getLocalBounds());
 }
 
 void StGuitarEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> area)

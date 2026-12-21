@@ -128,6 +128,34 @@ namespace
 {
     juce::String plain (const juce::String& s) { return s.replace (juce::String::charToString (0x2212), "-"); }
 
+    /** The choice of a model (amp, cab). While there is only one model its range would be a single point, which hosts can't
+        take (an AU reads it back as NaN): the range is then 0..1 and both ends are the one model. With two models or more it
+        is an ordinary choice. */
+    class ModelChoice : public juce::AudioParameterChoice
+    {
+    public:
+        ModelChoice (const juce::String& id, const juce::String& title, const juce::StringArray& models, int def)
+            : AudioParameterChoice (juce::ParameterID { id, 1 }, title, models, def),
+              single (models.size() < 2), defaultIndex (def)
+        {
+        }
+
+        const juce::NormalisableRange<float>& getNormalisableRange() const override { return single ? point : AudioParameterChoice::getNormalisableRange(); }
+
+    private:
+        const bool single;
+        const int defaultIndex;
+        const juce::NormalisableRange<float> point { 0.0f, 1.0f, 1.0f };
+
+        int getNumSteps() const override { return juce::jmax (2, choices.size()); }
+        float getDefaultValue() const override { return convertTo0to1 ((float) defaultIndex); }
+        juce::String getText (float v, int length) const override
+        {
+            return choices[juce::jlimit (0, choices.size() - 1, (int) convertFrom0to1 (v))].substring (0, length);
+        }
+        float getValueForText (const juce::String& text) const override { return convertTo0to1 ((float) juce::jmax (0, choices.indexOf (text.trim(), true))); }
+    };
+
     /** "0.0 dB", "−3.0 dB", "+2.5 dB"; `decimals` 0: "−62 dB". */
     juce::AudioParameterFloatAttributes decibels (int decimals, bool plus = true)
     {
@@ -300,7 +328,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeBool (ids::gateOn, "Gate", true));
         g->addChild (makeFloat (ids::gateThreshold, "Gate Threshold", linear (-90.0f, -20.0f, 0.1f), -62.0f, decibels (0, false)));
         g->addChild (makeBool (ids::doublerOn, "Doubler", false));
-        g->addChild (makeFloat (ids::doublerTime, "Doubler Time", linear (2.0f, 30.0f, 0.01f), 8.0f, millis()));
+        g->addChild (makeFloat (ids::doublerTime, "Doubler Time", skewed (2.0f, 30.0f, 12.0f, 0.01f), 8.0f, millis()));
         g->addChild (makeFloat (ids::outputGain, "Output", linear (-24.0f, 24.0f, 0.01f), 0.0f, decibels (1)));
         g->addChild (makeChoice (ids::oversampling, "Oversampling", oversamplingNames, 1));
         g->addChild (makeBool (ids::bypass, "Bypass", false));
@@ -316,7 +344,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     }
     {
         auto g = group ("amp", "Amp");
-        g->addChild (makeChoice (ids::ampModel, "Amp", ampNames(), 0));
+        g->addChild (std::make_unique<ModelChoice> (ids::ampModel, "Amp", ampNames(), 0));
         g->addChild (makeBool (ids::ampPower, "Amp Power", true));
         g->addChild (makeBool (ids::ampStandby, "Amp Standby", false));
         g->addChild (makeChoice (ids::ampInput, "Amp Input", ampInputNames, 0));
@@ -338,7 +366,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         auto g = std::make_unique<Group> (l ? "micl" : "micr", l ? "Mic L" : "Mic R", " | ");
         g->addChild (makeBool (ids::mic (side, "on"), n + "On", true));
         g->addChild (makeChoice (ids::mic (side, "model"), n + "Model", micNames(), l ? (int) MicModel::dynamic57 : (int) MicModel::ribbon121));
-        g->addChild (makeChoice (ids::cab (side), (l ? "Cab L" : "Cab R"), cabNames(), 0));
+        g->addChild (std::make_unique<ModelChoice> (ids::cab (side), (l ? "Cab L" : "Cab R"), cabNames(), 0));
         g->addChild (makeFloat (ids::mic (side, "speaker"), n + "Speaker", linear (0.0f, 3.0f, 1.0f), l ? 0.0f : 3.0f,
                                 juce::AudioParameterFloatAttributes()
                                     .withStringFromValueFunction ([] (float v, int) { return "Speaker " + juce::String (juce::roundToInt (v) + 1); })

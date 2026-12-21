@@ -162,3 +162,40 @@ static test::Suite orders ("parameters: board and rack orders", []
     test::check (board.size == 1 && board.contains (PedalId::drive) && BoardOrder::unpack (board.pack()) == board, "the board");
     test::check (BoardOrder::unpack (0).size == 0, "an empty board");
 });
+
+static test::Suite hosts ("parameters: hosts can set every one (no NaN, a text for every value)", []
+{
+    StGuitarProcessor p;
+    juce::StringArray bad;
+    for (auto* a : p.getParameters())
+    {
+        auto* r = dynamic_cast<juce::RangedAudioParameter*> (a);
+        if (r == nullptr) continue;
+        const auto def = r->getDefaultValue();
+        bool ok = std::isfinite (def) && def >= 0.0f && def <= 1.0f && r->getNumSteps() >= 2;
+        for (float v : { 0.0f, 0.5f, 1.0f })
+        {
+            r->setValue (v);
+            ok = ok && std::isfinite (r->getValue()) && r->getText (r->getValue(), 64).isNotEmpty();
+            const auto shown = r->getText (r->getValue(), 64);
+            ok = ok && r->getText (r->getValueForText (shown), 64) == shown;            // what it shows, typed, shows the same
+        }
+        r->setValue (def);
+        if (! ok)
+        {
+            juce::String why;
+            why << r->paramID << " (default " << def << ", steps " << r->getNumSteps();
+            for (float v : { 0.0f, 0.5f, 1.0f })
+            {
+                r->setValue (v);
+                const auto shown = r->getText (r->getValue(), 64);
+                why << "; " << v << " -> " << r->getValue() << " \"" << shown << "\" -> \"" << r->getText (r->getValueForText (shown), 64) << "\"";
+            }
+            r->setValue (def);
+            bad.add (why + ")");
+        }
+    }
+    test::check (bad.isEmpty(), "parameters a host can't use: " + bad.joinIntoString (", "));
+    const auto s = p.readSettings();
+    test::check (s.amp.model == AmpModel::tight && s.cab.mics[0].cab == CabModel::modern4x12, "the one amp and the one cab");
+});
