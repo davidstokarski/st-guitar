@@ -1,0 +1,468 @@
+#include "Harness.h"
+
+using namespace stg;
+
+// The Pedals and Effects views and the tuner's panel (branch build/views): their controls, dragging, taking off and adding,
+// the tuner, the time a frame takes, and pictures of their states.
+namespace
+{
+    struct Window
+    {
+        std::unique_ptr<StGuitarProcessor> p = test::prepared();
+        std::unique_ptr<juce::AudioProcessorEditor> ed;
+        StGuitarEditor* e = nullptr;
+
+        explicit Window (View v, std::function<void (StGuitarProcessor&)> setup = {})
+        {
+            test::showView (*p, v);
+            if (setup) setup (*p);
+            ed.reset (p->createEditor());
+            e = dynamic_cast<StGuitarEditor*> (ed.get());
+            e->driveFramesManually();
+            e->showViewNow (v);
+            frames (30);
+        }
+        void frames (int n) { for (int i = 0; i < n; ++i) e->stepFrame (1.0 / 60.0); }
+        PedalsView& pedals() { return dynamic_cast<PedalsView&> (e->getViewComponent (View::pedals)); }
+        EffectsView& effects() { return dynamic_cast<EffectsView&> (e->getViewComponent (View::effects)); }
+        TunerView* tuner()
+        {
+            for (auto* c : e->getContent().getChildren())
+                if (auto* t = dynamic_cast<TunerView*> (c)) return t;
+            return nullptr;
+        }
+    };
+
+    juce::MouseEvent mouse (juce::Component& c, juce::Point<float> at, juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier,
+                            juce::Point<float> down = {}, bool dragged = false)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, mods, juce::MouseInputSource::defaultPressure,
+                                 juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                 juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now,
+                                 down.isOrigin() ? at : down, now, 1, dragged);
+    }
+
+    /** Presses, drags by `by` and lets go, as the mouse would. */
+    void dragBy (juce::Component& c, juce::Point<float> by, juce::ModifierKeys extra = {})
+    {
+        const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | extra.getRawFlags());
+        const auto at = c.getLocalBounds().getCentre().toFloat();
+        c.mouseDown (mouse (c, at, mods));
+        for (int i = 1; i <= 4; ++i) c.mouseDrag (mouse (c, at + by * ((float) i / 4.0f), mods, at, true));
+        c.mouseUp (mouse (c, at + by, mods, at, true));
+    }
+
+    void click (juce::Component& c, juce::Point<float> at, juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier)
+    {
+        c.mouseDown (mouse (c, at, mods));
+        c.mouseUp (mouse (c, at, mods));
+    }
+
+    void wheel (juce::Component& c, float dy)
+    {
+        juce::MouseWheelDetails w {};
+        w.deltaY = dy;
+        c.mouseWheelMove (mouse (c, c.getLocalBounds().getCentre().toFloat(), {}), w);
+    }
+
+    float norm (StGuitarProcessor& p, const juce::String& id) { return p.param (id).getValue(); }
+
+    /** Checks the gestures of a knob: drag up raises it, Shift is finer, Alt-click resets, the wheel nudges. */
+    void checkKnob (StGuitarProcessor& p, HardwareControl* k, const juce::String& what)
+    {
+        test::check (k != nullptr && k->isVisible() && ! k->getBounds().isEmpty(), what + ": there is a knob");
+        if (k == nullptr) return;
+        const auto id = k->getParameter().getParameterID();
+        k->getParameter().setValueNotifyingHost (0.4f);
+        const float v0 = norm (p, id);
+        dragBy (*k, { 0.0f, -18.0f });
+        const float v1 = norm (p, id);
+        test::check (v1 > v0 + 0.05f, what + ": dragging up turns it up (" + juce::String (v0) + " -> " + juce::String (v1) + ")");
+        dragBy (*k, { 0.0f, 18.0f }, juce::ModifierKeys::shiftModifier);
+        const float v2 = norm (p, id);
+        // a choice (the delay's note) may not move at all for so little
+        test::check (v2 <= v1 && v1 - v2 < (v1 - v0) * 0.3f, what + ": Shift is finer");
+        dragBy (*k, { 0.0f, 90.0f }, juce::ModifierKeys::shiftModifier);
+        test::check (norm (p, id) < v1, what + ": and moves it, slowly");
+        click (*k, k->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        test::check (std::abs (norm (p, id) - k->getParameter().getDefaultValue()) < 1.0e-4f, what + ": Alt-click resets");
+        click (*k, k->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::commandModifier));
+        test::check (std::abs (norm (p, id) - k->getParameter().getDefaultValue()) < 1.0e-4f, what + ": Cmd-click resets");
+        const float before = norm (p, id);
+        wheel (*k, 0.2f);
+        test::check (norm (p, id) > before || before > 0.999f, what + ": the wheel nudges it");
+        test::check (k->getTooltip().isNotEmpty(), what + ": has a tooltip");
+    }
+
+    void checkToggle (StGuitarProcessor& p, HardwareControl* t, const juce::String& what)
+    {
+        test::check (t != nullptr && t->isVisible(), what + ": there is a switch");
+        if (t == nullptr) return;
+        const auto id = t->getParameter().getParameterID();
+        const bool before = norm (p, id) >= 0.5f;
+        click (*t, t->getLocalBounds().getCentre().toFloat());
+        test::check ((norm (p, id) >= 0.5f) != before, what + ": a click turns it over");
+        click (*t, t->getLocalBounds().getCentre().toFloat());
+        test::check ((norm (p, id) >= 0.5f) == before, what + ": and back");
+        test::check (t->getTooltip().isNotEmpty(), what + ": has a tooltip");
+    }
+
+    /** The items of a menu that can be chosen, and how many there are in all. */
+    std::pair<juce::StringArray, int> items (const juce::PopupMenu& m)
+    {
+        juce::StringArray enabled;
+        int all = 0;
+        for (juce::PopupMenu::MenuItemIterator it (m); it.next();)
+        {
+            ++all;
+            if (it.getItem().isEnabled) enabled.add (it.getItem().text);
+        }
+        return { enabled, all };
+    }
+
+    /** A point of a hardware's art in a control's own coordinates. */
+    juce::Point<float> artPoint (Hardware& h, HardwareControl& c, juce::Point<float> art)
+    {
+        return art.transformedBy (h.toLocal()) - c.getPosition().toFloat();
+    }
+}
+
+//==============================================================================
+static test::Suite pedalControls ("views: the pedal's knobs and footswitch set its parameters", []
+{
+    Window w (View::pedals);
+    auto& p = *w.p;
+    auto& pedal = w.pedals().getPedal (PedalId::drive);
+    test::check (pedal.isVisible() && pedal.getWidth() > 150 && pedal.getHeight() > 300, "the Drive stands on the board");
+    checkKnob (p, pedal.findControl (ids::driveDrive), "Drive");
+    checkKnob (p, pedal.findControl (ids::driveLevel), "Level");
+    checkKnob (p, pedal.findControl (ids::driveTone), "Tone");
+    checkToggle (p, pedal.findControl (ids::driveOn), "Footswitch");
+    // the lamp follows the switch (eased)
+    test::set (p, ids::driveOn, 0.0f);
+    w.frames (40);
+    test::check (pedal.isOn() < 0.01f && pedal.glow() < 0.01f, "off: the lamp is out and the pedal stops glowing");
+    test::set (p, ids::driveOn, 1.0f);
+    w.frames (2);
+    test::check (pedal.isOn() > 0.05f && pedal.isOn() < 0.99f, "on: the lamp eases in");
+    w.frames (40);
+    test::check (pedal.isOn() > 0.99f && std::abs (pedal.glow() - 0.7f) < 0.01f, "and glows with the level");
+    // a typed value goes through the parameter's text
+    auto& level = p.param (ids::driveLevel);
+    test::check (level.getValueForText ("5") > 0.45f && level.getValueForText ("5") < 0.55f, "a typed value is understood");
+});
+
+static test::Suite rackControls ("views: the rack's knobs, lamps and switches set their parameters", []
+{
+    Window w (View::effects);
+    auto& p = *w.p;
+    auto& comp = w.effects().getUnit (RackId::comp);
+    auto& delay = w.effects().getUnit (RackId::delay);
+    auto& reverb = w.effects().getUnit (RackId::reverb);
+    for (auto* id : { &ids::compThresh, &ids::compRatio, &ids::compAttack, &ids::compRelease, &ids::compMakeup, &ids::compMix })
+        checkKnob (p, comp.findControl (*id), "Compressor " + *id);
+    checkToggle (p, comp.findControl (ids::compOn), "Compressor On");
+    for (auto* id : { &ids::delayFeedback, &ids::delayTone, &ids::delayMix })
+        checkKnob (p, delay.findControl (*id), "Delay " + *id);
+    checkToggle (p, delay.findControl (ids::delayOn), "Delay On");
+    checkToggle (p, delay.findControl (ids::delayPingPong), "Ping-pong");
+    for (auto* id : { &ids::reverbPre, &ids::reverbSize, &ids::reverbDecay, &ids::reverbDamp, &ids::reverbMix })
+        checkKnob (p, reverb.findControl (*id), "Reverb " + *id);
+    checkToggle (p, reverb.findControl (ids::reverbOn), "Reverb On");
+
+    // Time: the note while Sync is on, the time while it is off; the window shows what it plays
+    test::check (test::get (p, ids::delaySync) > 0.5f, "Sync is on by default");
+    test::check (delay.readout().first == "375" && delay.readout().second.endsWith ("Synced"), "the window: 375 ms, 1/8 dotted at 120 BPM: "
+                 + delay.readout().first + " / " + delay.readout().second);
+    test::check (! delay.findControl (ids::delayTime)->isVisible(), "the time's knob waits while Sync is on");
+    checkKnob (p, delay.findControl (ids::delayNote), "Delay Time (the note)");
+    auto* sync = delay.findControl (ids::delaySync);
+    checkToggle (p, sync, "Sync");
+    if (sync != nullptr) click (*sync, sync->getLocalBounds().getCentre().toFloat());
+    w.frames (2);
+    test::check (test::get (p, ids::delaySync) < 0.5f, "Sync off");
+    test::check (delay.findControl (ids::delayTime)->isVisible() && ! delay.findControl (ids::delayNote)->isVisible(), "Sync off: the knob sets the time");
+    test::check (delay.readout().first == "380" && delay.readout().second == "Not synced", "the window: 380 ms, not synced: " + delay.readout().first);
+    checkKnob (p, delay.findControl (ids::delayTime), "Delay Time (ms)");
+    w.frames (2);
+    test::check (delay.readout().first == juce::String (juce::roundToInt (p.readSettings().delay.seconds * 1000.0)), "the window follows the knob: " + delay.readout().first);
+
+    // Room / Hall / Plate: click a lamp
+    auto* type = reverb.findControl (ids::reverbType);
+    test::check (type != nullptr, "the reverb's lamps are a control");
+    if (type != nullptr)
+    {
+        const auto win = RackUnit::window();
+        for (int i : { 0, 2, 1 })
+        {
+            click (*type, artPoint (reverb, *type, { win.getX() + 30.0f + 60.0f * (float) i, win.getCentreY() - 6.0f }));
+            test::check (juce::roundToInt (test::get (p, ids::reverbType)) == i, juce::String ("clicking ") + reverbTypeNames[i] + " chooses it");
+        }
+        wheel (*type, -0.2f);
+        test::check (juce::roundToInt (test::get (p, ids::reverbType)) == 0, "the wheel steps through them");
+    }
+
+    // the needle of the gain reduction
+    test::check (std::abs (RackUnit::needleAngle (0.0f) - 38.0f) < 1.0e-3f && std::abs (RackUnit::needleAngle (-5.0f)) < 1.0e-3f
+                 && std::abs (RackUnit::needleAngle (-20.0f) + 38.0f) < 1.0e-3f && RackUnit::needleAngle (-60.0f) >= -48.0f, "the needle's scale: 0, -5, -20 dB");
+    test::check (std::abs (comp.getNeedle() - 38.0f) < 0.5f, "no reduction: the needle rests at 0 dB");
+});
+
+//==============================================================================
+static test::Suite rackDrag ("views: dragging a unit by its ears reorders the rack", []
+{
+    Window w (View::effects);
+    auto& p = *w.p;
+    auto& fx = w.effects();
+    test::check (toText (p.getRack()) == "comp,delay,reverb", "starts as the pictures");
+
+    // the mouse: press the reverb's left ear, drag it up two places, let go
+    auto& reverb = fx.getUnit (RackId::reverb);
+    const auto ear = juce::Point<float> (RackUnit::ear * 0.5f, RackUnit::height * 0.5f).transformedBy (reverb.toLocal());
+    test::check (reverb.isOnEar (ear) && ! reverb.isOnEar (juce::Point<float> (500.0f, 80.0f).transformedBy (reverb.toLocal())), "its ears are where they are drawn");
+    const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+    reverb.mouseDown (mouse (reverb, ear, mods));
+    const float up = 2.0f * EffectsView::pitch * art::kMockupUnit;
+    for (int i = 1; i <= 8; ++i)
+    {
+        reverb.mouseDrag (mouse (reverb, ear.translated (0.0f, -up * (float) i / 8.0f), mods, ear, true));
+        w.frames (1);
+    }
+    test::check (fx.isDragging() && toText (fx.getShownOrder()) == "reverb,comp,delay", "while dragging the others make room: " + toText (fx.getShownOrder()));
+    test::check (toText (p.getRack()) == "comp,delay,reverb", "nothing changes before it is let go");
+    reverb.mouseUp (mouse (reverb, ear.translated (0.0f, -up), mods, ear, true));
+    test::check (! fx.isDragging() && toText (p.getRack()) == "reverb,comp,delay", "let go: the rack plays in the new order: " + toText (p.getRack()));
+    w.frames (60);
+    const float top0 = (float) fx.getUnit (RackId::reverb).getY(), top1 = (float) fx.getUnit (RackId::comp).getY(), top2 = (float) fx.getUnit (RackId::delay).getY();
+    test::check (top0 < top1 && top1 < top2, "and the units glide into their places");
+    test::check (std::abs ((top1 - top0) - EffectsView::pitch * art::kMockupUnit) < 1.5f, "a unit's pitch apart");
+
+    // dragging the middle of a unit doesn't move it
+    auto& comp = fx.getUnit (RackId::comp);
+    const auto middle = juce::Point<float> (700.0f, 40.0f).transformedBy (comp.toLocal());
+    comp.mouseDown (mouse (comp, middle, mods));
+    comp.mouseDrag (mouse (comp, middle.translated (0.0f, 120.0f), mods, middle, true));
+    comp.mouseUp (mouse (comp, middle.translated (0.0f, 120.0f), mods, middle, true));
+    test::check (toText (p.getRack()) == "reverb,comp,delay" && ! fx.isDragging(), "only the ears move a unit");
+
+    // undo puts it back; the view follows
+    p.undoManager.undo();
+    w.frames (60);
+    test::check (toText (p.getRack()) == "comp,delay,reverb" && toText (fx.getShownOrder()) == "comp,delay,reverb", "undo puts the order back");
+
+    // a lifted unit casts a shadow, which goes when it is let go
+    auto findShadow = [&fx]() -> LiftShadow*
+    {
+        for (auto* c : fx.getChildren()) if (auto* sh = dynamic_cast<LiftShadow*> (c)) return sh;
+        return nullptr;
+    };
+    {
+        auto* sh = findShadow();
+        const float y0 = (float) fx.getUnit (RackId::delay).getBounds().getCentreY();
+        fx.lift (RackId::delay, y0);
+        w.frames (30);
+        const auto& kids = fx.getChildren();
+        test::check (sh != nullptr && sh->isVisible() && sh->isFor (&fx.getUnit (RackId::delay))
+                     && kids.indexOf (sh) == kids.indexOf (&fx.getUnit (RackId::delay)) - 1, "a lifted unit casts a shadow, just behind it");
+        fx.cancelDrag();
+        w.frames (60);
+        test::check (sh != nullptr && ! sh->isVisible(), "and it goes when the unit is let go");
+    }
+
+    // the view's own calls, down by one place
+    const float y = (float) fx.getUnit (RackId::comp).getBounds().getCentreY();
+    fx.lift (RackId::comp, y);
+    fx.dragTo (y + EffectsView::pitch * art::kMockupUnit);
+    fx.drop();
+    test::check (toText (p.getRack()) == "delay,comp,reverb", "down one place: " + toText (p.getRack()));
+    fx.lift (RackId::delay, 300.0f);
+    fx.dragTo (600.0f);
+    fx.cancelDrag();
+    test::check (toText (p.getRack()) == "delay,comp,reverb" && ! fx.isDragging(), "a cancelled drag changes nothing");
+});
+
+static test::Suite pedalDrag ("views: dragging a pedal along the board", []
+{
+    Window w (View::pedals);
+    auto& p = *w.p;
+    auto& board = w.pedals();
+    auto& drive = board.getPedal (PedalId::drive);
+    const int x0 = drive.getX();
+    // one pedal: it can be lifted and moved, and lands where it was (there is nothing to swap with)
+    const auto at = juce::Point<float> (PedalUnit::width * 0.5f, 300.0f).transformedBy (drive.toLocal());
+    const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+    drive.mouseDown (mouse (drive, at, mods));
+    for (int i = 1; i <= 6; ++i) { drive.mouseDrag (mouse (drive, at.translated (20.0f * (float) i, 0.0f), mods, at, true)); w.frames (1); }
+    test::check (board.isDragging() && drive.getX() > x0 + 80, "a lifted pedal follows the pointer");
+    drive.mouseUp (mouse (drive, at.translated (120.0f, 0.0f), mods, at, true));
+    w.frames (90);
+    test::check (! board.isDragging() && std::abs (drive.getX() - x0) <= 1 && toText (p.getBoard()) == "drive", "and glides back to its place on the board");
+    // the knobs don't move the pedal
+    dragBy (*drive.findControl (ids::driveDrive), { 60.0f, 0.0f });
+    test::check (! board.isDragging() && drive.getX() == x0, "turning a knob sideways doesn't move the pedal");
+    // the order in the state is what the board shows
+    test::check (toText (board.getShownOrder()) == toText (p.getBoard()), "the board shows the state's order");
+});
+
+static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units", []
+{
+    {
+        Window w (View::effects);
+        auto& p = *w.p;
+        auto& fx = w.effects();
+        const auto full = items (fx.addMenu());
+        test::check (full.first.isEmpty() && full.second == 1, "everything in the rack: the menu says so");
+        test::check (items (fx.menuFor (RackId::delay)).first.contains ("Take out of the rack"), "a unit's menu offers to take it out");
+        fx.takeOut (RackId::delay);
+        test::check (toText (p.getRack()) == "comp,reverb", "taken out: " + toText (p.getRack()));
+        w.frames (60);
+        test::check (! fx.getUnit (RackId::delay).isVisible(), "it fades away");
+        test::check (std::abs ((float) fx.getAddPlace().getY() - ((float) fx.getUnit (RackId::reverb).getBottom() - 20.0f)) < 40.0f, "the place to add moves up under the last unit");
+        const auto offered = items (fx.addMenu()).first;
+        test::check (offered == juce::StringArray { "Delay" }, "the place offers what is missing: " + offered.joinIntoString (","));
+        fx.add (RackId::delay);
+        w.frames (60);
+        test::check (toText (p.getRack()) == "comp,reverb,delay" && fx.getUnit (RackId::delay).isVisible() && fx.getUnit (RackId::delay).getAlpha() > 0.99f, "added at the bottom");
+        p.undoManager.undo();
+        test::check (toText (p.getRack()) == "comp,reverb", "adding is one undo step");
+    }
+    {
+        Window w (View::pedals);
+        auto& p = *w.p;
+        auto& board = w.pedals();
+        const float placeX0 = (float) board.getAddPlace().getX();
+        board.takeOff (PedalId::drive);
+        test::check (p.getBoard().size == 0, "the Drive is taken off the board");
+        w.frames (60);
+        test::check (! board.getPedal (PedalId::drive).isVisible(), "it fades away");
+        test::check ((float) board.getAddPlace().getX() < placeX0 - 50.0f, "the place to add moves into the middle");
+        test::check (items (board.menuFor (PedalId::drive)).first.contains ("Take off the board"), "a pedal's menu offers to take it off");
+        const auto offered = items (board.addMenu()).first;
+        test::check (offered == juce::StringArray { "Drive" }, "the place offers the Drive: " + offered.joinIntoString (","));
+        board.add (PedalId::drive);
+        w.frames (60);
+        test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
+    }
+});
+
+//==============================================================================
+static test::Suite tuner ("views: the tuner opens, reads and closes", []
+{
+    Window w (View::amp);
+    auto& p = *w.p;
+    test::check (w.tuner() != nullptr, "the window has the tuner's panel");
+    if (w.tuner() == nullptr) return;
+    auto& t = *w.tuner();
+    test::check (! t.isVisible(), "closed at first");
+    p.getEngine().tunerOpen.store (true);
+    w.frames (2);
+    test::check (t.isVisible() && t.getPresence() > 0.05f && t.getPresence() < 0.95f, "it eases in");
+    w.frames (40);
+    test::check (t.getPresence() > 0.99f, "and is open");
+    test::check (t.noteText().isEmpty(), "nothing rings: no note");
+    t.hold ({ 40, -12.0f });
+    w.frames (20);
+    test::check (t.noteText() == "E2" && std::abs (t.getCents() + 12.0f) < 0.5f && ! t.isInTune(), "E2, 12 cents flat: " + t.noteText());
+    t.hold ({ 40, 1.5f });
+    w.frames (40);
+    test::check (t.isInTune(), "within 3 cents it is in tune");
+    t.hold ({ 45, 20.0f });
+    w.frames (2);
+    test::check (t.noteText() == "A2" && std::abs (t.getCents() - 20.0f) < 0.5f, "a new note comes in at its place");
+    test::check (TunerView::noteName (61) == "C#" && TunerView::noteOctave (61) == 4, "note names");
+    const auto closeAt = juce::Point<float> (TunerView::panel().getRight() - 32.0f, TunerView::panel().getY() + 32.0f);
+    const auto local = closeAt.transformedBy (juce::AffineTransform::scale (art::kMockupUnit)) - t.getPosition().toFloat();
+    test::check (t.hitTest (juce::roundToInt (local.x), juce::roundToInt (local.y)) && ! t.hitTest (2, 2), "it takes clicks only on its panel");
+    click (t, local);
+    test::check (! p.getEngine().tunerOpen.load(), "its × closes it");
+    w.frames (60);
+    test::check (! t.isVisible(), "and it eases out");
+});
+
+//==============================================================================
+static test::Suite frameTime ("views: a frame of the window takes under 10 ms at 2x while the level moves", []
+{
+    auto measure = [] (View v, std::function<void (StGuitarProcessor&)> setup, const juce::String& what)
+    {
+        Window w (v, setup);
+        if (setup) w.frames (60);
+        juce::Image img (juce::Image::ARGB, 2 * StGuitarEditor::designWidth, 2 * StGuitarEditor::designHeight, true);
+        int count = 0;
+        auto frame = [&]
+        {
+            // as while playing: the level moves every frame, so every unit glows anew
+            w.p->getEngine().levelOverride.store (0.5f + 0.04f * (float) (count++ % 6));
+            w.e->stepFrame (1.0 / 60.0);
+            juce::Graphics g (img);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            w.e->paintEntireComponent (g, true);
+        };
+        frame();                                       // the first frame renders the drawings once
+        constexpr int n = 12;
+        double worst = 0.0, total = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double t0 = test::threadMs();
+            frame();
+            const double ms = test::threadMs() - t0;
+            worst = juce::jmax (worst, ms);
+            total += ms;
+        }
+        std::cout << "    " << what << ": " << juce::String (total / n, 2) << " ms a frame (worst " << juce::String (worst, 2) << " ms), whole window at 2x" << std::endl;
+        test::check (total / n < 10.0, what + ": under 10 ms");
+    };
+    measure (View::pedals, {}, "Pedals");
+    measure (View::effects, {}, "Effects");
+    measure (View::effects, [] (StGuitarProcessor& p) { p.getEngine().tunerOpen.store (true); }, "Effects with the tuner open");
+});
+
+//==============================================================================
+// Pictures (StGuitarPluginTests --snapshot <dir>): the states of these views besides 1A and 1G
+namespace
+{
+    test::Shot driveOff ("3A_pedals_drive_off", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); test::set (p, ids::driveOn, 0.0f); });
+    test::Shot offBoard ("3B_pedals_board_empty", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard ({}); });
+    test::Shot reordered ("3C_effects_reordered", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("reverb,comp,delay")); });
+    test::Shot takenOut ("3D_effects_delay_taken_out", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("comp,reverb")); });
+    test::Shot unitsOff ("3E_effects_off_free_time", [] (StGuitarProcessor& p)
+    {
+        test::showView (p, View::effects);
+        test::set (p, ids::compOn, 0.0f);
+        test::set (p, ids::delaySync, 0.0f);
+        test::set (p, ids::reverbType, 2.0f);
+    });
+    TunerView* findTuner (StGuitarEditor& e)
+    {
+        for (auto* c : e.getContent().getChildren()) if (auto* t = dynamic_cast<TunerView*> (c)) return t;
+        return nullptr;
+    }
+    test::Shot tunerOpen ("3F_tuner_open", [] (StGuitarProcessor& p) { test::showView (p, View::amp); p.getEngine().tunerOpen.store (true); },
+                          [] (StGuitarEditor& e) { if (auto* t = findTuner (e)) t->hold ({ 40, -12.0f }); });
+    test::Shot dragging ("3H_effects_dragging_reverb_up", [] (StGuitarProcessor& p) { test::showView (p, View::effects); }, [] (StGuitarEditor& e)
+    {
+        auto& fx = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        const float y = (float) fx.getUnit (RackId::reverb).getBounds().getCentreY();
+        fx.lift (RackId::reverb, y);
+        fx.dragTo (y - 1.4f * EffectsView::pitch * art::kMockupUnit);
+    });
+    test::Shot turning ("3I_pedal_knob_turning", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); }, [] (StGuitarEditor& e)
+    {
+        auto& board = dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals));
+        if (auto* k = board.getPedal (PedalId::drive).findControl (ids::driveDrive))
+        {
+            const auto at = k->getLocalBounds().getCentre().toFloat();
+            k->mouseDown (mouse (*k, at));
+            k->mouseDrag (mouse (*k, at.translated (0.0f, -20.0f), juce::ModifierKeys::leftButtonModifier, at, true));
+        }
+    });
+    test::Shot typing ("3J_rack_value_entry", [] (StGuitarProcessor& p) { test::showView (p, View::effects); }, [] (StGuitarEditor& e)
+    {
+        auto& fx = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        if (auto* k = fx.getUnit (RackId::delay).findControl (ids::delayFeedback))
+            k->mouseDoubleClick (mouse (*k, k->getLocalBounds().getCentre().toFloat()));
+    });
+    test::Shot tunerInTune ("3G_tuner_in_tune", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.getEngine().tunerOpen.store (true); },
+                            [] (StGuitarEditor& e) { if (auto* t = findTuner (e)) t->hold ({ 45, 1.0f }); });
+}
+
