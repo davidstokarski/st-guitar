@@ -45,7 +45,7 @@ void Gate::process (float* const* x, int n, const GateParams& p) noexcept
     int h = held;
     for (int i = 0; i < n; ++i)
     {
-        const float a = juce::jmax (std::abs (x[0][i]), std::abs (x[1][i]));
+        const float a = juce::jmin (1.0e4f, juce::jmax (std::abs (x[0][i]), std::abs (x[1][i])));     // nothing broken stays in the key
         k = a > k ? a : k * keyFall;
         if (on)
         {

@@ -107,7 +107,8 @@ void Compressor::process (float* const* x, int n, const CompParams& p) noexcept
 
     // the level needs a moment itself (its window): what is left of the attack belongs to the gain
     const auto coeff = [this] (double ms) { return blockCoeff (juce::jmax (0.02, ms), fs, tick); };
-    const float attack = coeff ((double) p.attackMs - 0.25), release = coeff ((double) p.releaseMs);
+    // and the level itself takes a moment to fall (its peak): what is left of the release belongs to the gain
+    const float attack = coeff ((double) p.attackMs - 0.25), release = coeff (juce::jmax (0.6 * (double) p.releaseMs, (double) p.releaseMs - 10.0));
     const float window = coeff (kWindowMs), fall = coeff (kPeakFallMs);
     const double bend = std::tan (kPi * kEarHz / fs), earG = bend / (1.0 + bend);
 
@@ -133,7 +134,7 @@ void Compressor::process (float* const* x, int n, const CompParams& p) noexcept
         const float level = 0.35f * average + 0.65f * peak;
         const float wanted = -curveGain (threshold, slope, fastGainToDb (level));
         amount += (wanted > amount ? attack : release) * (wanted - amount);
-        if (amount < 1.0e-6f) amount = 0.0f;
+        if (amount < 1.0e-3f && wanted < 1.0e-3f) amount = 0.0f;       // a thousandth of a dB: done (the gain still ramps there)
         const float goal = juce::exactlyEqual (amount, 0.0f) ? 1.0f : fastDbToGain (-amount);
         step = juce::exactlyEqual (goal, gain) ? 0.0f : (goal - gain) / (float) tick;
         if (juce::exactlyEqual (goal, 1.0f) && std::abs (gain - 1.0f) < 1.0e-6f) { gain = 1.0f; step = 0.0f; }

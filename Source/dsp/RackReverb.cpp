@@ -45,7 +45,7 @@ void Reverb::process (float* const* x, int n, const ReverbParams& p) noexcept
     r.decaySeconds = p.decaySeconds;
     r.predelayMs = p.preDelayMs;
     r.size = room ? 0.3f + 0.6f * size : p.type == ReverbType::hall ? 0.7f + 0.5f * (size - 0.5f) : 0.5f + 0.6f * (size - 0.5f);
-    r.tone = juce::jlimit (-1.0f, 1.0f, 0.3f - 0.8f * damping - (room ? 0.35f : 0.0f));
+    r.tone = juce::jlimit (-1.0f, 1.0f, 0.5f - 1.2f * damping - (room ? 0.35f : 0.0f));         // the default (4.4) is neutral
     r.width = 1.0f;
     r.modulation = p.type == ReverbType::plate ? 0.25f : 0.5f;                     // enough that no single tone rings on
     engine.setParams (r);
