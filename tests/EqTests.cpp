@@ -505,6 +505,9 @@ static test::Suite eqSpectralPlugin ("eq: a spectral band re-times the plug-in",
     test::set (*q, ids::band (0, "dyn_thresh"), 0.0f);
     test::set (*q, ids::band (0, "dyn_spectral"), 1.0f);
     q->applyPendingChanges();
+    // the mics hear the speaker a little later (the air between them): a plain impulse on each side keeps only the latency
+    for (int side = 0; side < limits::numSides; ++side) q->setImpulseResponse (side, "Impulse", 48000.0, { 1.0f });
+    q->getEngine().cab.waitForDesigns (5000);
     const int reported = q->getLatencySamples();
     juce::AudioBuffer<float> silent (2, 512), b (2, 8192);
     juce::MidiBuffer midi;
