@@ -881,3 +881,52 @@ static test::Suite stereo ("amp: two different channels each sound as they would
     say ("a stereo input at 48 kHz 2x: drive + amp " + str ((float) ((test::threadMs() - t0 - over) / 10.0), 1)
          + " ms per second (the oversampler " + str ((float) (over / 10.0), 1) + " ms)");
 });
+
+// Listening files of the whole plug-in: STG_RENDER_DIR=<folder> StGuitarPluginTests --only "plug-in: listening"
+// Each factory preset with the pickup-like test guitar (chords, then chugs) in mono, through everything (gate, pedals, amp,
+// cab, EQ, doubler, rack) at 48 kHz, written as stereo files.
+static test::Suite pluginListening ("plug-in: listening files of the factory presets (STG_RENDER_DIR)", []
+{
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("STG_RENDER_DIR", {});
+    if (dir.isEmpty()) { say ("set STG_RENDER_DIR to a folder to render them"); return; }
+    const juce::File folder (dir);
+    folder.createDirectory();
+    const double fs = 48000.0;
+    const int block = 512;
+    auto in = pickup (guitar (fs, 8.0), fs);
+    const auto ch = pickup (chugs (fs, 8.0), fs);
+    in.insert (in.end(), (size_t) fs, 0.0f);
+    in.insert (in.end(), ch.begin(), ch.end());
+    in.insert (in.end(), (size_t) (3.0 * fs), 0.0f);                       // let the delay and reverb ring out
+
+    auto p = test::prepared (fs, block, 1);
+    const auto& all = p->presets.getPresets();
+    for (int i = 0; i < (int) all.size(); ++i)
+    {
+        if (! all[(size_t) i].isFactory) continue;
+        p->presets.loadPreset (i);
+        p->applyPendingChanges();
+        p->getEngine().cab.waitForDesigns (5000);
+        juce::AudioBuffer<float> b (2, block), out (2, (int) in.size());
+        juce::MidiBuffer midi;
+        for (int k = 0; k < 40; ++k) { b.clear(); p->processBlock (b, midi); }      // settle (glides, cab crossfades)
+        for (int at = 0; at < (int) in.size(); at += block)
+        {
+            const int n = juce::jmin (block, (int) in.size() - at);
+            b.clear();
+            b.copyFrom (0, 0, in.data() + at, n);
+            p->processBlock (b, midi);
+            for (int c = 0; c < 2; ++c) out.copyFrom (c, at, b, c, 0, n);
+        }
+        const auto f = folder.getChildFile (juce::String (i).paddedLeft ('0', 2) + " " + all[(size_t) i].name + ".wav");
+        f.deleteFile();
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
+        if (auto w = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (2).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        const float top = juce::jmax (out.getMagnitude (0, 0, out.getNumSamples()), out.getMagnitude (1, 0, out.getNumSamples()));
+        const float level = juce::jmax (out.getRMSLevel (0, 0, out.getNumSamples()), out.getRMSLevel (1, 0, out.getNumSamples()));
+        say (all[(size_t) i].name + ": rms " + str (db (level)) + " dBFS, peak " + str (db (top)) + " dBFS");
+        test::check (std::isfinite (level) && top < 1.0f, all[(size_t) i].name + " renders without clipping");
+    }
+});
