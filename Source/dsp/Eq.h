@@ -29,7 +29,9 @@ public:
     std::atomic<bool> soloTrigger { false };
 
     // For the displays (any thread, no allocation)
-    /** Response of a band in dB; dynDb is added to its gain. Whether the band is used or on isn't asked. */
+    /** Response of a band in dB; dynDb is added to its gain. Whether the band is used or on isn't asked. The same digital
+        designs as the filters that are heard (EqFilter.h), remembered per thread: a curve costs one design and then a few
+        nanoseconds per point. */
     static float bandDb (const BandParams&, float dynDb, double sampleRate, float hz) noexcept;
     /** What the dynamics of a band do right now (dB added to its gain; spectral bands: the average over the band). */
     float dynamicDb (int band) const noexcept;
