@@ -857,6 +857,25 @@ static test::Suite listen ("cab: listening files (STG_CAB_LISTEN=<folder>)", []
                 rig.play (guitar.data(), l.data(), r.data(), n);
                 save (juce::String (m + 1).paddedLeft ('0', 2) + " " + micName ((MicModel) m) + ", " + places[k] + ", " + juce::String ((int) cm) + " cm", l, r);
             }
+    // the responses themselves (mono, 32-bit float, at 48 kHz), to look at
+    auto irs = dir.getChildFile ("responses");
+    irs.createDirectory();
+    for (int m = 0; m < (int) MicModel::count; ++m)
+        for (float pos : { 0.0f, 0.22f, 0.5f, 1.0f })
+            for (float cm : { 0.0f, 2.0f, 15.0f, 30.0f })
+            {
+                const auto h = designed (input ((MicModel) m, pos, cm));
+                auto file = irs.getChildFile (juce::String (micName ((MicModel) m)) + " " + juce::String (pos, 2) + " " + juce::String ((int) cm) + "cm.wav");
+                file.deleteFile();
+                std::unique_ptr<juce::OutputStream> out (file.createOutputStream().release());
+                juce::AudioBuffer<float> b (1, (int) h.size());
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, h[(size_t) i]);
+                auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (1).withBitsPerSample (32)
+                                                                               .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+                if (writer != nullptr) writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+    std::cout << "    " << irs.getFullPathName() << " (the responses)" << std::endl;
+
     for (bool phase : { false, true })
     {
         Rig rig (fs);
