@@ -51,8 +51,8 @@ private:
     std::array<Channel, 2> channels;
 
     circuit::Curve triode, pentode;
-    circuit::ToneStack stack;
-    st::dsp::SvfCoeffs resonanceFilter, presenceFilter;
+    circuit::ToneStack stack, stackStep;                // the design now, and its glide per sample while a knob moves
+    st::dsp::SvfCoeffs resonanceFilter, presenceFilter, resonanceStep, presenceStep;
     circuit::Eased gain, low, mid, high, presence, resonance, master, input, bright, crunch;
     bool fresh = true, silent = false;
 

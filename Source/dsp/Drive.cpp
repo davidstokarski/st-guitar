@@ -16,7 +16,7 @@ namespace stg
 
 namespace
 {
-    constexpr int kBlock = 16;                       // knobs ease and coefficients follow per block of this many samples
+    constexpr int kBlock = 8;                        // knobs ease and coefficients follow per block of this many samples
     constexpr double kMidsHz = 720.0;                // 4.7k with 47 nF
     constexpr double kPassiveHz = 723.0;             // 1k with 220 nF
     constexpr double kShelfZeroHz = 1000.0;          // the tone control's treble shelf starts here
@@ -78,22 +78,30 @@ void Drive::process (float* const* x, int n, const DriveParams& p) noexcept
     for (int start = 0; start < n; start += kBlock)
     {
         const int end = juce::jmin (n, start + kBlock);
+        const double fromGain = gain, fromShelf = shelfGain, fromOut = outGain;
         bool moved = drive.step (ease);
         moved = tone.step (ease) || moved;
         moved = level.step (ease) || moved;
         if (moved) update();
+        // gains glide sample by sample (a step per block would buzz); the filters' corners follow per block
+        const double inv = 1.0 / (double) (end - start);
+        const double dGain = (gain - fromGain) * inv, dShelf = (shelfGain - fromShelf) * inv, dOut = (outGain - fromOut) * inv;
 
         for (int ch = 0; ch < 2; ++ch)
         {
             auto& c = channels[(size_t) ch];
             float* d = x[ch];
+            double g = fromGain, sg = fromShelf, og = fromOut;
             for (int i = start; i < end; ++i)
             {
+                g += dGain;
+                sg += dShelf;
+                og += dOut;
                 const double in = c.dcIn.hp ((double) d[i], gDcIn);
-                const double v = c.feedback.lp (gain * c.mids.hp (in, gMids), gFeedback);
+                const double v = c.feedback.lp (g * c.mids.hp (in, gMids), gFeedback);
                 double o = in + c.diodes.run (v, diodeCurve);
-                o = c.shelf.highShelf (c.passive.lp (o, gPassive), gShelf, shelfGain);
-                d[i] = (float) c.dcOut.hp (outGain * o, gDcOut);
+                o = c.shelf.highShelf (c.passive.lp (o, gPassive), gShelf, sg);
+                d[i] = (float) c.dcOut.hp (og * o, gDcOut);
             }
         }
     }

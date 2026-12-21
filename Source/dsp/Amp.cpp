@@ -22,11 +22,14 @@ namespace stg
 
 namespace
 {
-    constexpr int kBlock = 16;                         // knobs ease and coefficients follow per block of this many samples
+    constexpr int kBlock = 8;                          // knobs ease and coefficients follow per block of this many samples
+
+    struct Gains { double input, pre, bright, crunch, master; };
 
     constexpr double kV1 = 1.6, kV2 = 20.0, kV3 = 12.0, kV4 = 10.0;           // the stages' gains
     constexpr double kCathode2 = 0.45, kCathode3 = 0.35, kCathode4 = 0.5;      // their low-frequency gain (partly bypassed cathodes)
-    constexpr double kPreGainFloor = 0.003;            // what the pre-gain pot passes at 0
+    constexpr double kPreGainFloor = 3.0e-4;           // what the pre-gain pot passes at 0 (-70 dB: Gain 0 plays clean)
+    constexpr double kPreGainTaper = 4.5;              // Gain 2 is about clean, 5 crunch, 7 and up high gain
     constexpr double kBrightHz = 5000.0;               // the bright cap's shelf is full above this
     constexpr double kBiasOnset = 0.15;                // grid current starts here (positive side)
     constexpr double kBiasCharge = 3.0, kBiasRecover = 0.05;                   // per second of excess / seconds
@@ -37,7 +40,7 @@ namespace
     double pregain (double gain) noexcept
     {
         const double g = juce::jlimit (0.0, 1.0, gain / 10.0);
-        return kPreGainFloor + (1.0 - kPreGainFloor) * g * g * g;
+        return kPreGainFloor + (1.0 - kPreGainFloor) * std::pow (g, kPreGainTaper);
     }
 }
 
@@ -170,25 +173,48 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
     for (int start = 0; start < n; start += kBlock)
     {
         const int end = juce::jmin (n, start + kBlock);
+        const Gains from { inputGain, preGain, brightGain, crunchMix, masterGain };
         bool gains = false, tone = false, feedback = false;
         for (auto* e : { &gain, &master, &input, &bright, &crunch }) gains = e->step (ease) || gains;
         for (auto* e : { &low, &mid, &high }) tone = e->step (ease) || tone;
         for (auto* e : { &presence, &resonance }) feedback = e->step (ease) || feedback;
+        const circuit::ToneStack stackFrom = stack;
+        const st::dsp::SvfCoeffs resonanceFrom = resonanceFilter, presenceFrom = presenceFilter;
         if (gains) updateGains();
-        if (tone) updateStack();
-        if (feedback) updateFeedback();
+        if (tone) { updateStack(); stackStep = circuit::ToneStack::step (stackFrom, stack, 1.0 / (double) (end - start)); }
+        if (feedback)
+        {
+            updateFeedback();
+            resonanceStep = circuit::svfStep (resonanceFrom, resonanceFilter, 1.0 / (double) (end - start));
+            presenceStep = circuit::svfStep (presenceFrom, presenceFilter, 1.0 / (double) (end - start));
+        }
+
+        // gains glide sample by sample from where the last block left them (a step per block would buzz)
+        const double inv = 1.0 / (double) (end - start);
+        const double dInput = (inputGain - from.input) * inv, dPre = (preGain - from.pre) * inv, dBright = (brightGain - from.bright) * inv,
+                     dCrunch = (crunchMix - from.crunch) * inv, dMaster = (masterGain - from.master) * inv;
 
         for (int ch = 0; ch < 2; ++ch)
         {
             auto& c = channels[(size_t) ch];
             float* d = x[ch];
+            double gInput = from.input, gPre = from.pre, gBrightShelf = from.bright, gCrunch = from.crunch, gMaster = from.master;
+            circuit::ToneStack ts = stackFrom;              // the filters' coefficients glide too while their knobs move
+            st::dsp::SvfCoeffs rs = resonanceFrom, ps = presenceFrom;
             for (int i = start; i < end; ++i)
             {
-                double y = c.dcIn.hp (inputGain * (double) d[i], gDcIn);
+                if (tone) ts.add (stackStep);
+                if (feedback) { circuit::svfAdd (rs, resonanceStep); circuit::svfAdd (ps, presenceStep); }
+                gInput += dInput;
+                gPre += dPre;
+                gBrightShelf += dBright;
+                gCrunch += dCrunch;
+                gMaster += dMaster;
+                double y = c.dcIn.hp (gInput * (double) d[i], gDcIn);
 
                 // V1, then the tight coupling, Bright and the pre-gain
                 y = stage (c, 0, kV1 * c.grid1.lp (y, gGrid1));
-                y = preGain * c.bright.highShelf (c.tight.hp (y, gTight), gBright, brightGain);
+                y = gPre * c.bright.highShelf (c.tight.hp (y, gTight), gBright, gBrightShelf);
 
                 // V2
                 y = kV2 * c.cathode2.lowShelf (c.grid2.lp (y, gGrid2), gCathode2, kCathode2);
@@ -197,15 +223,15 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
                 // V3, which Crunch leaves out (keeping the polarity of the full chain)
                 y = kV3 * c.cathode3.lowShelf (c.grid3.lp (two, gGrid3), gCathode3, kCathode3);
                 const double three = stage (c, 2, y);
-                y = three + crunchMix * (-two - three);
+                y = three + gCrunch * (-two - three);
 
                 // V4
                 y = kV4 * c.cathode4.lowShelf (c.grid4.lp (c.couple4.hp (y, gCouple4), gGrid4), gCathode4, kCathode4);
                 y = c.plate4.lp (stage (c, 3, y), gPlate4);
 
                 // tone stack, Master, the power amp's feedback shaping, the power tubes with their sagging supply
-                y = masterGain * stack.run (y, c.stack);
-                y = c.presence.run (c.resonance.run (y, resonanceFilter), presenceFilter);
+                y = gMaster * ts.run (y, c.stack);
+                y = c.presence.run (c.resonance.run (y, rs), ps);
                 const double headroom = 1.0 / (1.0 + kSag * c.sag);
                 const double out = headroom * c.power.run (y / headroom, pentode);
                 const double level = std::abs (out);

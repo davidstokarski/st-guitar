@@ -651,8 +651,9 @@ static test::Suite smooth ("amp: knobs and switches move without clicks", []
     const auto x = sine (fs, 196.0, 0.1f, 2.0);
     for (auto& m : moves)
     {
-        // the knobs standing still anywhere along the way: the most there is up there without a click
-        float steady = 0.0f;
+        // the knobs standing still anywhere along the way: the most there is up there without a click (and anything 80 dB
+        // under the signal is no click either)
+        float steady = 0.0f, loudest = 0.0f;
         for (float t : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
         {
             Rig rig (fs, 1);
@@ -660,6 +661,7 @@ static test::Suite smooth ("amp: knobs and switches move without clicks", []
             m.set (rig, t);
             const auto y = rig.run (x);
             steady = juce::jmax (steady, click (y, y.size() / 2, y.size()));
+            loudest = juce::jmax (loudest, peak (y, y.size() / 2));
         }
         Rig rig (fs, 1);
         start (rig);
@@ -671,8 +673,9 @@ static test::Suite smooth ("amp: knobs and switches move without clicks", []
         const size_t at = y.size();
         y.insert (y.end(), yb.begin(), yb.end());
         const float during = click (y, at, at + (size_t) (0.15 * fs));
-        measured (during < 1.5f * juce::jmax (steady, 1.0e-6f), juce::String (m.name) + ": above 15 kHz " + juce::String (during, 2, true)
-                  + " while it moves, at most " + juce::String (steady, 2, true) + " standing still on the way");
+        measured (during < juce::jmax (1.5f * steady, 1.0e-4f * loudest), juce::String (m.name) + ": above 15 kHz " + juce::String (during, 2, true)
+                  + " while it moves, at most " + juce::String (steady, 2, true) + " standing still on the way (the signal's peak "
+                  + juce::String (loudest, 2, true) + ")");
     }
 });
 
@@ -687,5 +690,139 @@ static test::Suite cpu ("amp: what the drive and the amp cost", []
         rig.process (l.data(), r.data(), (int) l.size());
         const double ms = (test::threadMs() - t0) / 10.0;
         measured (ms < 150.0, "48 kHz " + oversamplingNames[os] + ": " + str ((float) ms, 1) + " ms per second of stereo audio (oversampler included)");
+    }
+});
+
+//==============================================================================
+// Listening files: STG_RENDER_DIR=<folder> StGuitarPluginTests --only "amp: listening"
+// The test guitar (chords) and palm-muted chugs through the drive and the amp at a few settings, 48 kHz at 2x as the engine
+// runs them, each also through a rough 4x12-like filter (only for listening here: the real cab is another part).
+namespace
+{
+    void writeWav (const juce::File& f, const std::vector<float>& v, double fs)
+    {
+        f.deleteFile();
+        juce::AudioBuffer<float> b (1, (int) v.size());
+        b.copyFrom (0, 0, v.data(), (int) v.size());
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (f);
+        if (auto w = format.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+
+    /** A bridge humbucker into a cable: the synthetic strings are much brighter than a real pickup, so the files hear them
+        through its resonance (3.2 kHz) and the falling top of a real DI (from ~200 Hz), at a DI's level (peaks -8 dBFS). */
+    std::vector<float> pickup (std::vector<float> v, double fs)
+    {
+        st::dsp::Biquad b;
+        b.prepare (1);
+        b.setParameters (st::dsp::BiquadType::lowPass, fs, 3200.0, 1.3);
+        circuit::OnePole tilt;
+        const double g = circuit::onePoleGain (200.0, fs);
+        juce::ScopedNoDenormals nd;
+        for (auto& x : v) x = (float) (tilt.lp ((double) b.processSample (0, x), g) + 0.05 * (double) x);
+        const float p = peak (v);
+        for (auto& x : v) x *= 0.4f / juce::jmax (1.0e-6f, p);
+        return v;
+    }
+
+    std::vector<float> roughCab (std::vector<float> v, double fs)
+    {
+        using st::dsp::BiquadType;
+        struct F { BiquadType type; double hz, q, db; };
+        for (auto f : { F { BiquadType::highPass, 75.0, 0.8, 0.0 }, F { BiquadType::peak, 110.0, 1.4, 5.0 }, F { BiquadType::peak, 450.0, 1.0, -2.5 },
+                        F { BiquadType::peak, 2400.0, 1.6, 3.0 }, F { BiquadType::lowPass, 5200.0, 0.9, 0.0 }, F { BiquadType::lowPass, 6500.0, 0.6, 0.0 } })
+        {
+            st::dsp::Biquad b;
+            b.prepare (1);
+            b.setParameters (f.type, fs, f.hz, f.q, f.db);
+            juce::ScopedNoDenormals nd;
+            for (auto& x : v) x = b.processSample (0, x);
+        }
+        return v;
+    }
+}
+
+static test::Suite listening ("amp: listening files (STG_RENDER_DIR)", []
+{
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("STG_RENDER_DIR", {});
+    if (dir.isEmpty()) { say ("set STG_RENDER_DIR to a folder to render them"); return; }
+    const juce::File folder (dir);
+    folder.createDirectory();
+    const double fs = 48000.0;
+    struct Setting { const char* name; bool drive, amp; std::function<void (DriveParams&, AmpParams&)> set; };
+    const Setting settings[] {
+        { "1-heavy-rhythm", true, true, [] (DriveParams&, AmpParams&) {} },
+        { "2-heavy-rhythm-no-pedal", false, true, [] (DriveParams&, AmpParams&) {} },
+        { "3-gain-10-bright", true, true, [] (DriveParams&, AmpParams& a) { a.gain = 10.0f; a.bright = true; } },
+        { "4-crunch-gain-4", false, true, [] (DriveParams&, AmpParams& a) { a.crunch = true; a.gain = 4.0f; a.master = 5.0f; } },
+        { "5-edge-of-breakup", false, true, [] (DriveParams&, AmpParams& a) { a.crunch = true; a.bright = true; a.gain = 1.5f; a.master = 6.0f; } },
+        { "6-lead", true, true, [] (DriveParams& d, AmpParams& a)
+          { d.drive = 2.6f; d.tone = 6.0f; d.level = 8.6f; a.gain = 8.0f; a.low = 5.0f; a.mid = 6.2f; a.high = 6.0f; a.presence = 6.4f; a.resonance = 5.4f; a.master = 5.0f; } },
+        { "7-drive-pedal-alone", true, false, [] (DriveParams& d, AmpParams&) { d.drive = 6.0f; d.tone = 5.0f; d.level = 6.0f; } },
+        { "8-di", false, false, [] (DriveParams&, AmpParams&) {} },
+    };
+    const std::pair<const char*, std::vector<float>> inputs[] { { "chords", pickup (guitar (fs, 10.0), fs) }, { "chugs", pickup (chugs (fs, 10.0), fs) } };
+    for (auto& s : settings)
+        for (auto& [what, in] : inputs)
+        {
+            Rig rig (fs, 1, s.drive, s.amp);
+            s.set (rig.dp, rig.ap);
+            const auto out = rig.run (in);
+            const auto base = juce::String (s.name) + "-" + what;
+            writeWav (folder.getChildFile (base + ".wav"), out, fs);
+            const auto cab = roughCab (out, fs);
+            writeWav (folder.getChildFile (base + "-cab.wav"), cab, fs);
+            say (base + ": rms " + str (db (rms (out, (size_t) fs))) + " dBFS, peak " + str (db (peak (out))) + " dBFS; through the rough cab rms "
+                 + str (db (rms (cab, (size_t) fs))) + ", peak " + str (db (peak (cab))));
+            test::check (finiteAndNormal (out) && peak (out) < 1.0f, base + " renders");
+        }
+});
+static test::Suite balance ("amp: a solid low end, cutting upper mids, no fizz (Heavy Rhythm)", []
+{
+    // octaves of the amp's own output (no cab) for chugs from a pickup-like DI: the bass octave near the top, the upper
+    // mids on top, the fizz octave (8 kHz) well under them
+    const double fs = 48000.0;
+    const auto in = pickup (chugs (fs, 8.0), fs);
+    for (int d = 0; d < 2; ++d)
+    {
+        Rig rig (fs, 1, d == 1, true);
+        const auto p = spectrum (rig.run (in), 13, (size_t) fs);
+        std::vector<float> o;
+        for (double c : { 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0 }) o.push_back (band (p, fs, c / 1.414, c * 1.414));
+        const float top = *std::max_element (o.begin(), o.end());
+        juce::String s;
+        for (auto& x : o) { x -= top; s << " " << str (x); }
+        const bool ok = d == 0 ? o[1] > -4.0f && o[5] > -3.0f && o[7] < -4.0f      // the amp: lows and upper mids both near the top
+                               : o[1] > -8.0f && o[1] < -1.0f && o[5] > -1.0f && o[7] < -4.0f;   // with the pedal: tighter, upper mids on top
+        measured (ok, juce::String (d == 1 ? "drive + amp" : "amp") + ", octaves 63 Hz .. 8 kHz against the loudest:" + s + " dB");
+    }
+});
+
+static test::Suite presets ("amp: every factory preset plays at a sensible level", []
+{
+    auto p = test::prepared();
+    const auto& all = p->presets.getPresets();
+    for (int i = 1; i < (int) all.size(); ++i)
+    {
+        p->presets.loadPreset (i);
+        p->applyPendingChanges();
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer midi;
+        TestGuitar g;
+        double sum = 0.0;
+        float top = 0.0f;
+        int count = 0;
+        for (int k = 0; k < 600; ++k)
+        {
+            g.render (b, 48000.0);
+            p->processBlock (b, midi);
+            if (k < 100) continue;
+            for (int c = 0; c < 2; ++c)
+                for (int j = 0; j < 512; ++j) { const float v = b.getSample (c, j); sum += (double) v * v; top = juce::jmax (top, std::abs (v)); ++count; }
+        }
+        const float level = db (std::sqrt (sum / count));
+        if (! all[(size_t) i].isFactory) continue;
+        measured (level > -32.0f && level < -8.0f && top < 1.0f, all[(size_t) i].name + ": " + str (level) + " dBFS RMS, peak " + str (db (top)));
     }
 });

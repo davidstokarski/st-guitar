@@ -60,6 +60,29 @@ struct SvfState
     }
 };
 
+/** Gliding between two SVF designs sample by sample: (to - from) x scale, and adding such a step (the trapezoidal SVF
+    takes coefficients that move). */
+inline st::dsp::SvfCoeffs svfStep (const st::dsp::SvfCoeffs& from, const st::dsp::SvfCoeffs& to, double scale) noexcept
+{
+    st::dsp::SvfCoeffs d;
+    d.a1 = (to.a1 - from.a1) * scale;
+    d.a2 = (to.a2 - from.a2) * scale;
+    d.a3 = (to.a3 - from.a3) * scale;
+    d.m0 = (to.m0 - from.m0) * scale;
+    d.m1 = (to.m1 - from.m1) * scale;
+    d.m2 = (to.m2 - from.m2) * scale;
+    return d;
+}
+inline void svfAdd (st::dsp::SvfCoeffs& c, const st::dsp::SvfCoeffs& d) noexcept
+{
+    c.a1 += d.a1;
+    c.a2 += d.a2;
+    c.a3 += d.a3;
+    c.m0 += d.m0;
+    c.m1 += d.m1;
+    c.m2 += d.m2;
+}
+
 //==============================================================================
 /** One side of a saturating curve: the line up to `knee x ceiling`, then a smooth (algebraic) bend that approaches the
     ceiling. knee = 0 bends from the start (soft, like a grid drawing current); a higher knee clips harder. */
@@ -236,6 +259,30 @@ struct ToneStack
             C[r] = a.C[r];
         }
         D = a.D;
+    }
+
+    /** For gliding between two designs sample by sample: (to - from) x scale, and adding such a step. */
+    static ToneStack step (const ToneStack& from, const ToneStack& to, double scale) noexcept
+    {
+        ToneStack d;
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int c = 0; c < 3; ++c) d.M[r][c] = (to.M[r][c] - from.M[r][c]) * scale;
+            d.N[r] = (to.N[r] - from.N[r]) * scale;
+            d.C[r] = (to.C[r] - from.C[r]) * scale;
+        }
+        d.D = (to.D - from.D) * scale;
+        return d;
+    }
+    void add (const ToneStack& d) noexcept
+    {
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int c = 0; c < 3; ++c) M[r][c] += d.M[r][c];
+            N[r] += d.N[r];
+            C[r] += d.C[r];
+        }
+        D += d.D;
     }
 
     struct State
