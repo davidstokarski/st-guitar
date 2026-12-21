@@ -1,0 +1,147 @@
+#pragma once
+#include "../Params.h"
+
+namespace stg
+{
+
+/** Everything the engine is told, as plain values. The processor fills it from the parameters before every chunk (at most
+    kMaxChunk samples); the views use the same structs for their curves. Knobs of the hardware keep their 0..10; amounts are
+    0..1 unless a unit is named. */
+constexpr int kMaxChunk = 64;
+/** Oversampling of the pedals and the amp: index 0..2 = 1x, 2x, 4x (the `os` parameter). */
+constexpr int kMaxOversamplingIndex = 2;
+constexpr int kMaxOversampledChunk = kMaxChunk << kMaxOversamplingIndex;
+
+// The comparisons below are meant exactly: they tell whether anything at all changed (e.g. for a new design of a cab side).
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
+
+struct GateParams
+{
+    bool on = true;
+    float thresholdDb = -62.0f;
+};
+
+struct DriveParams
+{
+    bool on = true;
+    float drive = 3.8f, tone = 6.2f, level = 7.4f;              // 0..10
+};
+
+struct AmpParams
+{
+    AmpModel model = AmpModel::tight;
+    bool power = true, standby = false;
+    AmpInput input = AmpInput::high;
+    float gain = 7.2f;                                          // 0..10, also the tone stack and the power amp below
+    bool bright = false, crunch = false;
+    float low = 5.5f, mid = 3.8f, high = 6.4f, presence = 5.8f, resonance = 5.0f, master = 4.5f;
+};
+
+/** One side of the cab: its cab, and the mic on it. */
+struct MicParams
+{
+    bool on = true;
+    MicModel model = MicModel::dynamic57;
+    CabModel cab = CabModel::modern4x12;
+    int speaker = 0;                                            // 0..3
+    float position = 0.22f;                                     // 0 = cap centre .. 1 = cone edge
+    float distanceCm = 2.0f;
+    float levelDb = 0.0f;
+    float pan = -0.6f;                                          // -1..1
+    float roomDb = -6.0f;                                       // room send
+    bool roomOn = true;                                         // false at the send's minimum ("Off")
+    bool phase = false;                                         // polarity inverted
+
+    /** What the design of the side's impulse response depends on (a change here means a new design). */
+    bool sameDesign (const MicParams& o) const noexcept
+    {
+        return model == o.model && cab == o.cab && speaker == o.speaker && position == o.position && distanceCm == o.distanceCm;
+    }
+    bool operator== (const MicParams&) const = default;
+};
+
+struct CabParams
+{
+    std::array<MicParams, limits::numSides> mics;
+};
+
+/** One EQ band (ST AG's manual band). */
+struct BandParams
+{
+    bool used = false, on = true;
+    Shape shape = Shape::bell;
+    float freq = 1000.0f, gain = 0.0f, q = 1.0f;
+    int slope = 1;
+    Placement place = Placement::stereo;
+    float depth = 0.0f;                                         // %, like the 3D mode of ST EQ
+    bool dynOn = true, dynAuto = true, spectral = false, tilt = true;
+    float dynRange = 0.0f, threshold = -30.0f, attackMs = 10.0f, releaseMs = 150.0f, density = 50.0f;
+
+    bool isActive() const noexcept { return used && on; }
+    bool isDynamic() const noexcept { return used && dynOn && std::abs (dynRange) > 0.05f && st::dsp::eq::hasGain (shape); }
+    bool isSpectral() const noexcept { return spectral && isDynamic(); }
+    bool operator== (const BandParams&) const = default;
+};
+
+struct EqParams
+{
+    bool on = true;
+    std::array<BandParams, limits::numBands> bands;
+    bool needsSpectral() const noexcept { if (on) for (auto& b : bands) if (b.on && b.isSpectral()) return true; return false; }
+};
+
+struct DoublerParams
+{
+    bool on = false;
+    float timeMs = 8.0f;
+};
+
+struct CompParams
+{
+    bool on = true;
+    float thresholdDb = -18.0f, ratio = 4.0f, attackMs = 10.0f, releaseMs = 120.0f, makeupDb = 0.0f, mix = 1.0f;
+};
+
+struct DelayParams
+{
+    bool on = true, pingPong = false;
+    float seconds = 0.38f;                                      // the time, or the note at the host's tempo (Sync)
+    float feedback = 0.38f, tone = 6.0f /* 0..10 */, mix = 0.24f;
+};
+
+struct ReverbParams
+{
+    bool on = true;
+    ReverbType type = ReverbType::hall;
+    float preDelayMs = 20.0f, size = 6.0f /* 0..10 */, decaySeconds = 2.4f, damping = 4.4f /* 0..10 */, mix = 0.2f;
+};
+
+struct EngineSettings
+{
+    float inputDb = 0.0f, outputDb = 0.0f;
+    bool bypass = false;
+    int oversampling = 1;                                       // 0..2: what `os` asks for (applied on the message thread)
+    uint32_t board = 0, rack = 0;                               // BoardOrder / RackOrder, packed
+    float refPitch = 440.0f;                                    // A4 for the tuner
+
+    GateParams gate;
+    DriveParams drive;
+    AmpParams amp;
+    CabParams cab;
+    EqParams eq;
+    DoublerParams doubler;
+    CompParams comp;
+    DelayParams delay;
+    ReverbParams reverb;
+};
+
+JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+
+/** The parts whose output makes the hardware glow (Engine::level). */
+enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, count };
+constexpr int kNumParts = (int) Part::count;
+inline Part cabPart (int side) noexcept { return side == 0 ? Part::cabLeft : Part::cabRight; }
+inline Part rackPart (RackId r) noexcept { return r == RackId::comp ? Part::comp : r == RackId::delay ? Part::delay : Part::reverb; }
+inline Part pedalPart (PedalId) noexcept { return Part::drive; }
+
+} // namespace stg

@@ -1,0 +1,113 @@
+#include "Editor.h"
+
+using namespace stg;
+
+StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
+    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p)
+{
+    header.setProductName ("Guitar");
+    header.setLogoColour (st::Theme::get().silkMark);
+
+    views[(size_t) View::pedals]  = std::make_unique<PedalsView> (p, view);
+    views[(size_t) View::amp]     = std::make_unique<AmpView> (p, view);
+    views[(size_t) View::cab]     = std::make_unique<CabView> (p, view);
+    views[(size_t) View::eq]      = std::make_unique<EqView> (p, view);
+    views[(size_t) View::effects] = std::make_unique<EffectsView> (p, view);
+
+    auto& content = getContent();
+    for (auto& v : views) content.addChildComponent (*v);
+    content.addAndMakeVisible (bar);
+    content.addAndMakeVisible (footer);
+    header.setBufferedToImage (true);
+    header.toFront (false);
+
+    for (int i = 0; i < kNumViews; ++i) fades[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
+    applyFades();
+    views[(size_t) view.view()]->shown (true);
+    view.addChangeListener (this);
+    dim.snap (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
+    clock = std::make_unique<st::FrameClock> (content, [this] (double dt) { onFrame (dt); });
+    relayout();
+}
+
+StGuitarEditor::~StGuitarEditor()
+{
+    view.removeChangeListener (this);
+    clock.reset();
+}
+
+void StGuitarEditor::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    const auto v = view.view();
+    if (fades[(size_t) v].current < 0.001f) views[(size_t) v]->shown (true);
+}
+
+void StGuitarEditor::showViewNow (View v)
+{
+    view.setView (v);
+    for (int i = 0; i < kNumViews; ++i) fades[(size_t) i].snap (i == (int) v ? 1.0f : 0.0f);
+    applyFades();
+}
+
+void StGuitarEditor::applyFades()
+{
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        auto& c = *views[(size_t) i];
+        const float a = fades[(size_t) i].current;
+        const bool visible = a > 0.001f;
+        if (c.isVisible() && ! visible) c.shown (false);
+        c.setVisible (visible);
+        c.setAlpha (a);
+        // the one being chosen takes the clicks while both are showing
+        c.setInterceptsMouseClicks ((int) view.view() == i, (int) view.view() == i);
+    }
+}
+
+void StGuitarEditor::onFrame (double dt)
+{
+    bar.tick (dt);
+    bool fading = false;
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        fades[(size_t) i].setTarget ((int) view.view() == i ? 1.0f : 0.0f);
+        fading = fades[(size_t) i].tick (dt, 12.0f) || fading;
+    }
+    if (fading) applyFades();
+    for (auto& v : views)
+        if (v->isVisible()) v->tick (dt);
+    dim.setTarget (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
+    if (dim.tick (dt, 10.0f)) getContent().repaint (0, headerHeight, designWidth, footerTop - headerHeight);
+}
+
+void StGuitarEditor::layout (juce::Rectangle<int>)
+{
+    for (auto& v : views) v->setBounds (0, ViewBase::top, designWidth, ViewBase::bottom - ViewBase::top);
+    bar.setBounds (0, Bar::top, designWidth, Bar::height);
+    footer.setBounds (0, footerTop, designWidth, Footer::height);
+}
+
+void StGuitarEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    // static: rendered once per physical scale, then blitted
+    const float pixelScale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const auto full = getContent().getLocalBounds();
+    if (backdrop.isNull() || std::abs (pixelScale - backdropScale) > 0.01f)
+    {
+        backdropScale = pixelScale;
+        backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale), juce::roundToInt ((float) full.getHeight() * pixelScale), false);
+        juce::Graphics bg (backdrop);
+        bg.addTransform (juce::AffineTransform::scale (pixelScale));
+        style::paintBackdrop (bg, full.toFloat());
+        style::paintHeader (bg, full.toFloat().withHeight ((float) headerHeight));
+    }
+    g.drawImage (backdrop, area.toFloat(), juce::RectanglePlacement::stretchToFit);
+}
+
+void StGuitarEditor::paintOverlay (juce::Graphics& g, juce::Rectangle<int>)
+{
+    // bypassed: the window dims (the footer stays bright, so Bypass is easy to find again)
+    if (dim.current <= 0.001f) return;
+    g.setColour (juce::Colours::black.withAlpha (0.42f * dim.current));
+    g.fillRect (0, headerHeight, designWidth, footerTop - headerHeight);
+}

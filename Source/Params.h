@@ -1,0 +1,227 @@
+#pragma once
+#include <st_shell/st_shell.h>
+
+namespace stg
+{
+
+/** Parameter IDs. Permanent: never rename them once they are on main (sessions and presets depend on them). */
+namespace ids
+{
+    // Global
+    inline const juce::String inputGain     = "in_gain";
+    inline const juce::String gateOn        = "gate_on";
+    inline const juce::String gateThreshold = "gate_thr";
+    inline const juce::String doublerOn     = "dbl_on";
+    inline const juce::String doublerTime   = "dbl_time";
+    inline const juce::String outputGain    = "out_gain";
+    inline const juce::String oversampling  = "os";           // 1x, 2x, 4x
+    inline const juce::String bypass        = "bypass";
+
+    // Drive pedal
+    inline const juce::String driveOn    = "drv_on";
+    inline const juce::String driveDrive = "drv_drive";
+    inline const juce::String driveTone  = "drv_tone";
+    inline const juce::String driveLevel = "drv_level";
+
+    // Amp
+    inline const juce::String ampModel     = "amp_model";
+    inline const juce::String ampPower     = "amp_power";
+    inline const juce::String ampStandby   = "amp_standby";
+    inline const juce::String ampInput     = "amp_input";     // High, Low
+    inline const juce::String ampGain      = "amp_gain";
+    inline const juce::String ampBright    = "amp_bright";
+    inline const juce::String ampCrunch    = "amp_crunch";
+    inline const juce::String ampLow       = "amp_low";
+    inline const juce::String ampMid       = "amp_mid";
+    inline const juce::String ampHigh      = "amp_high";
+    inline const juce::String ampPresence  = "amp_presence";
+    inline const juce::String ampResonance = "amp_resonance";
+    inline const juce::String ampMaster    = "amp_master";
+
+    /** A mic side: 0 = left ("micl_"), 1 = right ("micr_"). Suffixes: on, model, speaker, pos, dist, level, pan, room, phase. */
+    inline juce::String mic (int side, const char* suffix) { return juce::String (side == 0 ? "micl_" : "micr_") + suffix; }
+    /** The cab of a side: "cabl_model", "cabr_model". */
+    inline juce::String cab (int side) { return side == 0 ? "cabl_model" : "cabr_model"; }
+    inline const juce::StringArray micSuffixes { "on", "model", "speaker", "pos", "dist", "level", "pan", "room", "phase" };
+
+    // EQ: ST AG's manual bands with the prefix "eq_": "eq_b1_freq" .. "eq_b8_dyn_tilt"
+    inline const juce::String eqOn = "eq_on";
+    inline const juce::StringArray bandSuffixes { "used", "on", "shape", "freq", "gain", "q", "slope", "place", "depth",
+                                                  "dyn_on", "dyn_range", "dyn_auto", "dyn_thresh", "dyn_attack", "dyn_release",
+                                                  "dyn_spectral", "dyn_density", "dyn_tilt" };
+    inline juce::String band (int band, const juce::String& suffix) { return "eq_b" + juce::String (band + 1) + "_" + suffix; }
+
+    // Compressor
+    inline const juce::String compOn      = "cmp_on";
+    inline const juce::String compThresh  = "cmp_thr";
+    inline const juce::String compRatio   = "cmp_ratio";
+    inline const juce::String compAttack  = "cmp_attack";
+    inline const juce::String compRelease = "cmp_release";
+    inline const juce::String compMakeup  = "cmp_makeup";
+    inline const juce::String compMix     = "cmp_mix";
+
+    // Delay
+    inline const juce::String delayOn       = "dly_on";
+    inline const juce::String delayTime     = "dly_time";
+    inline const juce::String delaySync     = "dly_sync";
+    inline const juce::String delayNote     = "dly_note";
+    inline const juce::String delayFeedback = "dly_fb";
+    inline const juce::String delayTone     = "dly_tone";
+    inline const juce::String delayMix      = "dly_mix";
+    inline const juce::String delayPingPong = "dly_pp";
+
+    // Reverb
+    inline const juce::String reverbOn    = "rev_on";
+    inline const juce::String reverbType  = "rev_type";
+    inline const juce::String reverbPre   = "rev_pre";
+    inline const juce::String reverbSize  = "rev_size";
+    inline const juce::String reverbDecay = "rev_decay";
+    inline const juce::String reverbDamp  = "rev_damp";
+    inline const juce::String reverbMix   = "rev_mix";
+}
+
+namespace limits
+{
+    constexpr int numSides = 2;                 // mic sides: 0 = left, 1 = right
+    constexpr int numSpeakers = 4;              // of a 4x12: 0 = upper left, 1 = upper right, 2 = lower left, 3 = lower right
+    constexpr int numBands = 8;
+    constexpr int maxPedals = 8, maxRackUnits = 8;
+    constexpr float roomOffDb = -60.0f;         // a room send at its minimum is off
+    constexpr float maxIrSeconds = 1.0f;
+    constexpr float maxMicDistanceCm = 30.0f;
+}
+
+// The order of each choice is permanent (it is what a session stores).
+enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, count };
+enum class CabModel   { modern4x12, count };
+enum class AmpModel   { tight, count };
+enum class AmpInput   { high, low };
+enum class ReverbType { room, hall, plate };
+enum class Placement  { stereo, left, right, mid, side };
+using Shape = st::dsp::EqShape;
+
+inline const juce::StringArray shapeNames { "Bell", "Low Shelf", "Low Cut", "High Shelf", "High Cut", "Notch", "Band Pass", "Tilt Shelf" };
+inline const juce::StringArray slopeNames { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "30 dB/oct", "36 dB/oct", "48 dB/oct" };
+inline const juce::StringArray placementNames { "Stereo", "Left", "Right", "Mid", "Side" };
+inline const juce::StringArray oversamplingNames { "1x", "2x", "4x" };
+inline const juce::StringArray ampInputNames { "High", "Low" };
+inline const juce::StringArray reverbTypeNames { "Room", "Hall", "Plate" };
+
+/** Microphones are named by type and number only. */
+const char* micName (MicModel);
+juce::StringArray micNames();
+const char* cabName (CabModel);
+juce::StringArray cabNames();
+const char* ampName (AmpModel);
+juce::StringArray ampNames();
+/** Where a mic points, 0 = cap centre .. 1 = cone edge: "Cap centre", "Cap edge", "Cone", "Cone edge". */
+juce::String positionName (float position);
+
+/** Slope index -> filter order (6 dB/oct per order). */
+inline int slopeToOrder (int slopeIndex) noexcept
+{
+    static constexpr int orders[] = { 1, 2, 3, 4, 5, 6, 8 };
+    return orders[juce::jlimit (0, 6, slopeIndex)];
+}
+
+/** Note values of the delay (`dly_note`): name and length in quarter notes. */
+struct NoteValue { const char* name; float quarters; };
+const std::vector<NoteValue>& getNoteValues();
+juce::StringArray getNoteValueNames();
+
+//==============================================================================
+/** The pedals there are, and the units of the rack. Their keys are what `apvts.state` stores ("drive", "comp,delay,reverb"). */
+enum class PedalId { drive, count };
+enum class RackId  { comp, delay, reverb, count };
+const char* pedalKey (PedalId);
+const char* pedalName (PedalId);
+const char* rackKey (RackId);
+const char* rackName (RackId);
+/** The switch of a pedal or unit (its on/off parameter). */
+juce::String pedalSwitch (PedalId);
+juce::String rackSwitch (RackId);
+
+/** The pedals on the board (left to right = signal order) or the units in the rack (top to bottom). Each kind at most once.
+    pack() makes one number of it for the audio thread: four bits per place, the kind + 1, 0 = end. */
+template <typename Id, int MaxSlots>
+struct ChainOrder
+{
+    static_assert (MaxSlots * 4 <= 32 && (int) Id::count < 15);
+    std::array<Id, (size_t) MaxSlots> slots {};
+    int size = 0;
+
+    bool contains (Id id) const noexcept { return placeOf (id) >= 0; }
+    int placeOf (Id id) const noexcept
+    {
+        for (int i = 0; i < size; ++i) if (slots[(size_t) i] == id) return i;
+        return -1;
+    }
+    /** Adds a kind at a place (-1 = at the end); nothing if it is there already. */
+    void add (Id id, int place = -1) noexcept
+    {
+        if (contains (id) || size >= MaxSlots || (int) id < 0 || id >= Id::count) return;
+        place = place < 0 ? size : juce::jlimit (0, size, place);
+        for (int i = size; i > place; --i) slots[(size_t) i] = slots[(size_t) i - 1];
+        slots[(size_t) place] = id;
+        ++size;
+    }
+    void remove (Id id) noexcept
+    {
+        const int at = placeOf (id);
+        if (at < 0) return;
+        for (int i = at; i + 1 < size; ++i) slots[(size_t) i] = slots[(size_t) i + 1];
+        --size;
+    }
+    /** Moves a kind to a place (0 = first); the others close up. */
+    void move (Id id, int place) noexcept
+    {
+        int at = placeOf (id);
+        if (at < 0) return;
+        place = juce::jlimit (0, size - 1, place);
+        for (; at < place; ++at) std::swap (slots[(size_t) at], slots[(size_t) at + 1]);
+        for (; at > place; --at) std::swap (slots[(size_t) at], slots[(size_t) at - 1]);
+    }
+    uint32_t pack() const noexcept
+    {
+        uint32_t code = 0;
+        for (int i = 0; i < size; ++i) code |= (uint32_t) ((int) slots[(size_t) i] + 1) << (4 * i);
+        return code;
+    }
+    static ChainOrder unpack (uint32_t code) noexcept
+    {
+        ChainOrder o;
+        for (int i = 0; i < MaxSlots; ++i)
+        {
+            const int kind = (int) ((code >> (4 * i)) & 15u) - 1;
+            if (kind < 0) break;
+            o.add ((Id) kind);
+        }
+        return o;
+    }
+    bool operator== (const ChainOrder& other) const noexcept { return pack() == other.pack(); }
+};
+
+using BoardOrder = ChainOrder<PedalId, limits::maxPedals>;
+using RackOrder  = ChainOrder<RackId, limits::maxRackUnits>;
+
+/** "drive" / "comp,delay,reverb". Unknown keys and repeats are left out. */
+juce::String toText (const BoardOrder&);
+juce::String toText (const RackOrder&);
+BoardOrder boardFromText (const juce::String&);
+RackOrder rackFromText (const juce::String&);
+inline const juce::String defaultBoard = "drive";
+inline const juce::String defaultRack = "comp,delay,reverb";
+
+//==============================================================================
+/** Text helpers of the window: values as they are written on screen. */
+/** With a real minus sign: "−3.0 dB". What is typed may use either. */
+juce::String withMinus (const juce::String&);
+/** A number from typed text (a real minus sign counts as one). */
+float parseNumber (const juce::String&);
+
+/** Parameters that belong to the session, never to a preset or an A/B slot: bypass and oversampling. */
+juce::StringArray getSessionParameters();
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+} // namespace stg
