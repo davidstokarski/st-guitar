@@ -375,26 +375,27 @@ void Notch::render (float scale)
         g.strokePath (edge (originY), juce::PathStrokeType (1.0f * u * scale), toImage);
     }
 
-    // per view, what glows while it is chosen: a soft light in the notch, a blurred copy of the icon, the line's glow
-    const auto red = style::red();
+    // per view, what glows while it is chosen: a soft light in the notch, a blurred copy of the icon, the line's glow (white,
+    // no colour)
+    const auto ink = style::white();
     for (int i = 0; i < kNumViews; ++i)
     {
         auto light = image(), copy = image();
         const float cx = iconX (i) - originX, cy = iconY - originY;
         {
             juce::Graphics g (light);
-            g.setColour (red.withAlpha (0.16f));
+            g.setColour (ink.withAlpha (0.07f));
             g.fillEllipse (juce::Rectangle<float> (2.0f * 44.0f * u, 2.0f * 34.0f * u).withCentre ({ cx, cy + 6.0f * u }).transformedBy (juce::AffineTransform::scale (scale)));
         }
         art::blur (light, 14.0f * u * scale);
         {
             juce::Graphics g (copy);
-            g.setColour (red.withAlpha (0.5f));
+            g.setColour (ink.withAlpha (0.24f));
             const auto at = iconPlace (i).scaled (scale);
             for (bool faint : { false, true })
                 g.strokePath (icon ((View) i, faint), juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), at);
-            juce::ColourGradient line (red.withAlpha (0.0f), (cx - 30.0f * u) * scale, 0.0f, red.withAlpha (0.0f), (cx + 30.0f * u) * scale, 0.0f, false);
-            line.addColour (0.5, style::hot (red, 0.2f).withAlpha (0.6f));
+            juce::ColourGradient line (ink.withAlpha (0.0f), (cx - 30.0f * u) * scale, 0.0f, ink.withAlpha (0.0f), (cx + 30.0f * u) * scale, 0.0f, false);
+            line.addColour (0.5, ink.withAlpha (0.35f));
             g.setGradientFill (line);
             const float ly = (bottom - 8.0f * u - originY) * scale;
             g.drawLine ((cx - 30.0f * u) * scale, ly, (cx + 30.0f * u) * scale, ly, 4.0f * u * scale);
@@ -419,7 +420,7 @@ void Notch::paint (juce::Graphics& g)
     const auto place = juce::AffineTransform::scale (1.0f / scale);
     g.drawImageTransformed (cache.back, place);
 
-    const auto red = style::red();
+    const auto white = style::white();
     for (int i = 0; i < kNumViews; ++i)
     {
         const float chosen = lit[(size_t) i].current, h = hover[(size_t) i].current, playing = on[(size_t) i].current;
@@ -430,9 +431,9 @@ void Notch::paint (juce::Graphics& g)
             g.drawImageTransformed (cache.glow[(size_t) i], place);
             g.setOpacity (1.0f);
         }
-        auto colour = style::grey().interpolatedWith (style::hot (red, 0.25f), a);
-        colour = colour.interpolatedWith (style::text(), 0.4f * h * (1.0f - a));
-        colour = colour.withMultipliedAlpha (1.0f - 0.62f * (1.0f - playing));     // off: faded
+        // white while its section plays, faded while it is off (a little brighter under the mouse); never coloured
+        const float off = 0.28f + 0.14f * h;
+        const auto colour = white.withAlpha (off + (1.0f - off) * playing);
         const juce::PathStrokeType stroke (2.1f * 0.8f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
         g.setColour (colour);
         g.strokePath (icon ((View) i, false).createPathWithRoundedCorners (0.0f), stroke, iconPlace (i));
@@ -440,9 +441,9 @@ void Notch::paint (juce::Graphics& g)
         g.strokePath (icon ((View) i, true), stroke, iconPlace (i));
         if (chosen > 0.002f)
         {
-            // the short lit line under the chosen one (grey while its section is off)
+            // the short line under the chosen one (faded too while its section is off)
             const float cx = iconX (i) - originX, ly = bottom - 8.0f * u - originY;
-            const auto mark = style::grey().withAlpha (0.45f * chosen).interpolatedWith (style::hot (red, 0.2f).withAlpha (chosen), playing);
+            const auto mark = white.withAlpha (chosen * (0.3f + 0.6f * playing));
             juce::ColourGradient line (mark.withAlpha (0.0f), cx - 30.0f * u, 0.0f, mark.withAlpha (0.0f), cx + 30.0f * u, 0.0f, false);
             line.addColour (0.5, mark);
             g.setGradientFill (line);

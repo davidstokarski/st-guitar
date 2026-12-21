@@ -28,7 +28,8 @@ Only these, even where a picture shows more:
   | For | Colour |
   |---|---|
   | lines | `#bdbac6` with per-line opacity |
-  | the Tight amp, the 4x12 Modern cab, the EQ, the notch and the global controls | red `#f2605d` |
+  | the Tight amp, the 4x12 Modern cab, the EQ and the global controls | red `#f2605d` |
+| the notch's icons | white (faded while their section is off) |
   | Drive | green `#4fca7f` |
   | Compressor | orange `#f3a14b` |
   | Delay | blue `#62a6f5` |
@@ -104,8 +105,9 @@ view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and fi
   meter (x 1066). The sliders are ST Vox's filled sliders (value inside, fill up to it, a line along its foot; from the middle
   for Input and Output) in the bar's red. **Notch**: the header reaches down in the middle (shoulders x 351..403 and 697..749,
   flat bottom y 114) holding the five view icons, line drawings at y 80, 60.5 apart around x 550: Pedals, Amp, Cab, EQ,
-  Effects. The chosen one is red, glows, and has a short lit line under it. No captions. A double-click on an icon turns that section
-  off: its sound passes by, the icon fades (no glow; its line grey while chosen) and its view is veiled; another double-click
+  Effects. White while their section plays, faded while it is off, never coloured; the chosen one has a soft light and a
+  short line under it. No captions. A double-click on an icon turns that section
+  off: its sound passes by, the icon fades (and its line, while chosen) and its view is veiled; another double-click
   turns it on.
 - **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.

@@ -11,9 +11,9 @@ namespace stg
 
     The sliders are the suite's filled sliders (the label above, the value inside, filled up to it with threads and a line
     along its foot; Input and Output from the middle) in the bar's red; a slider whose switch is off is grey. The notch is the
-    header reaching down in the middle with S-shaped shoulders; it holds the five views as line icons, the chosen one red,
-    glowing, with a short lit line under it; a double-click on an icon turns that section off (its sound passes by): the
-    icon fades and loses its glow, and the view is veiled. Coordinates are the window's (1100 x 700), the pictures' numbers x 0.6875. */
+    header reaching down in the middle with S-shaped shoulders; it holds the five views as line icons: white while their section
+    plays, faded while it is off, never coloured; the chosen one with a soft light and a short line under it. A double-click
+    on an icon turns that section off (its sound passes by) and the view is veiled. Coordinates are the window's (1100 x 700), the pictures' numbers x 0.6875. */
 
 /** A filled slider. Gestures of the family: drag (sideways or up), Shift = fine, double-click types a value, Cmd-click
     (Ctrl on Windows) or Alt-click resets, the wheel nudges, right-click gives the menu. */
