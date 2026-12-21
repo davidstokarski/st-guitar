@@ -137,8 +137,6 @@ private:
     std::vector<juce::Point<float>> analyserTop, analyserPre;
     std::array<std::vector<juce::Point<float>>, 8> analyserLines;     // in component pixels, the frame being drawn
     std::array<juce::Image, 2> analyserEnds;
-    juce::Image fillRamp;
-    float fillRampAlpha = -1.0f;
     int analyserMode = 1;
     bool updateAnalyser (double dt);
     void heights (const st::SpectrumAnalyzer&, std::vector<juce::Point<float>>&) const;

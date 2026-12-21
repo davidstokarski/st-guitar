@@ -54,6 +54,15 @@ namespace
 
     void setBand (StGuitarProcessor& p, int b, const char* suffix, float v) { test::set (p, ids::band (b, suffix), v); }
 
+    /** The text field opened last on a control (a finished one goes only when the message loop runs). */
+    juce::TextEditor* newestField (juce::Component& c)
+    {
+        juce::TextEditor* found = nullptr;
+        for (auto* child : c.getChildren())
+            if (auto* ed = dynamic_cast<juce::TextEditor*> (child)) found = ed;
+        return found;
+    }
+
     /** As the picture draws it: cuts of 24 dB / octave, the chosen band 20 % deep. */
     void asPictured (StGuitarProcessor& p)
     {
@@ -104,6 +113,49 @@ static test::Suite sum ("eq view: the line is what the EQ does", []
     check (near (v.yForDb (6.0f), v.yForDb (0.0f) - (v.yForDb (0.0f) - y6) * 2.0f, 0.01f), "6 dB range: twice as tall");
     check ((float) (double) w.p->uiState.getProperty ("eqRange") == 6.0f, "kept in uiState");
     v.setRange (12.0f);
+});
+
+//==============================================================================
+static test::Suite dynamics ("eq view: the dynamics as the engine does them", []
+{
+    // band 4 pulled down by the guitar's level: the line follows what the engine does
+    Window w ([] (StGuitarProcessor& p)
+    {
+        setBand (p, 3, "dyn_on", 1.0f);
+        setBand (p, 3, "dyn_range", -9.0f);
+        setBand (p, 3, "dyn_auto", 0.0f);
+        setBand (p, 3, "dyn_thresh", -60.0f);
+    });
+    auto& v = w.view();
+    w.play (120);
+    const auto band = w.p->readBand (3);
+    const double rate = w.p->getSampleRateOrDefault();
+    const float live = w.p->getEngine().eq.dynamicDb (3);
+    check (live < -0.5f && live >= -9.01f, "the engine moves the band: " + juce::String (live, 2) + " dB");
+    // the view eases towards it: compare with what it has eased to, then let it settle
+    w.frames (30);
+    const float now = w.p->getEngine().eq.dynamicDb (3);
+    const float drawn = v.bandCurveDb (3, band.freq), still = Eq::bandDb (band, 0.0f, rate, band.freq);
+    check (drawn < still - 0.4f, "the band is drawn where the dynamics take it: " + juce::String (drawn, 2) + " dB, still " + juce::String (still, 2));
+    check (near (drawn, Eq::bandDb (band, now, rate, band.freq), 1.5f), "close to what the engine does now: " + juce::String (Eq::bandDb (band, now, rate, band.freq), 2));
+    // the handle sits on the moving line, the range's end is marked below it
+    // (on the line, or held above the band's panel when the line runs behind it)
+    const float lineY = v.yForDb (v.curveDb (band.freq));
+    check (near (v.handle (3).y, lineY, 0.5f) || (v.handle (3).y < lineY && v.handle (3).y < v.getPanel().bodyInView().getY()),
+           "the handle rides the line: " + juce::String (v.handle (3).y, 1) + " / " + juce::String (lineY, 1));
+    check (v.rangeMarker().y > v.handle (3).y, "the end of the range (the chosen band's) is below the handle");
+
+    // silence: the band goes back
+    juce::AudioBuffer<float> quiet (2, 512);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 200; ++i)
+    {
+        quiet.clear();
+        w.p->processBlock (quiet, midi);
+        if (i % 4 == 0) w.frames (1);
+    }
+    w.frames (60);
+    check (std::abs (v.bandCurveDb (3, band.freq) - still) < 0.3f, "in silence it comes back: " + juce::String (v.bandCurveDb (3, band.freq), 2));
 });
 
 //==============================================================================
@@ -280,14 +332,18 @@ static test::Suite panelControls ("eq view: the band's panel", []
     const float g0 = w.band (3, "gain");
     drag (gain, gain.centre(), gain.centre() + juce::Point<float> (0.0f, -40.0f));
     check (w.band (3, "gain") > g0 + 1.0f, "dragging the gain up raises it: " + juce::String (w.band (3, "gain")));
+    w.p->apvts.copyState();                      // as the state's timer would, before anyone can press undo
     w.p->undoManager.undo();
+    check (near (w.band (3, "gain"), g0, 0.01f), "a drag is one undo step: " + juce::String (w.band (3, "gain")));
     // the frequency like a tape: dragged right, lower
     auto& arc = *panel.arc;
     const float f0 = w.band (3, "freq");
     const auto c = arc.getLocalBounds().toFloat().getCentre();
     drag (arc, c, c + juce::Point<float> (EqArc::perOctave * art::kMockupUnit, 0.0f));
     check (near (w.band (3, "freq"), f0 * 0.5f, f0 * 0.02f), "the frequency scale dragged an octave right halves it: " + juce::String (w.band (3, "freq")));
+    w.p->apvts.copyState();
     w.p->undoManager.undo();
+    check (near (w.band (3, "freq"), f0, f0 * 0.001f), "and is one undo step");
 
     // the gain's ring: the dynamic range
     setBand (*w.p, 3, "dyn_range", -6.0f);
@@ -299,7 +355,7 @@ static test::Suite panelControls ("eq view: the band's panel", []
     drag (gain, ring, ring + juce::Point<float> (0.0f, 25.0f));
     check (w.band (3, "dyn_range") < -2.0f && w.band (3, "dyn_on") > 0.5f, "dragging the ring down gives a range below: " + juce::String (w.band (3, "dyn_range")));
     st::testing::doubleClick (gain, ring);
-    if (auto* field = st::testing::openField (gain); field != nullptr)
+    if (auto* field = newestField (gain); field != nullptr)
     {
         field->setText ("-4", false);
         field->onReturnKey();

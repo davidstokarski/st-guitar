@@ -120,10 +120,17 @@ juce::String EqKnob::key() const
          + "|" + juce::String ((int) (valueEntry.isOpen() || rangeEntry.isOpen()));
 }
 
-void EqKnob::tick (double)
+void EqKnob::tick (double dt)
 {
     if (kind == Kind::gain) dim = ! st::dsp::eq::hasGain (panel.proc.readBand (band).shape);
-    if (key() != builtKey) { rebuild(); repaint(); }
+    sinceBuilt += dt;
+    if (key() == builtKey) return;
+    // what changes from elsewhere (a handle dragged in the display) is drawn at most 40 times a second: the knob's picture
+    // is the dearest part of the panel to draw
+    if (dt > 0.0 && ! dragging && ! ringDrag && sinceBuilt < 1.0 / 40.0) return;
+    sinceBuilt = 0.0;
+    rebuild();
+    repaint();
 }
 
 void EqKnob::rebuild()
@@ -708,6 +715,12 @@ void EqPanel::setBand (int b)
     repaint();
 }
 
+void EqArc::tick (double dt)
+{
+    sinceShown += dt;
+    if (pending && sinceShown >= 1.0 / 40.0) show();
+}
+
 void EqPanel::tick (double dt, float lv)
 {
     // the glow follows the level in steps too small to see (and not back and forth over one), so the picture is not drawn
@@ -720,6 +733,7 @@ void EqPanel::tick (double dt, float lv)
     if (eqbands::isCut (b.shape) != cuts) makeGainKnob();
     dynamics->setEnabled (st::dsp::eq::hasGain (b.shape));
     for (auto* k : { q.get(), gain.get(), depth.get() }) k->tick (dt);
+    arc->tick (dt);
     for (auto* button : { power.get(), dynamics.get(), listen.get(), previous.get(), next.get(), split.get(), close.get() }) button->tick (dt);
     if (glowMoved) repaint();
 }

@@ -1,5 +1,6 @@
 #include "EqView.h"
 #include "EqSketch.h"
+#include "Editor.h"
 
 namespace stg
 {
@@ -9,7 +10,7 @@ namespace
     using G = EqView::Geometry;
     constexpr float u = art::kMockupUnit;                     // window pixels per unit of the pictures
     constexpr float handleReach = 12.0f;                      // pixels
-    constexpr float floorDb = -92.0f, perDb = 3.5f, tallest = 330.0f;   // the analyser: dB to the pictures' units
+    constexpr float floorDb = -100.0f, perDb = 4.6f, tallest = 350.0f;  // the analyser: dB to the pictures' units
 
     float clamp01 (float v) noexcept { return juce::jlimit (0.0f, 1.0f, v); }
     float smoothstep (float v) noexcept { v = clamp01 (v); return v * v * (3.0f - 2.0f * v); }
@@ -20,7 +21,8 @@ namespace
         o.nonConsuming = true;
         o.minHz = 18.0f;
         o.maxHz = 21000.0f;
-        o.slopeDbPerOct = 3.6f;
+        o.slopeDbPerOct = 4.5f;
+        o.smoothingPasses = 5;
         return o;
     }
 
@@ -76,6 +78,7 @@ EqView::EqView (StGuitarProcessor& p, ViewState& v)
       pre (std::make_unique<st::SpectrumAnalyzer> (p.preAnalyzer, analyserOptions()))
 {
     setWantsKeyboardFocus (true);
+    setOpaque (true);                            // its picture includes the window's backdrop
     toLocal = fromMockup();
     toArt = toLocal.inverted();
     for (float x = G::x + 6.0f; x <= G::x + G::w - 6.0f + 0.01f; x += sampleStep)
@@ -497,7 +500,7 @@ void EqView::renderBack (float scale)
     const auto box = juce::Rectangle<float> (G::x + G::w - 96.0f, G::y + 16.0f, 72.0f, 30.0f);
 
     // fill, grid, the frame in grey, the labels
-    back.render (area, scale, 0.0f, [&] (juce::Graphics& g)
+    auto paintFrame = [&] (juce::Graphics& g)
     {
         g.addTransform (t);
         const auto outer = outerFrame(), inner = innerFrame();
@@ -555,7 +558,24 @@ void EqView::renderBack (float scale)
         g.drawRoundedRectangle (box.reduced (3.0f), 7.0f, 1.0f);
         g.setColour (style::text());
         art::drawText (g, juce::String ((int) r) + " dB", box.getCentreX(), G::y + 36.0f, art::font (13.0f), juce::Justification::horizontallyCentred);
-    });
+    };
+    // over the window's backdrop, as the editor paints it under the views: the view covers it all (it is opaque, so the
+    // editor does not paint under it and the picture is put down without blending)
+    {
+        const auto whole = getLocalBounds().toFloat();
+        juce::Image image (juce::Image::RGB, juce::roundToInt (whole.getWidth() * scale), juce::roundToInt (whole.getHeight() * scale), false);
+        {
+            juce::Graphics g (image);
+            g.addTransform (juce::AffineTransform::scale (scale));
+            {
+                const juce::Graphics::ScopedSaveState s (g);
+                g.addTransform (juce::AffineTransform::translation (0.0f, (float) -top));
+                style::paintBackdrop (g, { 0.0f, 0.0f, (float) StGuitarEditor::designWidth, (float) StGuitarEditor::designHeight });
+            }
+            paintFrame (g);
+        }
+        back.set (std::move (image), whole, scale);
+    }
 
     // the same lines in red with the halo round the frame: put down at 0.55 x level, only along the edges
     tint.render (area, scale, 8.0f * u, [&] (juce::Graphics& g)
@@ -634,16 +654,16 @@ void EqView::renderCurve (float scale)
         eqart::fadeRows (image, (floorTop - (float) area.getY()) * pixels, (floorEnd - (float) area.getY()) * pixels);
     };
     // the glow, soft anyway: at half the pixels
-    const float glowScale = 0.5f * scale;
+    const float glowScale = 0.35f * scale;
     curveGlow.render (bounds, glowScale, 48, juce::roundToInt (5.0f * u + 3.0f * sigma) + 2, all,
         [&] (juce::Graphics& g, float x0, float x1)
         {
             clip (g, x0, x1);
             const auto p = eqart::section (line, x0 - 4.0f, x1 + 4.0f);
             g.setColour (style::shadow().withAlpha (0.7f));
-            g.strokePath (p, juce::PathStrokeType (5.0f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), juce::AffineTransform::translation (0.0f, offset));
+            g.strokePath (p, juce::PathStrokeType (5.0f * u, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded), juce::AffineTransform::translation (0.0f, offset));
             g.setColour (red.withAlpha (0.5f));
-            g.strokePath (p, juce::PathStrokeType (5.0f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (p, juce::PathStrokeType (5.0f * u, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
         },
         [&] (juce::Image& image, juce::Rectangle<int> area)
         {
@@ -658,7 +678,7 @@ void EqView::renderCurve (float scale)
             g.setColour (hot.withAlpha (0.3f));
             for (auto& o : others) g.strokePath (eqart::section (o, x0 - 4.0f, x1 + 4.0f), juce::PathStrokeType (1.0f * u));
             g.setColour (hot);
-            g.strokePath (eqart::section (line, x0 - 4.0f, x1 + 4.0f), juce::PathStrokeType (2.0f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (eqart::section (line, x0 - 4.0f, x1 + 4.0f), juce::PathStrokeType (2.0f * u, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
         },
         [&] (juce::Image& image, juce::Rectangle<int> area) { fade (image, area, scale); });
 }
@@ -741,7 +761,7 @@ void EqView::drawBand (int i, float scale)
 
     const auto t = toLocal;
     const auto red = style::red(), grey = style::lines();
-    const juce::PathStrokeType thin (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    const juce::PathStrokeType thin (1.0f, juce::PathStrokeType::beveled, juce::PathStrokeType::butt);
     b.under.render (area, scale, 0.0f, [&] (juce::Graphics& g)
     {
         g.reduceClipRegion (innerFrame(), t);
@@ -819,9 +839,7 @@ void EqView::paint (juce::Graphics& g)
         auto& b = bands[(size_t) i];
         if (! b.params.used && b.presence.current <= 0.0f) return;
         if (! b.drawn || ! (b.drawnParams == b.params) || b.drawnSelected != (i == selected) || ! juce::exactlyEqual (b.drawnRange, range) || std::abs (b.drawnScale - scale) > 0.001f)
-        {
             drawBand (i, scale);
-        }
         const float a = b.presence.current * life;
         if (a <= 0.003f) return;
         b.under.draw (g, a);
@@ -907,27 +925,27 @@ void EqView::paintAnalyser (juce::Graphics& g)
     const float inL = std::round (juce::Point<float> (x0 + fadeW, 0.0f).transformedBy (toLocal).x), inR = std::round (juce::Point<float> (x1 - fadeW, 0.0f).transformedBy (toLocal).x);
     const float upper = std::floor (highest - 6.0f * u), foot = std::ceil (floorY + 2.0f);
 
-    // a faint fill under its top line, fading to the floor: a ramp put down through the line's shape
+    // a faint fill under its top line, fading to the floor: in bands of rows, each one colour (the steps are below what
+    // eight bits can show at this faintness), much quicker to put down than a gradient
     {
-        const int rows = 128;
-        if (fillRamp.getHeight() != rows || ! juce::exactlyEqual (fillRampAlpha, life))
-        {
-            fillRampAlpha = life;
-            fillRamp = juce::Image (juce::Image::ARGB, 4, rows, false);
-            for (int y = 0; y < rows; ++y)
-                for (int x = 0; x < 4; ++x)
-                    fillRamp.setPixelAt (x, y, grey.withAlpha (0.09f * life * (1.0f - ((float) y + 0.5f) / (float) rows)));
-        }
         juce::Path shape;
+        shape.preallocateSpace ((int) edge.size() * 3 + 9);
         shape.startNewSubPath (edge.front().x, floorY);
         for (auto& p : edge) shape.lineTo (p);
         shape.lineTo (edge.back().x, floorY);
         shape.closeSubPath();
-        const juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (shape);
-        g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
-        const float hi = shape.getBounds().getY();
-        g.drawImageTransformed (fillRamp, juce::AffineTransform::scale ((right - left) / 4.0f, juce::jmax (1.0f, floorY - hi) / (float) rows).translated (left, hi));
+        const float hi = std::floor (highest), span = juce::jmax (1.0f, floorY - hi);
+        const int steps = 12;
+        for (int j = 0; j < steps; ++j)
+        {
+            const float y0 = hi + span * (float) j / (float) steps, y1 = hi + span * (float) (j + 1) / (float) steps;
+            const float alpha = 0.09f * life * (1.0f - ((float) j + 0.5f) / (float) steps);
+            if (alpha < 0.004f) continue;
+            const juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (juce::Rectangle<int> (juce::roundToInt (left) - 2, juce::roundToInt (y0), juce::roundToInt (right - left) + 4, juce::roundToInt (y1) - juce::roundToInt (y0)));
+            g.setColour (grey.withAlpha (alpha));
+            g.fillPath (shape);
+        }
     }
 
     // the middle as it is

@@ -55,6 +55,7 @@ private:
     float kx = 0.0f, ky = 0.0f, radius = 21.0f;      // art units, relative to the component
     art::LineArt art;
     juce::String builtKey;
+    double sinceBuilt = 1.0;
     bool ringHover = false, ringDrag = false, dragging = false, dim = false;
     float held = 0.0f;
     juce::Point<float> last;
@@ -64,7 +65,8 @@ private:
     juce::String key() const;
     void rebuild();
     void setRange (float db);
-    void valueChanged() override { tick (0.0); }
+    // at once when it is turned here; changes from elsewhere (a handle dragged in the display) wait for the next frame
+    void valueChanged() override { tick (dragging || ringDrag ? 0.0 : 1.0e-9); }
     float plainValue() const { return param.convertFrom0to1 (normValue); }
     juce::Rectangle<int> valueArea() const;
 };
@@ -84,6 +86,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     float hz() const { return param.convertFrom0to1 (normValue); }
+    /** Once per frame: draws a frequency changed elsewhere again, at most 40 times a second. */
+    void tick (double dt);
 
     /** Art units along the arch per octave. */
     static constexpr float perOctave = 62.0f;
@@ -94,7 +98,10 @@ private:
     bool dragging = false;
     float startHz = 1000.0f, moved = 0.0f;
     juce::Point<float> last;
-    void valueChanged() override { repaint(); }
+    bool pending = false;
+    double sinceShown = 1.0;
+    void show() { pending = false; sinceShown = 0.0; repaint(); }
+    void valueChanged() override { pending = true; if (dragging || sinceShown >= 1.0 / 40.0) show(); }
 };
 
 /** The shape or the stereo placement of the band: a box drawn like the amp's edges with a small drawing, the name and an
