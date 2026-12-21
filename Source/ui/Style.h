@@ -52,6 +52,7 @@ juce::Colour hardwareFace();         // inside drawn hardware: knob faces, bodie
 juce::Colour hardwareBox();          // inside line boxes (menus, buttons, sliders)
 juce::Colour pointer();              // the pointer of a knob
 juce::Colour shadow();               // shadows under knobs
+juce::Colour offVeil();              // laid over a view whose section is off (the notch's double-click)
 
 /** The window behind everything: graphite, lighter under the header, near-black towards the footer. */
 void paintBackdrop (juce::Graphics&, juce::Rectangle<float> area);

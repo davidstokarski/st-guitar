@@ -21,6 +21,20 @@ namespace
         test::set (p, ids::oversampling, 2.0f);
         test::set (p, ids::bypass, 1.0f);
     });
+    // sections turned off with a double-click in the notch: the amp (its icon faded, the view veiled), the effects too
+    test::Shot ampOff ("5A_amp_section_off", [] (StGuitarProcessor& p)
+    {
+        test::showView (p, View::amp);
+        test::set (p, ids::ampPower, 0.0f);
+        test::set (p, ids::rackOn, 0.0f);
+    });
+    // both mics off: no cab, the amp's sound goes straight on
+    test::Shot micsOff ("5B_cab_both_mics_off", [] (StGuitarProcessor& p)
+    {
+        test::showView (p, View::cab);
+        test::set (p, ids::mic (0, "on"), 0.0f);
+        test::set (p, ids::mic (1, "on"), 0.0f);
+    });
     // mid-fade from the amp to the cab
     test::Shot fade ("2B_crossfade", [] (StGuitarProcessor& p) { test::showView (p, View::amp); },
                      [] (StGuitarEditor& e) { e.driveFramesManually(); e.getViewState().setView (View::cab); e.stepFrame (0.05); });
@@ -48,4 +62,52 @@ static test::Suite editor ("editor: opens, switches views, closes", []
     const juce::Point<float> eqIcon (Notch::iconX ((int) View::eq) - Notch::originX, Notch::iconY - Notch::originY);
     test::check (notch.iconAt (eqIcon) == (int) View::eq, "the EQ's icon is where it is drawn");
     test::check (notch.hitTest (juce::roundToInt (eqIcon.x), juce::roundToInt (eqIcon.y)) && ! notch.hitTest (2, 60), "the notch takes clicks only on itself");
+});
+
+static test::Suite sectionsInNotch ("editor: a double-click in the notch turns a section off and on", []
+{
+    auto p = test::prepared();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& e = dynamic_cast<StGuitarEditor&> (*ed);
+    e.driveFramesManually();
+    auto& notch = e.getBar().notch;
+    auto click = [&notch] (View v, int clicks)
+    {
+        const juce::Point<float> at (Notch::iconX ((int) v) - Notch::originX, Notch::iconY - Notch::originY);
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent m (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier,
+                                  juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                  juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                  juce::MouseInputSource::defaultTiltY, &notch, &notch, now, at, now, clicks, false);
+        notch.mouseDown (m);
+        if (clicks == 2) notch.mouseDoubleClick (m);
+        notch.mouseUp (m);
+    };
+    auto frames = [&e] (int n) { for (int k = 0; k < n; ++k) e.stepFrame (1.0 / 60.0); };
+
+    const std::pair<View, juce::String> sections[] { { View::pedals, ids::pedalsOn }, { View::amp, ids::ampPower }, { View::cab, ids::cabOn },
+                                                     { View::eq, ids::eqOn }, { View::effects, ids::rackOn } };
+    for (auto& [v, id] : sections)
+    {
+        click (v, 1);
+        frames (40);
+        test::check (e.getViewState().view() == v && test::get (*p, id) > 0.5f && e.getVeilAmount() < 0.01f,
+                     juce::String (viewName (v)) + ": a click shows it and leaves it on");
+        click (v, 2);
+        frames (40);
+        test::check (test::get (*p, id) < 0.5f && ! e.getViewState().sectionOn (v), juce::String (viewName (v)) + ": a double-click turns its section off");
+        test::check (e.getVeilAmount() > 0.99f, juce::String (viewName (v)) + ": and its view is veiled");
+        click (v, 2);
+        frames (40);
+        test::check (test::get (*p, id) > 0.5f && e.getVeilAmount() < 0.01f, juce::String (viewName (v)) + ": a double-click turns it on again");
+    }
+    // the veil follows the view: another view's section off doesn't veil this one
+    test::set (*p, ids::rackOn, 0.0f);
+    click (View::amp, 1);
+    frames (40);
+    test::check (e.getVeilAmount() < 0.01f, "the amp is not veiled while only the effects are off");
+    click (View::effects, 1);
+    frames (40);
+    test::check (e.getVeilAmount() > 0.99f, "the effects are");
+    test::set (*p, ids::rackOn, 1.0f);
 });

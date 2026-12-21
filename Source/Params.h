@@ -17,6 +17,11 @@ namespace ids
     inline const juce::String oversampling  = "os";           // 1x, 2x, 4x
     inline const juce::String bypass        = "bypass";
 
+    // Sections that the notch turns off with a double-click (the sound passes them by). The amp's is ampPower, the EQ's eqOn.
+    inline const juce::String pedalsOn = "pedals_on";
+    inline const juce::String cabOn    = "cab_on";
+    inline const juce::String rackOn   = "rack_on";
+
     // Drive pedal
     inline const juce::String driveOn    = "drv_on";
     inline const juce::String driveDrive = "drv_drive";

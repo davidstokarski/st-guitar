@@ -16,6 +16,7 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     b (inGain, ids::inputGain);     b (gateOn, ids::gateOn);          b (gateThr, ids::gateThreshold);
     b (dblOn, ids::doublerOn);      b (dblTime, ids::doublerTime);    b (outGain, ids::outputGain);
     b (os, ids::oversampling);      b (bypass, ids::bypass);
+    b (pedalsOn, ids::pedalsOn);    b (cabOn, ids::cabOn);            b (rackOn, ids::rackOn);
     b (drvOn, ids::driveOn);        b (drvDrive, ids::driveDrive);    b (drvTone, ids::driveTone);       b (drvLevel, ids::driveLevel);
     b (ampModel, ids::ampModel);    b (ampPower, ids::ampPower);      b (ampStandby, ids::ampStandby);   b (ampInput, ids::ampInput);
     b (ampGain, ids::ampGain);      b (ampBright, ids::ampBright);    b (ampCrunch, ids::ampCrunch);     b (ampLow, ids::ampLow);
@@ -343,6 +344,10 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.oversampling = juce::jlimit (0, kMaxOversamplingIndex, refs.os.getInt());
     s.board = boardCode.load (std::memory_order_relaxed);
     s.rack = rackCode.load (std::memory_order_relaxed);
+
+    s.pedalsOn = refs.pedalsOn.getBool();
+    s.rackOn = refs.rackOn.getBool();
+    s.cab.on = refs.cabOn.getBool();
 
     s.gate.on = refs.gateOn.getBool();
     s.gate.thresholdDb = refs.gateThr.get();

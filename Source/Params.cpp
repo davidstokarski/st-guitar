@@ -444,6 +444,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (percent (ids::reverbMix, "Reverb Mix", 100.0f, 20.0f));
         layout.add (std::move (g));
     }
+    {
+        auto g = group ("sections", "Sections");
+        g->addChild (makeBool (ids::pedalsOn, "Pedals", true));
+        g->addChild (makeBool (ids::cabOn, "Cab", true));
+        g->addChild (makeBool (ids::rackOn, "Effects", true));
+        layout.add (std::move (g));
+    }
     return layout;
 }
 

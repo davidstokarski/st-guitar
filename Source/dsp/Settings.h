@@ -62,7 +62,10 @@ struct MicParams
 
 struct CabParams
 {
+    bool on = true;                                             // the section (the notch); off = the amp's sound passes by
     std::array<MicParams, limits::numSides> mics;
+    /** Whether the cab plays at all: off (section off, or both mics off), the amp's sound goes on without a cab. */
+    bool plays() const noexcept { return on && (mics[0].on || mics[1].on); }
 };
 
 /** One EQ band (ST AG's manual band). */
@@ -123,6 +126,7 @@ struct EngineSettings
     int oversampling = 1;                                       // 0..2: what `os` asks for (applied on the message thread)
     uint32_t board = 0, rack = 0;                               // BoardOrder / RackOrder, packed
     float refPitch = 440.0f;                                    // A4 for the tuner
+    bool pedalsOn = true, rackOn = true;                        // the sections (the notch): off = their units are passed by
 
     GateParams gate;
     DriveParams drive;

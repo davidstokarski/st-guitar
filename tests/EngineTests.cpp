@@ -164,3 +164,131 @@ static test::Suite taps ("engine: meters, levels and the tuner", []
     test::check (r.peak < 1.0e-3f, "the tuner mutes: " + juce::String (r.peak));
     p->getEngine().tunerOpen.store (false);
 });
+
+//==============================================================================
+namespace
+{
+    /** Plays `chunks` x 64 samples of noise() (from `t`) through an engine, stereo; returns the output, left then right. */
+    std::vector<float> run (Engine& e, const EngineSettings& s, int chunks, int64_t& t)
+    {
+        std::vector<float> out;
+        float l[kMaxChunk], r[kMaxChunk];
+        for (int k = 0; k < chunks; ++k)
+        {
+            for (int i = 0; i < kMaxChunk; ++i, ++t) l[i] = r[i] = noise (t);
+            e.process (l, r, kMaxChunk, s);
+            out.insert (out.end(), l, l + kMaxChunk);
+            out.insert (out.end(), r, r + kMaxChunk);
+        }
+        return out;
+    }
+    bool same (float a, float b) { return std::memcmp (&a, &b, sizeof (float)) == 0; }
+    float biggestStep (const std::vector<float>& v)
+    {
+        float most = 0.0f;
+        for (size_t i = 2 * kMaxChunk; i < v.size(); ++i)
+            if (i % (2 * kMaxChunk) != 0 && i % (2 * kMaxChunk) != kMaxChunk) most = juce::jmax (most, std::abs (v[i] - v[i - 1]));
+        return most;
+    }
+}
+
+static test::Suite sections ("engine: sections turned off pass the sound by; no cab when both mics are off", []
+{
+    const double fs = 48000.0;
+    // everything off and at 1x: the input comes out bit for bit (after the fades)
+    {
+        EngineSettings s;
+        s.oversampling = 0;
+        s.gate.on = s.eq.on = s.doubler.on = false;
+        s.pedalsOn = s.rackOn = false;
+        s.cab.mics[0].on = s.cab.mics[1].on = false;            // the cab's section stays on: no mic, so no cab
+        s.amp.power = false;
+        Engine e;
+        e.prepare (fs, s);
+        int64_t t = 0;
+        run (e, s, 40, t);
+        const int64_t from = t;
+        const auto out = run (e, s, 40, t);
+        size_t differ = 0;
+        for (size_t k = 0; k < out.size(); ++k)
+        {
+            const int64_t at = from + (int64_t) ((k / (2 * kMaxChunk)) * kMaxChunk + k % kMaxChunk);
+            if (! same (out[k], noise (at))) ++differ;
+        }
+        test::check (differ == 0, "every section off, both mics off: the input bit for bit (" + juce::String ((int) differ) + " samples differ)");
+    }
+
+    // with the amp on: both mics off and the cab's section off both give the amp's own sound, the same, and no room
+    {
+        EngineSettings a;
+        a.gate.on = a.eq.on = a.doubler.on = false;
+        a.rackOn = false;
+        a.cab.mics[0].on = a.cab.mics[1].on = false;
+        auto b = a;
+        b.cab.mics[0].on = b.cab.mics[1].on = true;
+        b.cab.on = false;
+        Engine ea, eb;
+        ea.prepare (fs, a);
+        eb.prepare (fs, b);
+        int64_t ta = 0, tb = 0;
+        const auto oa = run (ea, a, 200, ta), ob = run (eb, b, 200, tb);
+        size_t differ = 0;
+        float peak = 0.0f;
+        for (size_t k = 0; k < oa.size(); ++k) { differ += same (oa[k], ob[k]) ? 0 : 1; peak = juce::jmax (peak, std::abs (oa[k])); }
+        test::check (differ == 0 && peak > 0.01f, "both mics off = the cab's section off: the same sound, not silent (peak "
+                     + juce::String (peak, 3) + ", " + juce::String ((int) differ) + " samples differ)");
+        test::check (ea.level (Part::cabLeft) == 0.0f && ea.level (Part::cabRight) == 0.0f, "no cab, no glow on its sides");
+    }
+
+    // turning both mics off and on again while playing: no click
+    {
+        EngineSettings s;
+        s.gate.on = s.doubler.on = false;
+        Engine e;
+        e.prepare (fs, s);
+        int64_t t = 0;
+        auto all = run (e, s, 60, t);
+        const float before = biggestStep (all);
+        for (int round = 0; round < 2; ++round)
+        {
+            s.cab.mics[0].on = false;
+            auto o = run (e, s, 30, t);
+            all.insert (all.end(), o.begin(), o.end());
+            s.cab.mics[1].on = false;                                   // now no cab
+            o = run (e, s, 60, t);
+            all.insert (all.end(), o.begin(), o.end());
+            s.cab.mics[0].on = s.cab.mics[1].on = true;                 // both back at once
+            o = run (e, s, 60, t);
+            all.insert (all.end(), o.begin(), o.end());
+            s.cab.on = false;                                           // the section, from the notch
+            o = run (e, s, 60, t);
+            all.insert (all.end(), o.begin(), o.end());
+            s.cab.on = true;
+            o = run (e, s, 60, t);
+            all.insert (all.end(), o.begin(), o.end());
+        }
+        const float most = biggestStep (all);
+        test::check (most < juce::jmax (0.05f, 4.0f * before), "switching the cab by is click-free: biggest step " + juce::String (most, 4)
+                     + " (playing alone " + juce::String (before, 4) + ")");
+    }
+
+    // the board's and the rack's sections: the same as their units off
+    {
+        EngineSettings a;
+        a.gate.on = a.doubler.on = false;
+        auto b = a;
+        a.pedalsOn = false;
+        a.rackOn = false;
+        b.drive.on = false;
+        b.comp.on = b.delay.on = b.reverb.on = false;
+        Engine ea, eb;
+        ea.prepare (fs, a);
+        eb.prepare (fs, b);
+        int64_t ta = 0, tb = 0;
+        const auto oa = run (ea, a, 120, ta), ob = run (eb, b, 120, tb);
+        size_t differ = 0;
+        for (size_t k = 0; k < oa.size(); ++k) differ += same (oa[k], ob[k]) ? 0 : 1;
+        test::check (differ == 0, "pedals and rack sections off = each of their units off (" + juce::String ((int) differ) + " samples differ)");
+        test::check (ea.level (Part::drive) == 0.0f && ea.level (Part::comp) == 0.0f && ea.level (Part::reverb) == 0.0f, "and they don't glow");
+    }
+});

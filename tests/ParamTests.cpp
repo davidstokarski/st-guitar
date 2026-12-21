@@ -18,6 +18,7 @@ static test::Suite ids_ ("parameters: every id, once", []
     test::check (unique.size() == all.size(), "ids twice: " + juce::String (all.size() - unique.size()));
 
     juce::StringArray expected { ids::inputGain, ids::gateOn, ids::gateThreshold, ids::doublerOn, ids::doublerTime, ids::outputGain, ids::oversampling, ids::bypass,
+                                 ids::pedalsOn, ids::cabOn, ids::rackOn,
                                  ids::driveOn, ids::driveDrive, ids::driveTone, ids::driveLevel,
                                  ids::ampModel, ids::ampPower, ids::ampStandby, ids::ampInput, ids::ampGain, ids::ampBright, ids::ampCrunch,
                                  ids::ampLow, ids::ampMid, ids::ampHigh, ids::ampPresence, ids::ampResonance, ids::ampMaster, ids::eqOn,
@@ -52,6 +53,7 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     };
     near (ids::inputGain, 0.0f);       near (ids::gateThreshold, -62.0f);  near (ids::doublerTime, 8.0f);   near (ids::outputGain, 0.0f);
     near (ids::gateOn, 1.0f);          near (ids::doublerOn, 0.0f);        near (ids::oversampling, 1.0f);  near (ids::bypass, 0.0f);
+    near (ids::pedalsOn, 1.0f);        near (ids::cabOn, 1.0f);            near (ids::rackOn, 1.0f);
     near (ids::driveOn, 1.0f);         near (ids::driveDrive, 3.8f);       near (ids::driveTone, 6.2f);     near (ids::driveLevel, 7.4f);
     near (ids::ampGain, 7.2f);         near (ids::ampMid, 3.8f);           near (ids::ampMaster, 4.5f);     near (ids::ampPower, 1.0f);
     near (ids::mic (0, "model"), (float) MicModel::dynamic57);             near (ids::mic (1, "model"), (float) MicModel::ribbon121);

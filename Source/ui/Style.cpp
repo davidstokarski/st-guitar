@@ -75,6 +75,7 @@ juce::Colour hardwareFace()  { return juce::Colour (0xff100f13); }
 juce::Colour hardwareBox()   { return juce::Colour (0xff0d0c10); }
 juce::Colour pointer()       { return juce::Colour (0xffece9f2); }
 juce::Colour shadow()        { return juce::Colours::black; }
+juce::Colour offVeil()      { return juce::Colours::black.withAlpha (0.55f); }
 
 void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
 {

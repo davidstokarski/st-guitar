@@ -64,6 +64,7 @@ private:
     {
         using Ref = st::params::Ref;
         Ref inGain, gateOn, gateThr, dblOn, dblTime, outGain, os, bypass;
+        Ref pedalsOn, cabOn, rackOn;
         Ref drvOn, drvDrive, drvTone, drvLevel;
         Ref ampModel, ampPower, ampStandby, ampInput, ampGain, ampBright, ampCrunch, ampLow, ampMid, ampHigh, ampPresence, ampResonance, ampMaster;
         struct Mic { Ref on, model, cab, speaker, pos, dist, level, pan, room, phase; };

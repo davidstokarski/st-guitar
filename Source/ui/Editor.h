@@ -30,6 +30,8 @@ public:
     void stepFrame (double dt) { onFrame (dt); }
     /** Shows a view at once, without the cross-fade (tests). */
     void showViewNow (stg::View);
+    /** Tests: how much the views are veiled now (0 = not; 1 = the shown view's section is off). */
+    float getVeilAmount() const noexcept { return veil.isVisible() ? veil.amount : 0.0f; }
     /** Every ST plug-in in the session, by track (the header's multiview button). */
     void openMultiView();
 
@@ -40,6 +42,14 @@ private:
     std::array<st::Animated, stg::kNumViews> fades;
     stg::Bar bar;
     stg::Footer footer;
+    /** Laid over the views where the shown view's section is off (the notch's double-click), eased; takes no clicks. */
+    struct Veil : public juce::Component
+    {
+        Veil() { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics&) override;
+        float amount = 0.0f;
+    } veil;
+    std::array<st::Animated, stg::kNumViews> off;          // per view: its section is off (1) or plays (0)
     stg::TunerView tuner;                   // the footer's Tuner opens it
     st::Animated dim;
     std::unique_ptr<st::FrameClock> clock;
@@ -53,4 +63,5 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void onFrame (double dt);
     void applyFades();
+    void updateVeil();
 };

@@ -247,7 +247,11 @@ void BarMeter::paint (juce::Graphics& g)
 //==============================================================================
 Notch::Notch (ViewState& v) : view (v)
 {
-    for (int i = 0; i < kNumViews; ++i) lit[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        lit[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
+        on[(size_t) i].snap (view.sectionOn ((View) i) ? 1.0f : 0.0f);
+    }
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
@@ -418,7 +422,8 @@ void Notch::paint (juce::Graphics& g)
     const auto red = style::red();
     for (int i = 0; i < kNumViews; ++i)
     {
-        const float a = lit[(size_t) i].current, h = hover[(size_t) i].current;
+        const float chosen = lit[(size_t) i].current, h = hover[(size_t) i].current, playing = on[(size_t) i].current;
+        const float a = chosen * playing;                   // a section that is off doesn't glow, even when chosen
         if (a > 0.002f)
         {
             g.setOpacity (a);
@@ -427,17 +432,19 @@ void Notch::paint (juce::Graphics& g)
         }
         auto colour = style::grey().interpolatedWith (style::hot (red, 0.25f), a);
         colour = colour.interpolatedWith (style::text(), 0.4f * h * (1.0f - a));
+        colour = colour.withMultipliedAlpha (1.0f - 0.62f * (1.0f - playing));     // off: faded
         const juce::PathStrokeType stroke (2.1f * 0.8f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
         g.setColour (colour);
         g.strokePath (icon ((View) i, false).createPathWithRoundedCorners (0.0f), stroke, iconPlace (i));
         g.setColour (colour.withMultipliedAlpha (0.55f));
         g.strokePath (icon ((View) i, true), stroke, iconPlace (i));
-        if (a > 0.002f)
+        if (chosen > 0.002f)
         {
-            // the short lit line under the chosen one
+            // the short lit line under the chosen one (grey while its section is off)
             const float cx = iconX (i) - originX, ly = bottom - 8.0f * u - originY;
-            juce::ColourGradient line (red.withAlpha (0.0f), cx - 30.0f * u, 0.0f, red.withAlpha (0.0f), cx + 30.0f * u, 0.0f, false);
-            line.addColour (0.5, style::hot (red, 0.2f).withAlpha (a));
+            const auto mark = style::grey().withAlpha (0.45f * chosen).interpolatedWith (style::hot (red, 0.2f).withAlpha (chosen), playing);
+            juce::ColourGradient line (mark.withAlpha (0.0f), cx - 30.0f * u, 0.0f, mark.withAlpha (0.0f), cx + 30.0f * u, 0.0f, false);
+            line.addColour (0.5, mark);
             g.setGradientFill (line);
             juce::Path p;
             p.startNewSubPath (cx - 30.0f * u, ly);
@@ -454,8 +461,10 @@ void Notch::tick (double dt)
     {
         lit[(size_t) i].setTarget ((int) view.view() == i ? 1.0f : 0.0f);
         hover[(size_t) i].setTarget (hovered == i ? 1.0f : 0.0f);
+        on[(size_t) i].setTarget (view.sectionOn ((View) i) ? 1.0f : 0.0f);
         moving = lit[(size_t) i].tick (dt, 12.0f) || moving;
         moving = hover[(size_t) i].tick (dt, 18.0f) || moving;
+        if (on[(size_t) i].tick (dt, 12.0f)) { moving = true; if (hovered == i) updateTooltip(); }
     }
     if (moving) repaint();
 }
@@ -463,7 +472,15 @@ void Notch::tick (double dt)
 void Notch::mouseMove (const juce::MouseEvent& e)
 {
     hovered = iconAt (e.position);
-    setTooltip (hovered >= 0 ? juce::String (viewName ((View) hovered)) : juce::String());
+    updateTooltip();
+}
+
+void Notch::updateTooltip()
+{
+    if (hovered < 0) { setTooltip ({}); return; }
+    const juce::String name (viewName ((View) hovered));
+    setTooltip (view.sectionOn ((View) hovered) ? name + ": double-click to turn it off (the sound passes by)"
+                                                : name + " is off, the sound passes by: double-click to turn it on");
 }
 
 void Notch::mouseExit (const juce::MouseEvent&) { hovered = -1; }
@@ -471,6 +488,15 @@ void Notch::mouseExit (const juce::MouseEvent&) { hovered = -1; }
 void Notch::mouseDown (const juce::MouseEvent& e)
 {
     if (const int i = iconAt (e.position); i >= 0) view.setView ((View) i);
+}
+
+void Notch::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (const int i = iconAt (e.position); i >= 0)
+    {
+        view.toggleSection ((View) i);
+        updateTooltip();
+    }
 }
 
 //==============================================================================

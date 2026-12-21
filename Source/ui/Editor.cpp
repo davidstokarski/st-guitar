@@ -17,14 +17,20 @@ StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
 
     auto& content = getContent();
     for (auto& v : views) content.addChildComponent (*v);
+    content.addChildComponent (veil);
     content.addChildComponent (tuner);
     content.addAndMakeVisible (bar);
     content.addAndMakeVisible (footer);
     header.setBufferedToImage (true);
     header.toFront (false);
 
-    for (int i = 0; i < kNumViews; ++i) fades[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        fades[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
+        off[(size_t) i].snap (view.sectionOn ((View) i) ? 0.0f : 1.0f);
+    }
     applyFades();
+    updateVeil();
     views[(size_t) view.view()]->shown (true);
     view.addChangeListener (this);
     dim.snap (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
@@ -63,8 +69,36 @@ void StGuitarEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 void StGuitarEditor::showViewNow (View v)
 {
     view.setView (v);
-    for (int i = 0; i < kNumViews; ++i) fades[(size_t) i].snap (i == (int) v ? 1.0f : 0.0f);
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        fades[(size_t) i].snap (i == (int) v ? 1.0f : 0.0f);
+        off[(size_t) i].snap (view.sectionOn ((View) i) ? 0.0f : 1.0f);
+    }
     applyFades();
+    updateVeil();
+}
+
+void StGuitarEditor::updateVeil()
+{
+    // how much of what shows is a section that is off: follows the cross-fade between views and each section's own fade
+    float amount = 0.0f;
+    for (int i = 0; i < kNumViews; ++i) amount += fades[(size_t) i].current * off[(size_t) i].current;
+    amount = juce::jlimit (0.0f, 1.0f, amount);
+    if (std::abs (amount - veil.amount) < 0.001f && veil.isVisible() == (amount > 0.001f)) return;
+    veil.amount = amount;
+    veil.setVisible (amount > 0.001f);
+    veil.repaint();
+}
+
+void StGuitarEditor::Veil::paint (juce::Graphics& g)
+{
+    // no hard edge at its top: it comes in over the first 24 px, under the bar
+    const auto c = style::offVeil().withMultipliedAlpha (amount);
+    juce::ColourGradient top (c.withAlpha (0.0f), 0.0f, 0.0f, c, 0.0f, 24.0f, false);
+    g.setGradientFill (top);
+    g.fillRect (getLocalBounds().withHeight (24));
+    g.setColour (c);
+    g.fillRect (getLocalBounds().withTrimmedTop (24));
 }
 
 void StGuitarEditor::applyFades()
@@ -92,6 +126,13 @@ void StGuitarEditor::onFrame (double dt)
         fading = fades[(size_t) i].tick (dt, 12.0f) || fading;
     }
     if (fading) applyFades();
+    bool veiling = false;
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        off[(size_t) i].setTarget (view.sectionOn ((View) i) ? 0.0f : 1.0f);
+        veiling = off[(size_t) i].tick (dt, 12.0f) || veiling;
+    }
+    if (fading || veiling) updateVeil();
     for (auto& v : views)
         if (v->isVisible()) v->tick (dt);
     tuner.tick (dt);
@@ -102,6 +143,7 @@ void StGuitarEditor::onFrame (double dt)
 void StGuitarEditor::layout (juce::Rectangle<int>)
 {
     for (auto& v : views) v->setBounds (0, ViewBase::top, designWidth, ViewBase::bottom - ViewBase::top);
+    veil.setBounds (0, ViewBase::freeTop, designWidth, ViewBase::bottom - ViewBase::freeTop);
     bar.setBounds (0, Bar::top, designWidth, Bar::height);
     footer.setBounds (0, footerTop, designWidth, Footer::height);
     if (multiView != nullptr) multiView->setBounds (getContent().getLocalBounds());

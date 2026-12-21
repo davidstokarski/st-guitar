@@ -54,6 +54,9 @@ private:
                           |   -> rack units in rack order -> output gain -> out
                           +-> tuner (while open; the output is muted)
 
+    The cab plays while its section is on and at least one of its mics is: otherwise the amp's sound goes on without a cab
+    (20 ms crossfade) and the room gets nothing. A section turned off in the notch (pedals, rack) passes its units by.
+
     Latency: the oversampling of the pedals and the amp, plus the EQ's spectral stage while a band uses spectral dynamics.
     Bypass plays the input, delayed by as much. A part that is off is not run and gives back its input bit for bit (after
     a 5 ms fade). A new order of the board or the rack takes effect in a short gap: that section's output fades out (3 ms),
@@ -115,7 +118,7 @@ private:
     st::dsp::DelayLine dryDelay;
     st::dsp::LinearSmoother inputGain { 1.0f }, outputGain { 1.0f }, bypass, mute;
 
-    PartSwitch gateSwitch, ampSwitch, eqSwitch, doublerSwitch;
+    PartSwitch gateSwitch, ampSwitch, cabSwitch, eqSwitch, doublerSwitch;
     std::array<PartSwitch, (size_t) PedalId::count> pedalSwitches;
     std::array<PartSwitch, (size_t) RackId::count> rackSwitches;
 

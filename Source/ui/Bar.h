@@ -12,7 +12,8 @@ namespace stg
     The sliders are the suite's filled sliders (the label above, the value inside, filled up to it with threads and a line
     along its foot; Input and Output from the middle) in the bar's red; a slider whose switch is off is grey. The notch is the
     header reaching down in the middle with S-shaped shoulders; it holds the five views as line icons, the chosen one red,
-    glowing, with a short lit line under it. Coordinates are the window's (1100 x 700), the pictures' numbers x 0.6875. */
+    glowing, with a short lit line under it; a double-click on an icon turns that section off (its sound passes by): the
+    icon fades and loses its glow, and the view is veiled. Coordinates are the window's (1100 x 700), the pictures' numbers x 0.6875. */
 
 /** A filled slider. Gestures of the family: drag (sideways or up), Shift = fine, double-click types a value, Cmd-click
     (Ctrl on Windows) or Alt-click resets, the wheel nudges, right-click gives the menu. */
@@ -107,6 +108,8 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    /** A double-click on an icon turns its view's section off (its sound passes by) or on again. */
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
     /** Where the component sits in the window (its bounds in the bar: x 330, y 0, 440 x 90). */
     static constexpr float originX = 330.0f, originY = 44.0f;
@@ -124,8 +127,9 @@ public:
 
 private:
     ViewState& view;
-    std::array<st::Animated, kNumViews> lit, hover;
+    std::array<st::Animated, kNumViews> lit, hover, on;    // on: the view's section plays (1) or is passed by (0)
     int hovered = -1;
+    void updateTooltip();
     struct Cache { float scale = 0.0f; juce::Image back; std::array<juce::Image, kNumViews> glow; } cache;
     void render (float scale);
 };

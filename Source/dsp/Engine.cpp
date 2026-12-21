@@ -23,6 +23,7 @@ void Engine::prepare (double sampleRate, const EngineSettings& now)
     tuner.prepare (fs);
 
     for (auto* s : { &gateSwitch, &eqSwitch, &doublerSwitch }) s->prepare (fs);
+    cabSwitch.prepare (fs, 20.0);                   // as long as a mic side's own fade
     for (auto& s : rackSwitches) s.prepare (fs);
     dryDelay.prepare (2, oversampler.getLatencySamples (kMaxOversamplingIndex) + (int) std::ceil (fs * 0.25) + 8192);
     inputGain.prepare (fs, 20.0);
@@ -173,7 +174,7 @@ void Engine::runOversampled (float* const* x, int n, const EngineSettings& s) no
         {
             case PedalId::drive:
             {
-                const bool ran = pedalSwitches[(size_t) id].run (drive, s.drive.on, ox, m, s.drive, os);
+                const bool ran = pedalSwitches[(size_t) id].run (drive, s.pedalsOn && s.drive.on, ox, m, s.drive, os);
                 measure (pedalPart (id), ox, m, ran);
                 break;
             }
@@ -202,9 +203,9 @@ void Engine::runRack (float* const* x, int n, const EngineSettings& s) noexcept
         bool r = false;
         switch (id)
         {
-            case RackId::comp:   r = sw.run (comp, s.comp.on, x, n, s.comp, sc); break;
-            case RackId::delay:  r = sw.run (delay, s.delay.on, x, n, s.delay, sc); break;
-            case RackId::reverb: r = sw.run (reverb, s.reverb.on, x, n, s.reverb, sc); break;
+            case RackId::comp:   r = sw.run (comp, s.rackOn && s.comp.on, x, n, s.comp, sc); break;
+            case RackId::delay:  r = sw.run (delay, s.rackOn && s.delay.on, x, n, s.delay, sc); break;
+            case RackId::reverb: r = sw.run (reverb, s.rackOn && s.reverb.on, x, n, s.reverb, sc); break;
             case RackId::count:
             default: break;
         }
@@ -247,12 +248,13 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
         mute.setCurrentAndTarget (tuning ? 0.0f : 1.0f);
         gateSwitch.snap (s.gate.on);
         ampSwitch.snap (s.amp.power);
+        cabSwitch.snap (s.cab.plays());
         eqSwitch.snap (s.eq.on);
         doublerSwitch.snap (s.doubler.on);
-        pedalSwitches[(size_t) PedalId::drive].snap (s.drive.on);
-        rackSwitches[(size_t) RackId::comp].snap (s.comp.on);
-        rackSwitches[(size_t) RackId::delay].snap (s.delay.on);
-        rackSwitches[(size_t) RackId::reverb].snap (s.reverb.on);
+        pedalSwitches[(size_t) PedalId::drive].snap (s.pedalsOn && s.drive.on);
+        rackSwitches[(size_t) RackId::comp].snap (s.rackOn && s.comp.on);
+        rackSwitches[(size_t) RackId::delay].snap (s.rackOn && s.delay.on);
+        rackSwitches[(size_t) RackId::reverb].snap (s.rackOn && s.reverb.on);
         board.code = s.board;
         rack.code = s.rack;
         board.fade = rack.fade = 1.0f;
@@ -276,9 +278,25 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
     runOversampled (x, n, s);
 
     float* sends[2] { send[0], send[1] };
-    cab.process (x, n, s.cab, sends);
-    for (int side = 0; side < limits::numSides; ++side)
-        setGlow (cabPart (side), cab.sideRms (side), s.cab.mics[(size_t) side].on);
+    {
+        // the cab and its mics, or (section off, both mics off) the amp's sound as it is
+        struct CabRun
+        {
+            Cab& cab;
+            float* const* sends;
+            void process (float* const* io, int count, const CabParams& p) noexcept { cab.process (io, count, p, sends); }
+            void reset() noexcept { cab.reset(); }
+        } run { cab, sends };
+        const bool ran = cabSwitch.run (run, s.cab.plays(), x, n, s.cab, sc);
+        const float g = ran ? cabSwitch.getGain() : 0.0f;
+        for (int c = 0; c < 2; ++c)
+        {
+            if (g <= 0.0f) std::fill_n (send[c], n, 0.0f);
+            else if (g < 1.0f) for (int i = 0; i < n; ++i) send[c][i] *= g;
+        }
+        for (int side = 0; side < limits::numSides; ++side)
+            setGlow (cabPart (side), ran ? cab.sideRms (side) : 0.0f, ran && s.cab.mics[(size_t) side].on);
+    }
     room.process (sends, x, n);
 
     if (preAnalyzer != nullptr) preAnalyzer->push (x, 2, n);

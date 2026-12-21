@@ -67,6 +67,8 @@ settings the output is about as loud as the input.
 ## Parameters (IDs permanent)
 Global: `in_gain` (-24..24 dB, 0), `gate_on` (on), `gate_thr` (-90..-20 dB, -62), `dbl_on` (off), `dbl_time` (2..30 ms, 8),
 `out_gain` (-24..24 dB, 0), `os` (choice 1x, 2x, 4x; 2x). Bypass as the shell does it.
+Sections (the notch's double-click; off = their sound passes by): `pedals_on`, `cab_on`, `rack_on` (on). The amp's section is
+`amp_power`, the EQ's `eq_on`. The cab also passes the amp's sound by, without a cab, while both mic sides are off.
 
 Drive: `drv_on` (on), `drv_drive` (0..10, 3.8), `drv_tone` (0..10, 6.2), `drv_level` (0..10, 7.4).
 
@@ -102,7 +104,9 @@ view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and fi
   meter (x 1066). The sliders are ST Vox's filled sliders (value inside, fill up to it, a line along its foot; from the middle
   for Input and Output) in the bar's red. **Notch**: the header reaches down in the middle (shoulders x 351..403 and 697..749,
   flat bottom y 114) holding the five view icons, line drawings at y 80, 60.5 apart around x 550: Pedals, Amp, Cab, EQ,
-  Effects. The chosen one is red, glows, and has a short lit line under it. No captions.
+  Effects. The chosen one is red, glows, and has a short lit line under it. No captions. A double-click on an icon turns that section
+  off: its sound passes by, the icon fades (no glow; its line grey while chosen) and its view is veiled; another double-click
+  turns it on.
 - **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and

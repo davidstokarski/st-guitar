@@ -315,7 +315,7 @@ void MicPanel::refresh()
                 {
                     a.line (segment (X + 9.0f, box.getBottom() - 5.0f, x1 - 1.0f, box.getBottom() - 5.0f), 0.8f);
                     a.line (segment (x1 - 1.0f, box.getY() + 7.0f, x1 - 1.0f, box.getBottom() - 7.0f), 0.8f);
-                    valueText (a, X + 15.0f, box.getCentreY() + 5.5f, v, u);
+                    valueText (a, X + 15.0f, box.getCentreY() + 5.5f, v, u, 15.0f, juce::Justification::left);
                 }
                 else a.text ("Off", X + 15.0f, box.getCentreY() + 5.5f, font (15.0f), style::textFaint());
             }
