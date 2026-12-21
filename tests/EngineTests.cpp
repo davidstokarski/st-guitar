@@ -97,6 +97,8 @@ static test::Suite latency ("engine: the latency is what it says", []
     {
         auto p = test::prepared();
         p->presets.loadPreset (0);                     // Init: no phase turned, nothing in the rack that would move the peak
+        test::set (*p, ids::driveOn, 0.0f);            // the pedal and the amp move an impulse's peak (filters, clipping):
+        test::set (*p, ids::ampPower, 0.0f);           // without them this measures the plumbing (the oversampler stays in)
         test::set (*p, ids::oversampling, (float) os);
         p->applyPendingChanges();
         // the mics hear the speaker a little later (the air between them) and a cab has a peak of its own: a plain impulse
