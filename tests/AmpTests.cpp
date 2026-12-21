@@ -1,0 +1,691 @@
+#include "Harness.h"
+#include "Guitar.h"
+
+using namespace stg;
+
+// The Drive pedal and the Tight amp: their sound, measured. Most suites run the two parts the way the engine does (inside
+// the shell's oversampler, in chunks of at most kMaxChunk), so they don't depend on what the other parts do.
+namespace
+{
+    constexpr double kTwoPi = 6.283185307179586;
+
+    /** The pedal and the amp as the engine runs them: up, drive, amp, down. */
+    struct Rig
+    {
+        double fs;
+        int os;
+        st::dsp::Oversampler over;
+        Drive drive;
+        Amp amp;
+        bool useDrive = true, useAmp = true;
+        DriveParams dp;
+        AmpParams ap;
+
+        Rig (double rate, int osIndex, bool withDrive = true, bool withAmp = true) : fs (rate), os (osIndex), useDrive (withDrive), useAmp (withAmp)
+        {
+            over.prepare (fs, kMaxChunk, 2, kMaxOversamplingIndex);
+            over.setFactorIndex (os);
+            drive.prepare (fs * (1 << os), kMaxChunk << os);
+            amp.prepare (fs * (1 << os), kMaxChunk << os);
+        }
+
+        void process (float* l, float* r, int n)
+        {
+            for (int start = 0; start < n; start += kMaxChunk)
+            {
+                const int m = juce::jmin (kMaxChunk, n - start);
+                float* io[2] { l + start, r + start };
+                const juce::dsp::AudioBlock<const float> in (io, 2, (size_t) m);
+                auto up = over.processUp (in);
+                float* ox[2] { up.getChannelPointer (0), up.getChannelPointer (1) };
+                const int k = (int) up.getNumSamples();
+                if (useDrive) drive.process (ox, k, dp);
+                if (useAmp) amp.process (ox, k, ap);
+                juce::dsp::AudioBlock<float> out (io, 2, (size_t) m);
+                over.processDown (out);
+            }
+        }
+
+        /** Runs a mono signal through (both channels), returns the left output. */
+        std::vector<float> run (const std::vector<float>& in)
+        {
+            std::vector<float> l (in), r (in);
+            process (l.data(), r.data(), (int) l.size());
+            return l;
+        }
+    };
+
+    std::vector<float> sine (double fs, double hz, float amp, double seconds)
+    {
+        std::vector<float> v ((size_t) (fs * seconds));
+        for (size_t i = 0; i < v.size(); ++i) v[i] = amp * (float) std::sin (kTwoPi * hz * (double) i / fs);
+        return v;
+    }
+
+    std::vector<float> noise (double fs, float rms, double seconds, int seed = 3)
+    {
+        juce::Random rng (seed);
+        std::vector<float> v ((size_t) (fs * seconds));
+        for (auto& s : v) s = rms * 1.7320508f * (2.0f * rng.nextFloat() - 1.0f);
+        return v;
+    }
+
+    std::vector<float> guitar (double fs, double seconds, float gain = 1.0f)
+    {
+        TestGuitar g;
+        juce::AudioBuffer<float> b (1, (int) (fs * seconds));
+        g.render (b, fs);
+        std::vector<float> v ((size_t) b.getNumSamples());
+        for (size_t i = 0; i < v.size(); ++i) v[i] = gain * b.getSample (0, (int) i);
+        return v;
+    }
+
+    /** Palm-muted chugs on a low power chord, with an open chord now and then: plucked strings (tuned delay loops) damped
+        by the palm. Deterministic. */
+    std::vector<float> chugs (double fs, double seconds, float gain = 1.0f)
+    {
+        struct Str
+        {
+            std::vector<float> line;
+            int len = 0, pos = 0;
+            float last = 0.0f, decay = 0.99f, damp = 0.5f;
+            float next()
+            {
+                if (len == 0) return 0.0f;
+                const float x = line[(size_t) pos];
+                line[(size_t) pos] = decay * (damp * x + (1.0f - damp) * last);
+                last = x;
+                pos = pos + 1 == len ? 0 : pos + 1;
+                return x;
+            }
+        };
+        juce::Random rng (7);
+        std::array<Str, 3> s;
+        auto pluck = [&] (Str& st, double midi, float strength, bool muted)
+        {
+            const double hz = 440.0 * std::exp2 ((midi - 69.0) / 12.0);
+            st.len = (int) (fs / hz);
+            st.line.assign ((size_t) st.len, 0.0f);
+            float lp = 0.0f;
+            for (int i = 0; i < st.len; ++i)
+            {
+                lp += (muted ? 0.25f : 0.6f) * ((2.0f * rng.nextFloat() - 1.0f) - lp);
+                st.line[(size_t) i] = strength * lp;
+            }
+            st.pos = 0;
+            st.damp = muted ? 0.62f : 0.5f;
+            st.decay = (float) std::pow (0.001, 1.0 / (hz * (muted ? 0.18 : 2.5)));
+        };
+        const double step = 60.0 / 140.0 / 4.0;          // sixteenths at 140 BPM
+        std::vector<float> v ((size_t) (fs * seconds));
+        int64_t next = 0;
+        int count = 0;
+        float dc = 0.0f;
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            if ((int64_t) i >= next)
+            {
+                const int bar = count % 16;
+                const bool open = bar == 0 || bar == 10;
+                const double root = (count / 16) % 2 == 0 ? 40.0 : 43.0;   // E, then G
+                if (bar != 7 && bar != 15)
+                    for (int k = 0; k < 3; ++k) pluck (s[(size_t) k], root + (k == 1 ? 7.0 : k == 2 ? 12.0 : 0.0), open ? 0.5f : 0.6f, ! open);
+                ++count;
+                next = (int64_t) ((double) count * step * fs);
+            }
+            float x = 0.0f;
+            for (auto& st : s) x += st.next();
+            dc += 0.002f * (x - dc);
+            v[i] = gain * 0.5f * (x - dc);
+        }
+        return v;
+    }
+
+    float rms (const std::vector<float>& v, size_t from = 0)
+    {
+        double s = 0.0;
+        for (size_t i = from; i < v.size(); ++i) s += (double) v[i] * v[i];
+        return (float) std::sqrt (s / (double) juce::jmax ((size_t) 1, v.size() - from));
+    }
+    float peak (const std::vector<float>& v, size_t from = 0)
+    {
+        float p = 0.0f;
+        for (size_t i = from; i < v.size(); ++i) p = juce::jmax (p, std::abs (v[i]));
+        return p;
+    }
+    float db (double g) { return (float) (20.0 * std::log10 (juce::jmax (1.0e-12, g))); }
+
+    /** Averaged power spectrum (Welch, Blackman-Harris, half overlap) of v from `from`; bins of fs / 2^order. */
+    std::vector<double> spectrum (const std::vector<float>& v, int order, size_t from = 0)
+    {
+        const int size = 1 << order;
+        juce::dsp::FFT fft (order);
+        std::vector<float> w ((size_t) size), buf ((size_t) size * 2);
+        for (int i = 0; i < size; ++i)
+        {
+            const double t = kTwoPi * i / size;
+            w[(size_t) i] = (float) (0.35875 - 0.48829 * std::cos (t) + 0.14128 * std::cos (2 * t) - 0.01168 * std::cos (3 * t));
+        }
+        std::vector<double> p ((size_t) size / 2 + 1, 0.0);
+        int frames = 0;
+        for (size_t at = from; at + (size_t) size <= v.size(); at += (size_t) size / 2)
+        {
+            std::fill (buf.begin(), buf.end(), 0.0f);
+            for (int i = 0; i < size; ++i) buf[(size_t) i] = v[at + (size_t) i] * w[(size_t) i];
+            fft.performFrequencyOnlyForwardTransform (buf.data(), true);
+            for (size_t k = 0; k < p.size(); ++k) p[k] += (double) buf[k] * buf[k];
+            ++frames;
+        }
+        double w2 = 0.0;
+        for (auto x : w) w2 += (double) x * x;
+        for (auto& x : p) x /= juce::jmax (1, frames) * (double) size * w2;      // a band's sum is the signal's power in it
+        return p;
+    }
+
+    /** Power in a band of a spectrum (bins of fs / 2^order), in dB. */
+    float band (const std::vector<double>& p, double fs, double lo, double hi)
+    {
+        const double bin = fs / (double) ((p.size() - 1) * 2);
+        double s = 0.0;
+        for (size_t k = (size_t) std::ceil (lo / bin); k <= (size_t) std::floor (hi / bin) && k < p.size(); ++k) s += p[k];
+        return (float) (10.0 * std::log10 (juce::jmax (1.0e-30, s)));
+    }
+
+    /** The third-octave bands from 80 Hz to 5 kHz (dB) of a signal made of lines at multiples of `spacing`: each line goes
+        whole into the band of its frequency, so where a band's edge falls on a line doesn't matter. */
+    std::vector<float> lineThirds (const std::vector<double>& p, double fs, double spacing)
+    {
+        const double bin = fs / (double) ((p.size() - 1) * 2);
+        std::vector<double> b (20, 0.0);
+        for (double f = spacing; f <= 5100.0; f += spacing)
+        {
+            const int k = (int) std::floor (3.0 * std::log2 (f / 80.0) + 0.5);
+            if (k < 0 || k >= (int) b.size()) continue;
+            const auto c = (long) std::lround (f / bin);
+            for (long i = c - 5; i <= c + 5; ++i) if (i >= 0 && i < (long) p.size()) b[(size_t) k] += p[(size_t) i];
+        }
+        std::vector<float> out;
+        for (auto v : b) out.push_back ((float) (10.0 * std::log10 (juce::jmax (1.0e-30, v))));
+        return out;
+    }
+
+    juce::String str (float v, int places = 1) { return juce::String (v, places); }
+    void say (const juce::String& s) { std::cout << "    " << s << std::endl; }
+    /** A check that also prints what it measured. */
+    void measured (bool ok, const juce::String& what) { test::check (ok, what); if (ok) say (what); }
+}
+
+//==============================================================================
+namespace
+{
+    /** Small-signal response of a rig in bands: quiet noise through it, output minus input per band (dB). */
+    struct Response
+    {
+        std::vector<double> in, out;
+        double fs;
+        float operator() (double lo, double hi) const { return band (out, fs, lo, hi) - band (in, fs, lo, hi); }
+    };
+    Response response (Rig& rig, float level = 1.0e-4f, double seconds = 4.0)
+    {
+        const auto x = noise (rig.fs, level, seconds);
+        const auto y = rig.run (x);
+        return { spectrum (x, 13, (size_t) rig.fs), spectrum (y, 13, (size_t) rig.fs), rig.fs };
+    }
+
+    /** Harmonic content of a steady tone at `hz`: power of harmonics 2..20 over the fundamental, dB. */
+    float harmonics (const std::vector<float>& y, double fs, double hz)
+    {
+        const auto p = spectrum (y, 14, (size_t) fs);
+        const double bin = fs / 16384.0;
+        auto at = [&] (double f) { double s = 0; for (int k = -4; k <= 4; ++k) { const auto i = (size_t) std::lround (f / bin) + (size_t) k; if (i < p.size()) s += p[i]; } return s; };
+        double h = 0.0;
+        for (int k = 2; k <= 20 && k * hz < fs * 0.45; ++k) h += at (k * hz);
+        return (float) (10.0 * std::log10 (h / at (hz)));
+    }
+
+    bool finiteAndNormal (const std::vector<float>& v)
+    {
+        for (auto x : v)
+            if (! std::isfinite (x) || (std::abs (x) > 0.0f && std::abs (x) < std::numeric_limits<float>::min())) return false;
+        return true;
+    }
+
+    EngineSettings quietChain()
+    {
+        EngineSettings s;
+        s.board = boardFromText ("drive").pack();
+        s.rack = rackFromText ("comp,delay,reverb").pack();
+        s.gate.on = false;
+        s.eq.on = false;
+        s.doubler.on = false;
+        s.comp.on = s.delay.on = s.reverb.on = false;
+        for (auto& m : s.cab.mics) { m.roomOn = false; m.roomDb = limits::roomOffDb; }
+        return s;
+    }
+
+    /** Plays `seconds` of the test guitar through an engine, in chunks; returns the left output. */
+    std::vector<float> play (Engine& e, const EngineSettings& s, TestGuitar& g, double seconds)
+    {
+        const int n = (int) (e.getSampleRate() * seconds);
+        juce::AudioBuffer<float> b (2, n);
+        g.render (b, e.getSampleRate());
+        for (int at = 0; at < n; at += kMaxChunk)
+            e.process (b.getWritePointer (0) + at, b.getWritePointer (1) + at, juce::jmin (kMaxChunk, n - at), s);
+        return { b.getReadPointer (0), b.getReadPointer (0) + n };
+    }
+}
+
+static test::Suite offBitExact ("amp: drive off and power off give the input back bit for bit", []
+{
+    // the engine's own switch, with everything else in the chain off: after the fade, the chain plays exactly what it
+    // plays when the part was never on
+    for (int which = 0; which < 2; ++which)
+    {
+        const bool amp = which == 1;
+        auto s = quietChain();
+        s.amp.power = false;                  // the drive is tested without the amp, so nothing after it remembers the difference
+        s.drive.on = amp;                     // the amp is tested with the drive on in front
+        auto wasOn = s, neverOn = s;
+        (amp ? wasOn.amp.power : wasOn.drive.on) = true;
+        (amp ? neverOn.amp.power : neverOn.drive.on) = false;
+        Engine a, b;
+        a.prepare (48000.0, wasOn);
+        b.prepare (48000.0, neverOn);
+        TestGuitar ga, gb;
+        play (a, wasOn, ga, 1.0);
+        play (b, neverOn, gb, 1.0);
+        const auto ya = play (a, neverOn, ga, 2.0), yb = play (b, neverOn, gb, 2.0);
+        size_t from = ya.size();
+        for (size_t i = ya.size(); i-- > 0;) if (! juce::exactlyEqual (ya[i], yb[i])) { from = i + 1; break; }
+        const double ms = 1000.0 * (double) from / 48000.0;
+        measured (from < (size_t) (0.5 * 48000.0) && rms (yb) > 1.0e-3f, juce::String (amp ? "power off" : "drive off")
+                     + ": identical from " + str ((float) ms, 1) + " ms after the switch on");
+    }
+});
+
+static test::Suite standby ("amp: standby is silent, with a fade; the lamps dim", []
+{
+    for (int os = 0; os <= kMaxOversamplingIndex; ++os)
+    {
+        Rig rig (48000.0, os, false, true);
+        auto x = guitar (48000.0, 1.0);
+        rig.run (x);
+        rig.ap.standby = true;
+        auto y = rig.run (guitar (48000.0, 0.5));
+        const auto quiet = peak (y, (size_t) (0.03 * 48000.0));
+        const float first = std::abs (y[1]) + std::abs (y[2]);
+        test::check (quiet <= 0.0f && first > 0.0f, "standby: silent after the fade (" + str (quiet, 6) + "), not cut at once");
+        test::check (rig.amp.getLamp() <= 0.0f, "the lamp is dark");
+        rig.ap.standby = false;
+        y = rig.run (guitar (48000.0, 0.5));
+        test::check (finiteAndNormal (y) && rms (y, (size_t) (0.05 * 48000.0)) > 1.0e-3f && std::abs (y[0]) < 1.0e-3f, "back from standby, fading in");
+        test::check (rig.amp.getLamp() >= 1.0f, "the lamp is lit again");
+    }
+});
+
+static test::Suite extremes ("amp: never NaN, inf or denormal, at every extreme and with loud, DC and silent input", []
+{
+    struct Case { const char* name; std::function<void (DriveParams&, AmpParams&)> set; };
+    const Case cases[] {
+        { "defaults", [] (DriveParams&, AmpParams&) {} },
+        { "all 0", [] (DriveParams& d, AmpParams& a) { d.drive = d.tone = d.level = 0; a.gain = a.low = a.mid = a.high = a.presence = a.resonance = a.master = 0; } },
+        { "all 10", [] (DriveParams& d, AmpParams& a) { d.drive = d.tone = d.level = 10; a.gain = a.low = a.mid = a.high = a.presence = a.resonance = a.master = 10; a.bright = true; } },
+        { "crunch, low input", [] (DriveParams&, AmpParams& a) { a.crunch = true; a.input = AmpInput::low; a.gain = 10; } },
+        { "mid 0, bass 10", [] (DriveParams&, AmpParams& a) { a.mid = 0; a.low = 10; a.high = 0; } },
+    };
+    for (double fs : { 44100.0, 192000.0 })
+        for (int os = 0; os <= kMaxOversamplingIndex; ++os)
+            for (auto& c : cases)
+            {
+                Rig rig (fs, os);
+                c.set (rig.dp, rig.ap);
+                const auto what = juce::String (c.name) + " at " + str ((float) (fs / 1000.0)) + " kHz " + oversamplingNames[os];
+                auto loud = sine (fs, 82.0, 40.0f, 0.3);
+                for (size_t i = 0; i < loud.size(); i += 97) loud[i] = (i / 97) % 2 == 0 ? 1.0e4f : -1.0e4f;
+                const auto y1 = rig.run (loud);
+                const auto y2 = rig.run (std::vector<float> ((size_t) (fs * 0.3), 0.9f));            // DC
+                const auto y3 = rig.run (std::vector<float> ((size_t) (fs * 1.5), 0.0f));            // silence
+                const auto y4 = rig.run (std::vector<float> ((size_t) (fs * 0.1), 1.0e-30f));        // next to nothing
+                test::check (finiteAndNormal (y1) && finiteAndNormal (y2) && finiteAndNormal (y3) && finiteAndNormal (y4), what + ": finite, no denormals");
+                test::check (peak (y1) < 4.0f, what + ": loud input stays bounded: " + str (peak (y1), 2));
+                test::check (std::abs (y2.back()) < 0.05f, what + ": DC doesn't come out: " + str (y2.back(), 4));
+                test::check (peak (y3, y3.size() / 2) < 1.0e-6f, what + ": silence after it: " + juce::String (peak (y3, y3.size() / 2)));
+            }
+});
+
+static test::Suite rates ("amp: the same sound at 44.1 to 192 kHz, at 1x, 2x and 4x", []
+{
+    // a steady power chord (A, E, A) at a DI's level through the drive and the amp; third-octave bands 80 Hz .. 5 kHz
+    auto chord = [] (double fs)
+    {
+        std::vector<float> v ((size_t) (fs * 3.0));
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const double t = (double) i / fs;
+            v[i] = (float) (0.12 * std::sin (kTwoPi * 110.0 * t) + 0.09 * std::sin (kTwoPi * 165.0 * t + 1.0) + 0.06 * std::sin (kTwoPi * 220.0 * t + 2.0));
+        }
+        return v;
+    };
+    std::vector<float> ref;
+    {
+        Rig rig (96000.0, 2);
+        ref = lineThirds (spectrum (rig.run (chord (96000.0)), 15, 96000), 96000.0, 55.0);
+    }
+    for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        for (int os = 0; os <= kMaxOversamplingIndex; ++os)
+        {
+            Rig rig (fs, os);
+            const auto b = lineThirds (spectrum (rig.run (chord (fs)), fs > 100000.0 ? 16 : 15, (size_t) fs), fs, 55.0);
+            const float top = *std::max_element (ref.begin(), ref.end());
+            float worst = 0.0f, mean = 0.0f;
+            int used = 0;
+            for (size_t k = 0; k < b.size(); ++k)
+                if (ref[k] > top - 40.0f)              // bands with something in them (the chord's lines are 55 Hz apart)
+                {
+                    worst = juce::jmax (worst, std::abs (b[k] - ref[k]));
+                    mean += std::abs (b[k] - ref[k]);
+                    ++used;
+                }
+            mean /= (float) juce::jmax (1, used);
+            const float allowed = os == 0 ? 3.0f : 1.5f;
+            measured (worst < allowed, str ((float) (fs / 1000.0)) + " kHz " + oversamplingNames[os] + ": bands within " + str (worst, 2) + " dB (mean "
+                         + str (mean, 2) + ") of 96 kHz at 4x");
+        }
+});
+
+static test::Suite gainSuite ("amp: Gain raises the harmonics, step by step", []
+{
+    const double fs = 48000.0;
+    const auto x = sine (fs, 220.0, 0.1f, 3.0);
+    float last = -1000.0f;
+    bool rising = true;
+    juce::String s ("harmonics over the fundamental, Gain 0..10:");
+    std::vector<float> h;
+    for (float g = 0.0f; g <= 10.0f; g += 1.0f)
+    {
+        Rig rig (fs, 1, false, true);
+        rig.ap.gain = g;
+        rig.ap.master = 2.0f;                             // the power amp stays clean: this is the preamp
+        h.push_back (harmonics (rig.run (x), fs, 220.0));
+        rising = rising && h.back() > last - 0.05f;
+        last = h.back();
+        s << " " << str (h.back());
+    }
+    measured (rising && h.back() - h.front() > 15.0f, s + " dB");
+});
+
+static test::Suite brightSuite ("amp: Bright adds treble, more at low Gain", []
+{
+    float lift[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        const float g = k == 0 ? 2.0f : 9.0f;
+        float tilt[2] {};
+        for (int b = 0; b < 2; ++b)
+        {
+            Rig rig (48000.0, 1, false, true);
+            rig.ap.gain = g;
+            rig.ap.bright = b == 1;
+            const auto r = response (rig, k == 0 ? 3.0e-4f : 3.0e-7f);
+            tilt[b] = r (2500.0, 6000.0) - r (200.0, 800.0);
+        }
+        lift[k] = tilt[1] - tilt[0];
+    }
+    measured (lift[0] > 6.0f && lift[1] > 1.5f && lift[0] > lift[1] + 3.0f, "treble against the mids, Bright on minus off: Gain 2 " + str (lift[0])
+              + " dB, Gain 9 " + str (lift[1]) + " dB");
+});
+
+static test::Suite crunchSuite ("amp: Crunch takes a stage out: less gain, looser", []
+{
+    float gain[2] {}, lows[2] {};
+    for (int c = 0; c < 2; ++c)
+    {
+        Rig rig (48000.0, 1, false, true);
+        rig.ap.crunch = c == 1;
+        rig.ap.gain = 3.0f;
+        const auto r = response (rig, 1.0e-6f);
+        gain[c] = r (800.0, 1250.0);
+        lows[c] = r (70.0, 140.0) - r (800.0, 1250.0);
+    }
+    measured (gain[0] - gain[1] > 12.0f && lows[1] > lows[0] + 2.0f, "small-signal gain at 1 kHz: " + str (gain[0]) + " dB, with Crunch " + str (gain[1])
+              + " dB; lows against 1 kHz: " + str (lows[0]) + " dB, with Crunch " + str (lows[1]) + " dB");
+});
+
+static test::Suite toneSuite ("amp: Low, Mid and High each move their own band", []
+{
+    struct Knob { const char* name; float AmpParams::* knob; int own; };
+    const Knob knobs[] { { "Low", &AmpParams::low, 0 }, { "Mid", &AmpParams::mid, 1 }, { "High", &AmpParams::high, 2 } };
+    const double bands[3][2] { { 60.0, 150.0 }, { 400.0, 1000.0 }, { 3000.0, 6000.0 } };
+    for (auto& k : knobs)
+    {
+        float moved[3] {};
+        for (int v = 0; v < 2; ++v)
+        {
+            Rig rig (48000.0, 1, false, true);
+            rig.ap.gain = 3.0f;
+            rig.ap.*k.knob = v == 0 ? 0.0f : 10.0f;
+            const auto r = response (rig, 1.0e-6f);
+            for (int b = 0; b < 3; ++b) moved[b] += (v == 0 ? -1.0f : 1.0f) * r (bands[b][0], bands[b][1]);
+        }
+        const float own = moved[k.own];
+        bool largest = true;
+        for (int b = 0; b < 3; ++b) if (b != k.own) largest = largest && std::abs (moved[b]) < own;
+        measured (own > 5.0f && largest, juce::String (k.name) + " 0 -> 10 moves lows " + str (moved[0]) + " dB, mids " + str (moved[1]) + " dB, highs "
+                  + str (moved[2]) + " dB");
+    }
+});
+
+static test::Suite feedbackSuite ("amp: Presence lifts the highs, Resonance the lows", []
+{
+    struct Knob { const char* name; float AmpParams::* knob; };
+    for (auto k : { Knob { "Presence", &AmpParams::presence }, Knob { "Resonance", &AmpParams::resonance } })
+    {
+        float lows = 0.0f, highs = 0.0f, mids = 0.0f;
+        for (int v = 0; v < 2; ++v)
+        {
+            Rig rig (48000.0, 1, false, true);
+            rig.ap.gain = 3.0f;
+            rig.ap.*k.knob = v == 0 ? 0.0f : 10.0f;
+            const auto r = response (rig, 1.0e-6f);
+            const float sign = v == 0 ? -1.0f : 1.0f;
+            lows += sign * r (75.0, 125.0);
+            mids += sign * r (500.0, 1000.0);
+            highs += sign * r (4000.0, 8000.0);
+        }
+        const bool presence = k.knob == &AmpParams::presence;
+        const bool ok = presence ? highs > 5.0f && std::abs (lows) < 1.0f : lows > 5.0f && std::abs (highs) < 1.0f;
+        measured (ok && std::abs (mids) < 3.0f, juce::String (k.name) + " 0 -> 10: lows " + str (lows) + " dB, mids " + str (mids) + " dB, highs " + str (highs) + " dB");
+    }
+});
+
+static test::Suite aliasing ("amp: aliasing at 2x stays well below the harmonics (3 kHz, full gain)", []
+{
+    for (int withDrive = 0; withDrive < 2; ++withDrive)
+    {
+        const double fs = 44100.0;                        // 3 kHz doesn't divide it, so aliases fall between the harmonics
+        Rig rig (fs, 1, withDrive == 1, true);
+        rig.ap.gain = 10.0f;
+        rig.ap.master = 6.0f;
+        const auto out = rig.run (sine (fs, 3000.0, 0.25f, 4.0));
+        const auto p = spectrum (out, 16, (size_t) fs);
+        const double bin = fs / 65536.0;
+        double fund = 0, harm = 0, alias = 0, aliasPeak = 0, harmPeak = 0, aliasAt = 0;
+        for (size_t k = (size_t) (20.0 / bin); k < p.size(); ++k)
+        {
+            const double f = (double) k * bin, nearest = std::round (f / 3000.0) * 3000.0;
+            if (nearest > 0.0 && std::abs (f - nearest) < 8.0 * bin)
+            {
+                harm += p[k];
+                if (nearest < 3001.0) fund = std::max (fund, p[k]);
+                else harmPeak = std::max (harmPeak, p[k]);
+            }
+            else
+            {
+                alias += p[k];
+                if (p[k] > aliasPeak) { aliasPeak = p[k]; aliasAt = f; }
+            }
+        }
+        const float peakDbc = (float) (10.0 * std::log10 (aliasPeak / fund)), harmDbc = (float) (10.0 * std::log10 (harmPeak / fund));
+        const float ratio = (float) (10.0 * std::log10 (alias / harm));
+        measured (peakDbc < -40.0f && peakDbc < harmDbc - 25.0f && ratio < -35.0f, juce::String (withDrive == 1 ? "drive + amp" : "amp")
+                  + ": strongest alias " + str (peakDbc) + " dBc (at " + str ((float) aliasAt, 0) + " Hz), strongest harmonic " + str (harmDbc)
+                  + " dBc, all aliases " + str (ratio) + " dB under all harmonics");
+    }
+});
+
+static test::Suite driveSuite ("drive: about unity at Drive 0, its hump in the mids", []
+{
+    const double fs = 48000.0;
+    {
+        Rig rig (fs, 1, true, false);
+        rig.dp.drive = 0.0f;
+        rig.dp.level = 5.0f;
+        rig.dp.tone = 5.0f;
+        const auto in = guitar (fs, 6.0);
+        const auto out = rig.run (in);
+        const float gain = db (rms (out, (size_t) fs)) - db (rms (in, (size_t) fs));
+        measured (std::abs (gain) < 1.5f, "Drive 0, Tone 5, Level 5: the test guitar comes out " + str (gain, 2) + " dB");
+    }
+    {
+        // the clipping branch's shape: quiet noise, Drive 10
+        Rig rig (fs, 1, true, false);
+        rig.dp.drive = 10.0f;
+        rig.dp.tone = 10.0f;
+        const auto r = response (rig, 1.0e-5f);
+        double best = -1000.0, at = 0.0;
+        for (double f = 100.0; f < 8000.0; f *= std::exp2 (1.0 / 6.0))
+            if (const double v = r (f / 1.06, f * 1.06); v > best) { best = v; at = f; }
+        const float lows = (float) (r (90.0, 110.0) - best), highs = (float) (r (7000.0, 9000.0) - best);
+        measured (at > 500.0 && at < 2500.0 && lows < -10.0f && highs < -3.0f, "Drive 10: the response peaks at " + str ((float) at, 0) + " Hz; 100 Hz is "
+                  + str (lows) + " dB under it, 8 kHz " + str (highs) + " dB");
+    }
+});
+
+static test::Suite tighten ("drive: in front of the amp it tightens the low end", []
+{
+    // how much low end goes into the amp's clipping: the pedal's output, lows (60..200 Hz) against mids (500 Hz..2 kHz)
+    const double fs = 48000.0;
+    const auto in = chugs (fs, 6.0);
+    float share[2] {}, ampLows[2] {};
+    for (int on = 0; on < 2; ++on)
+    {
+        Rig pedal (fs, 1, on == 1, false);
+        const auto p = spectrum (pedal.run (in), 14, (size_t) fs);
+        share[on] = band (p, fs, 60.0, 200.0) - band (p, fs, 500.0, 2000.0);
+        Rig rig (fs, 1, on == 1, true);
+        const auto q = spectrum (rig.run (in), 14, (size_t) fs);
+        ampLows[on] = band (q, fs, 60.0, 200.0) - band (q, fs, 60.0, 8000.0);
+    }
+    measured (share[1] < share[0] - 4.0f && ampLows[1] < ampLows[0], "lows against mids into the amp: " + str (share[0]) + " dB without the pedal, "
+              + str (share[1]) + " dB with it; the amp's lows in its output: " + str (ampLows[0]) + " dB, with the pedal " + str (ampLows[1]) + " dB");
+});
+
+static test::Suite glow ("amp: the glow follows the amp and the pedal", []
+{
+    auto p = test::prepared();
+    test::runGuitar (*p, 400);
+    auto& e = p->getEngine();
+    const float amp = e.level (Part::amp), drive = e.level (Part::drive);
+    measured (amp > 0.45f && amp < 0.95f && drive > 0.3f && drive < 0.9f, "Heavy Rhythm: the amp glows " + str (amp, 2) + ", the pedal " + str (drive, 2));
+    test::set (*p, ids::ampMaster, 0.0f);
+    test::runGuitar (*p, 300);
+    measured (e.level (Part::amp) < 0.05f, "Master 0: " + str (e.level (Part::amp), 3));
+    test::set (*p, ids::ampMaster, 4.5f);
+    test::set (*p, ids::ampStandby, 1.0f);
+    test::runGuitar (*p, 300);
+    measured (e.level (Part::amp) < 0.05f && e.amp.getLamp() < 0.01f, "standby: " + str (e.level (Part::amp), 3) + ", lamp " + str (e.amp.getLamp(), 2));
+    test::set (*p, ids::ampStandby, 0.0f);
+    test::set (*p, ids::ampMaster, 9.0f);
+    test::runGuitar (*p, 300);
+    measured (e.level (Part::amp) > amp, "Master 9: " + str (e.level (Part::amp), 2));
+});
+
+static test::Suite smooth ("amp: knobs and switches move without clicks", []
+{
+    // the largest second difference while something changes, against the largest before and after it
+    const double fs = 48000.0;
+    // each move sets its knobs part of the way (t = 0 .. 1; a switch flips half way)
+    struct Move { const char* name; std::function<void (Rig&, float)> set; };
+    auto lerp = [] (float a, float b, float t) { return a + (b - a) * t; };
+    const Move moves[] {
+        { "Gain 2 -> 10", [=] (Rig& r, float t) { r.ap.gain = lerp (2.0f, 10.0f, t); } },
+        { "Crunch on", [] (Rig& r, float t) { r.ap.crunch = t > 0.5f; } },
+        { "Crunch off", [] (Rig& r, float t) { r.ap.crunch = t < 0.5f; } },
+        { "Bright on", [] (Rig& r, float t) { r.ap.bright = t > 0.5f; } },
+        { "Low input", [] (Rig& r, float t) { r.ap.input = t > 0.5f ? AmpInput::low : AmpInput::high; } },
+        { "Master 2 -> 9", [=] (Rig& r, float t) { r.ap.master = lerp (2.0f, 9.0f, t); } },
+        { "Low, Mid, High 1 -> 9", [=] (Rig& r, float t) { r.ap.low = r.ap.mid = r.ap.high = lerp (1.0f, 9.0f, t); } },
+        { "Presence, Resonance 0 -> 10", [=] (Rig& r, float t) { r.ap.presence = r.ap.resonance = lerp (0.0f, 10.0f, t); } },
+        { "Drive 0 -> 10, Level 2 -> 9", [=] (Rig& r, float t) { r.dp.drive = lerp (0.0f, 10.0f, t); r.dp.level = lerp (2.0f, 9.0f, t); } },
+    };
+    // a click is a burst of energy at the top of the band, where the amp itself has next to nothing (its transformer and
+    // plates roll off long before): the peak of the output above 15 kHz while something moves, against before and after
+    auto click = [fs] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        st::dsp::Biquad a, b;
+        a.prepare (1);
+        b.prepare (1);
+        a.setParameters (st::dsp::BiquadType::highPass, fs, 15000.0, 0.54);
+        b.setParameters (st::dsp::BiquadType::highPass, fs, 15000.0, 1.31);
+        float worst = 0.0f;
+        for (size_t i = 0; i < juce::jmin (to, v.size()); ++i)
+        {
+            const float h = b.processSample (0, a.processSample (0, v[i]));
+            if (i >= from) worst = juce::jmax (worst, std::abs (h));
+        }
+        return worst;
+    };
+    {
+        // the detector itself: a step of 3 % of the signal's peak in a steady output stands far out
+        Rig rig (fs, 1);
+        rig.ap.gain = 3.0f;
+        rig.ap.master = 3.0f;
+        auto y = rig.run (sine (fs, 196.0, 0.1f, 1.0));
+        const float p = peak (y, y.size() / 2);
+        for (size_t i = y.size() * 3 / 4; i < y.size(); ++i) y[i] += 0.03f * p;
+        const float steady = click (y, y.size() / 2, y.size() * 3 / 4 - 300), stepped = click (y, y.size() * 3 / 4 - 240, y.size() * 3 / 4 + 240);
+        measured (stepped > 3.0f * steady, "the detector: a step of 3 % of the peak gives " + juce::String (stepped, 2, true) + " above 15 kHz, the steady output "
+                  + juce::String (steady, 2, true));
+    }
+    auto start = [] (Rig& r) { r.ap.gain = 3.0f; r.ap.master = 3.0f; r.dp.drive = 1.0f; };
+    const auto x = sine (fs, 196.0, 0.1f, 2.0);
+    for (auto& m : moves)
+    {
+        // the knobs standing still anywhere along the way: the most there is up there without a click
+        float steady = 0.0f;
+        for (float t : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+        {
+            Rig rig (fs, 1);
+            start (rig);
+            m.set (rig, t);
+            const auto y = rig.run (x);
+            steady = juce::jmax (steady, click (y, y.size() / 2, y.size()));
+        }
+        Rig rig (fs, 1);
+        start (rig);
+        m.set (rig, 0.0f);
+        std::vector<float> a (x.begin(), x.begin() + (long) x.size() / 2), b (x.begin() + (long) x.size() / 2, x.end());
+        auto y = rig.run (a);
+        m.set (rig, 1.0f);
+        const auto yb = rig.run (b);
+        const size_t at = y.size();
+        y.insert (y.end(), yb.begin(), yb.end());
+        const float during = click (y, at, at + (size_t) (0.15 * fs));
+        measured (during < 1.5f * juce::jmax (steady, 1.0e-6f), juce::String (m.name) + ": above 15 kHz " + juce::String (during, 2, true)
+                  + " while it moves, at most " + juce::String (steady, 2, true) + " standing still on the way");
+    }
+});
+
+static test::Suite cpu ("amp: what the drive and the amp cost", []
+{
+    for (int os = 0; os <= kMaxOversamplingIndex; ++os)
+    {
+        Rig rig (48000.0, os);
+        const auto g = guitar (48000.0, 10.0);
+        std::vector<float> l (g), r (g);
+        const double t0 = test::threadMs();
+        rig.process (l.data(), r.data(), (int) l.size());
+        const double ms = (test::threadMs() - t0) / 10.0;
+        measured (ms < 150.0, "48 kHz " + oversamplingNames[os] + ": " + str ((float) ms, 1) + " ms per second of stereo audio (oversampler included)");
+    }
+});

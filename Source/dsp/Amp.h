@@ -1,5 +1,6 @@
 #pragma once
 #include "Settings.h"
+#include "AmpBlocks.h"
 
 namespace stg
 {
@@ -29,11 +30,46 @@ public:
     /** The lamps, 0 (standby / dark) .. 1 (playing), eased; for the views. Any thread. */
     float getLamp() const noexcept { return lamp.load (std::memory_order_relaxed); }
 
+    /** The tone stack's pot positions for the knobs (0..10), after their tapers; and its analog circuit. Any thread. */
+    static circuit::ToneStack::Analog toneStack (float low, float mid, float high) noexcept;
+
 private:
     double fs = 96000.0;
     int maxBlockSize = kMaxOversampledChunk;
+
+    struct Channel
+    {
+        circuit::OnePole dcIn, grid1, tight, bright, grid2, cathode2, couple3, grid3, cathode3, couple4, grid4, cathode4, plate4,
+                         transformerLow, transformerHigh;
+        std::array<circuit::Adaa, 4> stages;            // the four triode stages
+        std::array<double, 4> bias {};                  // their grids' shift (coupling caps charged by grid current)
+        circuit::Adaa power;
+        circuit::ToneStack::State stack;
+        circuit::SvfState resonance, presence;
+        double sag = 0.0;                               // the supply's droop follows the output
+    };
+    std::array<Channel, 2> channels;
+
+    circuit::Curve triode, pentode;
+    circuit::ToneStack stack;
+    st::dsp::SvfCoeffs resonanceFilter, presenceFilter;
+    circuit::Eased gain, low, mid, high, presence, resonance, master, input, bright, crunch;
+    bool fresh = true, silent = false;
+
+    // fixed per rate
+    double gDcIn = 0.0, gGrid1 = 0.0, gTight = 0.0, gBright = 0.0, gGrid2 = 0.0, gCathode2 = 0.0, gCouple3 = 0.0, gGrid3 = 0.0,
+           gCathode3 = 0.0, gCouple4 = 0.0, gGrid4 = 0.0, gCathode4 = 0.0, gPlate4 = 0.0, gTransformerLow = 0.0,
+           gTransformerHigh = 0.0, ease = 0.0, sagAttack = 0.0, sagRelease = 0.0, biasCharge = 0.0, biasRecover = 0.0,
+           standbyStep = 0.0;
+    // from the knobs
+    double inputGain = 1.0, brightGain = 1.0, preGain = 1.0, crunchMix = 0.0, masterGain = 1.0;
     float standbyGain = 1.0f;
     std::atomic<float> lamp { 1.0f };
+
+    void updateGains() noexcept;
+    void updateStack() noexcept;
+    void updateFeedback() noexcept;
+    double stage (Channel&, int index, double u) noexcept;
 };
 
 } // namespace stg
