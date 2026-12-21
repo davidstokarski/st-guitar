@@ -5,6 +5,7 @@
 #include "CabView.h"
 #include "EqView.h"
 #include "EffectsView.h"
+#include "TunerView.h"
 
 /** ST Guitar's window (1100 x 700, scaled by the shell): the shell's header, the bar with the notch, the chosen view (an eased
     cross-fade when it changes), the footer. One FrameClock drives everything: the bar, the notch and the shown views tick
@@ -39,6 +40,7 @@ private:
     std::array<st::Animated, stg::kNumViews> fades;
     stg::Bar bar;
     stg::Footer footer;
+    stg::TunerView tuner;                   // the footer's Tuner opens it
     st::Animated dim;
     std::unique_ptr<st::FrameClock> clock;
     std::unique_ptr<st::MultiView> multiView;
