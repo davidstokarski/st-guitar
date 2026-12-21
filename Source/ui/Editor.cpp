@@ -3,7 +3,7 @@
 using namespace stg;
 
 StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
-    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p)
+    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p), tuner (p)
 {
     header.setProductName ("Guitar");
     header.setLogoColour (st::Theme::get().silkMark);
@@ -17,6 +17,7 @@ StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
 
     auto& content = getContent();
     for (auto& v : views) content.addChildComponent (*v);
+    content.addChildComponent (tuner);
     content.addAndMakeVisible (bar);
     content.addAndMakeVisible (footer);
     header.setBufferedToImage (true);
@@ -93,6 +94,7 @@ void StGuitarEditor::onFrame (double dt)
     if (fading) applyFades();
     for (auto& v : views)
         if (v->isVisible()) v->tick (dt);
+    tuner.tick (dt);
     dim.setTarget (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
     if (dim.tick (dt, 10.0f)) getContent().repaint (0, headerHeight, designWidth, footerTop - headerHeight);
 }

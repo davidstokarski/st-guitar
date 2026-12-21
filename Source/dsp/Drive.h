@@ -1,5 +1,6 @@
 #pragma once
 #include "Settings.h"
+#include "AmpBlocks.h"
 
 namespace stg
 {
@@ -25,6 +26,21 @@ public:
 private:
     double fs = 96000.0;
     int maxBlockSize = kMaxOversampledChunk;
+
+    struct Channel
+    {
+        circuit::OnePole dcIn, mids, feedback, passive, shelf, dcOut;
+        circuit::Adaa diodes;
+    };
+    std::array<Channel, 2> channels;
+
+    circuit::Curve diodeCurve;
+    circuit::Eased drive, tone, level;
+    bool fresh = true;
+    double gDcIn = 0.0, gMids = 0.0, gPassive = 0.0, gDcOut = 0.0, ease = 0.0;
+    double gain = 1.0, gFeedback = 0.0, gShelf = 0.0, shelfGain = 1.0, outGain = 1.0;
+
+    void update() noexcept;
 };
 
 } // namespace stg

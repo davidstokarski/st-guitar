@@ -5,40 +5,174 @@
 namespace stg::art
 {
 
-/** The amp's drawing (picture 1B): the head on its cab, contour fields in the grille and the cab, the control panel with its
-    knobs, inputs, toggles and switches. Built once per model (in the pictures' units, origin at the frame's top left), then
-    painted every frame with the amp's level; the moving things (knob pointers, lit ticks, lamps) live in small LineArts per
-    control, rebuilt only when their value changes.
+/** The numbers of the stack, the head standing on its 4x12 (`stack` in docs/design/mockup/gtr/amp5.mjs), in the pictures' units. */
+struct StackGeometry
+{
+    float cx = 800.0f, floor = 956.0f, hw = 480.0f;           // where it stands, how wide the head is
+    float hh = 0, cw = 0, ch = 0;                              // head height, cab width and height
+    float cx0 = 0, cy0 = 0, hx = 0, hy = 0, hb = 0;            // the cab's and the head's top left, the head's foot
+    float fx0 = 0, fw = 0, gy0 = 0, py1 = 0, ky = 0;           // the head's front, its row of controls
+    float gx = 0, gyc = 0, gw = 0, ghh = 0;                    // the cab's grille
+    float speakerRadius = 0;
+    std::array<juce::Point<float>, 4> speakers {};             // upper left, upper right, lower left, lower right
+    static constexpr float topCab = 30.0f, topHead = 22.0f, knobRadius = 7.4f;
 
-    Stub of the foundation: draws the head's and the cab's outlines. Branch build/amp-view draws the rest. */
+    static StackGeometry make (float cx, float floor, float hw);
+    /** x of a control along the front (the pictures number them 0 .. 462). */
+    float along (float v) const noexcept { return fx0 + fw * v / 462.0f; }
+    /** The head with its top and handle; the cab with its top and feet. */
+    juce::Rectangle<float> head() const;
+    juce::Rectangle<float> cab() const;
+    /** The basket's rim: a mic at position 1 sits on it. */
+    float rim() const noexcept { return speakerRadius + 6.0f; }
+    /** The speaker nearest to a point. */
+    int nearestSpeaker (juce::Point<float>) const;
+};
+
+/** The stack of pictures 1B - 1E: the head (its top with the handle, the front seen a little from above with lines that
+    flow round its controls, the controls drawn in lines with engraved names) on its 4x12 (top, corners, grille with contour
+    lines, four speakers), the cable from the input over the cab's top down to the floor, and on the Cab view the two mics
+    with their L / R tags. The cab can be split down the middle by a wavy line, each half in its side's colour (1D).
+
+    Built once per size (build()): the big drawings are LineArts rendered once and only composited afterwards. What moves
+    (a knob's pointer, a switch, a lamp's light, the cable, a mic) lives in a small LineArt of its own, rebuilt only when its
+    value changes. Everything glows with a level: the head with the amp's, each half of the cab and each mic with its side's. */
 class AmpArt
 {
 public:
-    /** A control drawn on the panel: where it is (pictures' units) and what it sets. */
+    struct Options
+    {
+        float cx = 800.0f, floor = 956.0f, hw = 480.0f;       // pictures' units
+        /** Line widths are multiplied by this (LineArt strokes in pixels: lines are as thin at any size already). */
+        float lineScale = 1.0f;
+        /** Nothing of the cab and the cable below this (pictures' units): the Amp view shows only the cab's top. */
+        float cutBelow = 1.0e6f;
+        bool mics = true;
+    };
+
+    /** A control on the head's front, as the views bind it. */
     struct Control
     {
         enum class Kind { knob, toggle, jack, lamp, rocker } kind = Kind::knob;
-        juce::String paramId;            // empty for the lamps
+        juce::String paramId;                                  // empty for the lamps
         juce::Point<float> centre;
-        float radius = 18.0f;
+        float radius = 8.0f;                                   // what can be hit (pictures' units)
         juce::String caption;
+        float value = 0.0f;                                    // a jack: the input it is (plain value of amp_input)
     };
 
-    /** (Re)builds the static drawing for a model. */
-    void build (AmpModel);
-    AmpModel getModel() const noexcept { return model; }
-    const std::vector<Control>& controls() const noexcept { return panel; }
-    /** Everything the amp covers (pictures' units). */
-    juce::Rectangle<float> getBounds() const;
+    /** One side's mic on the cab. */
+    struct Mic
+    {
+        MicModel model = MicModel::dynamic57;
+        int speaker = 0;
+        float position = 0.22f;                                // 0 = the cap's centre .. 1 = the rim
+        float angle = 37.0f;                                   // where round the speaker it is (degrees, clockwise from up)
+        juce::Colour colour;                                   // its side's
+        bool hot = false;                                      // under the mouse or dragged
+        bool operator== (const Mic& o) const noexcept
+        {
+            return model == o.model && speaker == o.speaker && juce::approximatelyEqual (position, o.position)
+                && juce::approximatelyEqual (angle, o.angle) && colour == o.colour && hot == o.hot;
+        }
+    };
 
-    /** `toView` maps the pictures' units to the component; `level` 0..1 is the amp's glow. */
-    void paint (juce::Graphics&, const juce::AffineTransform& toView, const AmpParams&, float level);
+    struct Levels
+    {
+        float amp = 0.0f;                                      // the head's glow
+        std::array<float, 2> sides { 0.0f, 0.0f };             // the cab's halves and the mics
+        float lamp = 1.0f;                                     // the lamps' light
+        std::array<float, 2> micAlpha { 1.0f, 1.0f };          // a mic whose side is off fades
+    };
+
+    AmpArt();
+    void build (const Options&);
+    const Options& options() const noexcept { return opts; }
+    const StackGeometry& geometry() const noexcept { return geo; }
+    const std::vector<Control>& controls() const noexcept { return panel; }
+
+    /** What the head's controls show (rebuilds only the pieces that changed; true if any did). */
+    bool setAmp (const AmpParams&);
+    /** The cab's colours (left half, right half) and whether it is split down the middle. */
+    /** Returns true if that changed anything. */
+    bool setCab (juce::Colour left, juce::Colour right, bool split);
+    bool isSplit() const noexcept { return split; }
+    /** True if that changed the mic. */
+    bool setMic (int side, const Mic&);
+    const Mic& getMic (int side) const noexcept { return mics[(size_t) side].state; }
+    /** The speaker a dragged mic is over (its rim is lit), or -1. */
+    void setTarget (int side, int speaker);
+
+    /** From the pictures' units to the component. */
+    void setTransform (const juce::AffineTransform&);
+    const juce::AffineTransform& getTransform() const noexcept { return toView; }
+    /** Fades the cab and the cable out downwards (component coordinates), as the Amp view does. from >= to: no fade. */
+    void setFadeDown (float from, float to);
+
+    void paint (juce::Graphics&, const Levels&);
+
+    // where things are (pictures' units)
+    /** Where a side's mic aims (its capsule), the centre of its drawing, its tilt, and the place of its tag. */
+    juce::Point<float> micAnchor (int side) const;
+    juce::Point<float> micCentre (int side) const;
+    static float micTilt (int side) noexcept { return side == 0 ? -55.0f : 0.0f; }
+    juce::Point<float> tagCentre (int side) const;
+    /** The mic's drawing and its tag, to hit. */
+    juce::Path micHitArea (int side) const;
+    /** Speaker and position (0..1) for a point the capsule is dragged to, and the angle round the speaker. */
+    void placeFor (juce::Point<float> anchor, int& speaker, float& position, float& angle) const;
+    /** The head's outline (with its top), to click. */
+    juce::Path headOutline() const;
+
+    /** How often the big drawings (head, cab, flow) were built: they are built per size and per switch, never per frame. */
+    int bigBuilds() const noexcept { return bigBuildCount; }
+    /** Bytes of the images of every part. */
+    size_t imageBytes() const;
+
+    static constexpr float micScale = 0.72f;
 
 private:
-    AmpModel model = AmpModel::tight;
-    LineArt head, cab;
+    struct Piece
+    {
+        LineArt art;
+        float key = -1.0e9f;                                   // what it shows
+    };
+    struct MicPiece
+    {
+        LineArt art, target;
+        Mic state;
+        int targetSpeaker = -1;
+        bool built = false;
+    };
+
+    Options opts;
+    StackGeometry geo;
     std::vector<Control> panel;
-    juce::AffineTransform mapping;
+    juce::AffineTransform toView;
+    float fadeFrom = 0.0f, fadeTo = 0.0f;
+    juce::Colour ampColour, cabLeft, cabRight;
+    bool split = false, cabBuilt = false;
+    AmpParams amp;
+    bool ampBuilt = false;
+
+    LineArt head, flow, tube, cabArt, cabArtRight, squiggle, cable;
+    std::vector<Piece> pointers;                               // the knobs', in the order of `panel`
+    std::array<Piece, 2> toggles, rockers;                     // Bright, Crunch; Standby, Power
+    std::array<LineArt, 2> lamps;
+    std::array<MicPiece, 2> mics;
+    int bigBuildCount = 0, cableInput = -1;
+    float flowKey = -1.0f;
+
+    std::vector<LineArt*> all();
+    void buildHead();
+    void buildFlow();
+    void buildCab();
+    void buildCable();
+    void buildMic (int side);
+    void applyMasks();
+    juce::Path splitRight() const;
+    juce::Path wavyLine() const;
+    float line (float w = 1.0f) const noexcept { return w * opts.lineScale; }
 };
 
 } // namespace stg::art

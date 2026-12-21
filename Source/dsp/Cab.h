@@ -17,15 +17,23 @@ struct ImpulseResponse
     design changes. Each side: level, pan, phase, and a send to the room.
 
     The input is the amp's output (both channels; the cab hears their sum, like a mono amp). The output is the two mics,
-    panned. A side that is off is silent and costs nothing. Owner: `build/cab`. */
+    panned. A side that is off is silent and costs nothing. Owner: `build/cab`.
+
+    Inside: per side a convolution with no latency (the first samples of the response as a plain filter, the rest in FFT
+    partitions, small ones first and larger ones for the long tail of a file), fed new responses by the worker without locks
+    and fading each one in over the last (both hear the same past, so nothing drops out). Files are resampled to the
+    session's rate and brought to the loudness of the designs on the worker. Level, pan, phase, on/off and the sends glide. */
 class Cab
 {
 public:
     Cab();
     ~Cab();
 
-    /** Message thread. Allocates. */
+    /** Message thread. Allocates. Designs for the defaults of the parameters, or for what process() last asked. */
     void prepare (double sampleRate);
+    /** Message thread. Allocates. Makes the responses for `startWith` before it returns, so the first chunk already sounds
+        as it should (a bounce right after a session opens). */
+    void prepare (double sampleRate, const CabParams& startWith);
     void reset() noexcept;
     /** Zero-latency convolution: 0. */
     int latencySamples() const noexcept { return 0; }
@@ -43,10 +51,17 @@ public:
     /** RMS of each side's output in the last chunk (linear, before pan), for the glow. Audio thread (the engine reads it). */
     float sideRms (int side) const noexcept { return rms[(size_t) juce::jlimit (0, 1, side)]; }
 
+    /** True while the worker still has to make a response that process() asked for (or a file it was given). Any thread. */
+    bool isDesigning() const noexcept;
+    /** Tests and offline tools: waits until isDesigning() is false, at most `timeoutMs`. The next process() then starts fading
+        the new responses in. Returns false on the timeout. */
+    bool waitForDesigns (int timeoutMs) const;
+
 private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
     double fs = 48000.0;
     std::array<float, limits::numSides> rms {};
-    std::array<std::shared_ptr<const ImpulseResponse>, limits::numSides> files;
 };
 
 } // namespace stg
