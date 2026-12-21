@@ -1,5 +1,5 @@
 #include "PedalArt.h"
-#include "../ui/Style.h"
+#include "Style.h"
 
 namespace stg::art
 {

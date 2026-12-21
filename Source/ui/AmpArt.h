@@ -1,5 +1,5 @@
 #pragma once
-#include "Kit.h"
+#include "../art/Kit.h"
 #include "../dsp/Settings.h"
 
 namespace stg::art

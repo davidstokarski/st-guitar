@@ -9,7 +9,7 @@ namespace stg
     Room send as a filled slider reading "Off" at the left, Phase. In the colour of the side's cab; while the side is off the
     whole panel is faded and does not glow.
 
-    Stub of the foundation: the panel's outline and the mic's name. Branch build/views builds it. */
+    Stub of the foundation: the panel's outline and the mic's name. Branch build/amp-view builds it. */
 class MicPanel : public juce::Component
 {
 public:
