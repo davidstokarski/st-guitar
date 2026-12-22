@@ -23,12 +23,12 @@ namespace
         return d * (w.isReversed ? -1.0f : 1.0f);
     }
 
-    /** A grey line and its copy in the part's colour, as the pictures layer them. */
+    /** A line in the low tint it has at rest, and its copy in the part's full colour, as the pictures layer them. */
     void tintedStroke (juce::Graphics& g, const juce::Path& p, float alpha, float level, float width, const juce::AffineTransform& t = {})
     {
         if (alpha <= 0.002f) return;
         const juce::PathStrokeType stroke (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-        g.setColour (style::lines().withAlpha (juce::jmin (1.0f, alpha)));
+        g.setColour (style::rest (style::red()).withAlpha (juce::jmin (1.0f, alpha)));
         g.strokePath (p, stroke, t);
         if (level > 0.0f)
         {
@@ -553,7 +553,7 @@ void EqButton::paint (juce::Graphics& g)
         g.setColour (style::hot (red, 0.3f).withAlpha (0.1f * k));
         g.fillEllipse (juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c));
     }
-    const auto ink = style::lines().withAlpha (isEnabled() ? 0.95f : 0.35f).interpolatedWith (style::hot (red, 0.25f), k).brighter (0.25f * over);
+    const auto ink = style::rest (red).withAlpha (isEnabled() ? 0.95f : 0.35f).interpolatedWith (style::hot (red, 0.25f), k).brighter (0.25f * over);
     eqart::drawIcon (g, icon, c, 20.0f * size * u, ink, 1.5f * u);
 }
 

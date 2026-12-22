@@ -58,7 +58,12 @@ juce::Colour partColour (Part p)
 }
 
 juce::Colour hot (juce::Colour c, float amount) { return c.interpolatedWith (juce::Colours::white, juce::jlimit (0.0f, 1.0f, amount)); }
-juce::Colour ink (juce::Colour part, float level) { return juce::Colour (0xffb6b3bf).interpolatedWith (part, juce::jlimit (0.0f, 1.0f, 0.32f * level)); }
+juce::Colour rest (juce::Colour part) { return part == grey() ? lines() : lines().interpolatedWith (part, 0.3f); }
+juce::Colour ink (juce::Colour part, float level)
+{
+    const float atRest = part == grey() ? 0.0f : 0.14f;
+    return juce::Colour (0xffb6b3bf).interpolatedWith (part, atRest).interpolatedWith (part, juce::jlimit (0.0f, 1.0f, inkGrowth * level));
+}
 
 juce::Colour text()          { return juce::Colour (0xffeeedf1); }
 juce::Colour textDim()       { return juce::Colour (0xffa9a7b1); }

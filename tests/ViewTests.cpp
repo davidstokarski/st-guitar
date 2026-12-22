@@ -421,6 +421,13 @@ static test::Suite frameTime ("views: a frame of the window takes under 10 ms at
 // Pictures (StGuitarPluginTests --snapshot <dir>): the states of these views besides 1A and 1G
 namespace
 {
+    // every view while nothing plays: each device in the low tint of its own colour
+    void atRest (StGuitarProcessor& p, View v) { test::showView (p, v); p.getEngine().levelOverride.store (0.0f); }
+    test::Shot restPedals ("6A_rest_pedals", [] (StGuitarProcessor& p) { atRest (p, View::pedals); });
+    test::Shot restAmp ("6B_rest_amp", [] (StGuitarProcessor& p) { atRest (p, View::amp); });
+    test::Shot restCab ("6C_rest_cab", [] (StGuitarProcessor& p) { atRest (p, View::cab); });
+    test::Shot restEq ("6D_rest_eq", [] (StGuitarProcessor& p) { atRest (p, View::eq); });
+    test::Shot restEffects ("6E_rest_effects", [] (StGuitarProcessor& p) { atRest (p, View::effects); });
     test::Shot driveOff ("3A_pedals_drive_off", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); test::set (p, ids::driveOn, 0.0f); });
     test::Shot offBoard ("3B_pedals_board_empty", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard ({}); });
     test::Shot reordered ("3C_effects_reordered", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("reverb,comp,delay")); });

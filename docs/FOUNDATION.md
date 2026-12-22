@@ -93,7 +93,7 @@ All of these are lock-free and safe to read from the editor's frame callback:
 
 ```cpp
 auto& engine = proc.getEngine();
-float glow  = engine.level (Part::amp);          // 0 = grey (off or silent), ~0.7 at a normal level, 1 at full scale
+float glow  = engine.level (Part::amp);          // 0 = at rest, a low tint (off or silent), ~0.7 at a normal level, 1 at full scale
 float left  = engine.level (Part::cabLeft);      // also cabRight, drive, eq, comp, delay, reverb: stg::cabPart (side) etc.
 float gr    = engine.comp.getGainReductionDb();  // <= 0
 float lamp  = engine.amp.getLamp();              // standby fades it
@@ -155,11 +155,11 @@ void rebuild()                                               // when the value o
 
 void paint (juce::Graphics& g) override
 {
-    knobArt.paint (g, proc.getEngine().level (Part::amp));   // grey always, colour at 0.55 x level, lit things, text
+    knobArt.paint (g, proc.getEngine().level (Part::amp));   // low tint always, colour at 0.55 x level, lit things, text
 }
 ```
 
-`LineArt` renders four images per pixel scale the first time it is painted (under + grey lines; halos + colour lines; lit
+`LineArt` renders four images per pixel scale the first time it is painted (under + lines at rest; halos + colour lines; lit
 strokes over their blurred copy; top fills + text) and afterwards only composites them. Split what moves (a pointer, a value)
 into its own small `LineArt` so the big drawing never renders again. `art::font (size)` sizes text as the pictures do (CSS
 font size, in art units); `art::drawText` places text at a fractional baseline (SVG anchors).

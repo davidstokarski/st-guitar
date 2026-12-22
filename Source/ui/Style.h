@@ -31,8 +31,12 @@ juce::Colour sideColour (CabModel, bool impulseResponse);
 
 /** A colour mixed toward white: lit things (on, the value, the chosen one). */
 juce::Colour hot (juce::Colour, float amount);
-/** Ink of engraved captions: grey, taking on a little of the part's colour as it glows. */
+/** The thin lines of a part at rest: a very low tint of its own colour, which grows into the full colour with its level.
+    What has no colour of its own (grey(): the board, the rails, a side that is off) keeps plain lines(). */
+juce::Colour rest (juce::Colour part);
+/** Ink of engraved captions: tinted a little at rest, and a little more as the part glows. */
 juce::Colour ink (juce::Colour part, float level);
+constexpr float inkGrowth = 0.24f;   // how much of the part's colour the ink takes on, from rest to full level
 
 // ---- text
 juce::Colour text();                 // values

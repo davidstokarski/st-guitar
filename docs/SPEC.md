@@ -27,7 +27,7 @@ Only these, even where a picture shows more:
 
   | For | Colour |
   |---|---|
-  | lines | `#bdbac6` with per-line opacity |
+  | lines | `#bdbac6` with per-line opacity; on a device mixed 30 % toward its colour (`style::rest`) |
   | the Tight amp, the 4x12 Modern cab, the EQ and the global controls | red `#f2605d` |
 | the notch's icons | white (faded while their section is off) |
   | Drive | green `#4fca7f` |
@@ -54,9 +54,9 @@ settings the output is about as loud as the input.
 | Part | Made from | Notes |
 |---|---|---|
 | Gate | new, small | before the pedals, keyed on the input: threshold, fixed fast attack, hold, release, a little hysteresis |
-| Drive | new | input high-pass so only the mids drive the clipping, soft diode clipping in the gain loop, clean sum, tone (low-pass into a treble shelf), level. Level at noon is about unity at drive 0. |
-| Tight (amp) | new | high input (Lo = -6 dB); cascaded preamp stages (coupling high-passes, a tight high-pass before the big gain, asymmetric soft clipping, low-passes between stages), Bright = treble boost before the gain, Crunch = one stage less (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull soft clipping driven by Master, Presence (treble) and Resonance (low peak) in its feedback, a little sag. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
-| Cab and mics | new, on ST AG's `MicDesigner` / `MicConvolver` approach | each side designs one impulse response on a worker thread from cab + speaker + mic + position + distance: a magnitude curve on a log grid (speaker resonance, cone breakup, roll-off; mic response; cap = brighter, cone edge = darker; close = proximity bass for directional mics, far = less bass, more early reflections), made minimum phase, plus the arrival delay by distance (so two mics really comb when mixed, and Phase matters). Zero-latency convolution, crossfaded on change. An impulse-response file replaces cab + mic of its side (wav/aiff, resampled, at most 1 s, kept in the state so a session opens without the file). |
+| Drive | new | the circuit itself, solved per sample: the gain loop with its diodes, its small cap and the Drive pot in one equation (only the mids above ~720 Hz drive the clipping, the clean signal is added back), then the exact tone stage, level. Level at noon is about unity at Drive 0. |
+| Tight (amp) | new | high input (Lo = -6 dB); five triode stages in volts, their curves solved once from the tube's equations and the parts around it, with the coupling caps charged by grid current, a cathode voltage that moves, and a loss with its low-pass in front of every grid (so the gain doesn't hiss). The third stage is biased cold and cuts one half of the wave off. Bright = treble boost before the gain, Crunch = the third and fourth stage left out (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull in a real feedback loop with the cab's impedance as its load, driven by Master; Presence and Resonance take feedback away in the highs and the lows; sag. Runs at 176 kHz or more inside, its curves antialiased. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
+| Cab and mics | new, on ST AG's `MicDesigner` / `MicConvolver` approach | each side designs one impulse response on a worker thread from cab + speaker + mic + position + distance: a magnitude curve on a log grid (a large closed box: a low thump near 100 Hz, its box modes, a scoop around 430 Hz, the speakers' two upper-mid peaks, a steep edge near 5 kHz, and narrow cone modes that differ per speaker; mic response; cap = brighter, cone edge = darker; close = proximity bass for directional mics, far = less bass, more early reflections; the neighbouring speakers and the edge of the baffle arrive a little later), made minimum phase, plus the arrival delay by distance (so two mics really comb when mixed, and Phase matters). Zero-latency convolution, crossfaded on change. An impulse-response file replaces cab + mic of its side (wav/aiff, resampled, at most 1 s, kept in the state so a session opens without the file). |
 | Room | shell `Reverb`, small room | fed by each mic's room send (Off at the left end), returned in stereo |
 | EQ | ST AG's port of ST EQ's `Engine` in zero latency (`Source/dsp/Eq*` there) | 8 bands, dynamics, depth, stereo placement; no profile layer |
 | Doubler | ST AG's Widen, Doubled mode | a second take at `dbl_time`, drifting a little, mono-safe |
@@ -128,14 +128,15 @@ view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and fi
   Reverb: Room / Hall / Plate lamps to click.
 
 ## Drawing (how the line art is made)
-- Hardware is drawn in thin lines: each line in grey with its own opacity, plus the same lines in the part's colour at
-  opacity `0.55 x level`, where level follows the part's output (smoothed, about 0.7 at a normal level; 0 = grey). Lit things
+- Hardware is drawn in thin lines: each line in a very low tint of the part's colour (`style::rest`) with its own opacity, plus
+  the same lines in the full colour at opacity `0.55 x level`, where level follows the part's output (smoothed, about 0.7 at a
+  normal level; 0 = the low tint alone). So a device is never plain grey; only what has no colour of its own is. Lit things
   (on, the value, the chosen) are the colour mixed a little toward white, with a blurred copy under them. Outlines get a soft halo
   in the colour (5 px wide, blurred 8 px, opacity `0.26 x level`).
 - The swirling lines are contour fields: a distance field from the outline inwards combined (smooth minimum) with the features to
   flow round (knobs, windows, text), cut by marching squares and smoothed. See `contours`, `sdRR`, `sdC` in
   `mockup/gtr/amp3.mjs`, `stack` in `amp5.mjs`, `field` in `hw.mjs`, `side` in `ui10.mjs`.
-- Make the fields and paths once per size (message thread or a worker), draw them into cached images (grey layer, colour layer,
+- Make the fields and paths once per size (message thread or a worker), draw them into cached images (resting layer, colour layer,
   lit layer), and at frame time only composite those with the level's opacity. Never rebuild a field per frame.
 
 ## Who owns what

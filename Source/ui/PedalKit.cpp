@@ -150,7 +150,7 @@ void InkText::paint (juce::Graphics& g, float level)
 {
     if (dirty) build();
     grey.paint (g, 1.0f);
-    tint.paint (g, 0.32f * juce::jlimit (0.0f, 1.0f, level));
+    tint.paint (g, style::inkGrowth * juce::jlimit (0.0f, 1.0f, level));
 }
 
 //==============================================================================

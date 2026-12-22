@@ -2,9 +2,9 @@
 #include "Contours.h"
 
 /** The line art of ST Guitar's hardware, as the approved pictures draw it (`kit.out` in mockup/gtr/ui10.mjs, `hwKit.out` in
-    hw.mjs): every line in grey with its own opacity, the same lines in the part's colour at 0.55 x level, lit things (on, the
-    value, the chosen one) in the colour mixed toward white over a blurred copy, soft halos round outlines, fills under the
-    lines, more on top, text last.
+    hw.mjs): every line in a low tint of the part's colour (style::rest) with its own opacity, the same lines in the full
+    colour at 0.55 x level, lit things (on, the value, the chosen one) in the colour mixed toward white over a blurred copy,
+    soft halos round outlines, fills under the lines, more on top, text last.
 
     Build once per size (any coordinates: "art units", typically the pictures' own numbers), then paint every frame: the
     layers are drawn into images once per mapping and pixel scale, and painting only composites them with the level's
@@ -39,7 +39,7 @@ public:
     bool isEmpty() const noexcept { return ops.empty(); }
 
     // ---- building, in art units
-    /** A line: grey at `opacity`, and the same in the colour (shown at 0.55 x level). */
+    /** A line: in the colour's low tint at `opacity`, and the same in the full colour (shown at 0.55 x level). */
     void line (const juce::Path&, float opacity, float width = 1.0f);
     /** A glow in the colour round an outline, shown at level: `opacity` 0.26, 5 wide, blurred 8 for the pictures' halos. */
     void halo (const juce::Path&, float opacity = 0.26f, float width = 5.0f, float blurSigma = 8.0f);
@@ -67,7 +67,7 @@ public:
     /** Draws the layers into images for a pixel scale, unless they are there already. paint() does this when needed. */
     void render (float pixelScale);
     bool isRenderedFor (float pixelScale) const noexcept;
-    /** Composites: fills and grey lines, the colour layer at 0.55 x level (with the halos, which so read 0.26 x level), the lit
+    /** Composites: fills and the lines at rest, the colour layer at 0.55 x level (with the halos, which so read 0.26 x level), the lit
         layer at `lit`, then what is on top and the text. */
     void paint (juce::Graphics&, float level, float lit = 1.0f);
     /** Frees the images (they come back at the next paint). */

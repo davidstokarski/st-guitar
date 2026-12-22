@@ -47,7 +47,7 @@ namespace
     /** A line down the ear's edge that fades at both ends. */
     void earLine (art::LineArt& a, float x, float y0, float y1)
     {
-        const auto c = style::lines();
+        const auto c = style::rest (a.getColour());
         juce::ColourGradient g (c.withAlpha (0.0f), x, y0, c.withAlpha (0.0f), x, y1, false);
         g.addColour (0.2, c.withAlpha (0.35f));
         g.addColour (0.8, c.withAlpha (0.35f));

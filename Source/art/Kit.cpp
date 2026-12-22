@@ -118,7 +118,7 @@ void grip (LineArt& a, float x, float y, int columns, int rows)
     for (int i = 0; i < columns; ++i)
         for (int j = 0; j < rows; ++j)
             a.top (circle (x + ((float) i - (float) (columns - 1) * 0.5f) * 6.0f, y + ((float) j - (float) (rows - 1) * 0.5f) * 6.0f, 1.5f),
-                   style::lines().brighter (0.3f), 0.7f);
+                   style::rest (a.getColour()).brighter (0.3f), 0.7f);
 }
 
 void body (LineArt& a, const juce::Path& outline)
@@ -190,9 +190,10 @@ void valueText (LineArt& a, float x, float baseline, const juce::String& value, 
 
 void fadingLine (LineArt& a, float x0, float x1, float y, float opacity)
 {
-    juce::ColourGradient g (style::lines().withAlpha (0.0f), x0, y, style::lines().withAlpha (0.0f), x1, y, false);
-    g.addColour (0.25, style::lines().withAlpha (opacity));
-    g.addColour (0.75, style::lines().withAlpha (opacity));
+    const auto c = style::rest (a.getColour());
+    juce::ColourGradient g (c.withAlpha (0.0f), x0, y, c.withAlpha (0.0f), x1, y, false);
+    g.addColour (0.25, c.withAlpha (opacity));
+    g.addColour (0.75, c.withAlpha (opacity));
     juce::Path p;
     p.addRectangle (x0, y - 0.5f, x1 - x0, 1.0f);
     a.top (p, g);
@@ -200,9 +201,10 @@ void fadingLine (LineArt& a, float x0, float x1, float y, float opacity)
 
 void fadingLineDown (LineArt& a, float x, float y0, float y1, float opacity)
 {
-    juce::ColourGradient g (style::lines().withAlpha (0.0f), x, y0, style::lines().withAlpha (0.0f), x, y1, false);
-    g.addColour (0.3, style::lines().withAlpha (opacity));
-    g.addColour (0.7, style::lines().withAlpha (opacity));
+    const auto c = style::rest (a.getColour());
+    juce::ColourGradient g (c.withAlpha (0.0f), x, y0, c.withAlpha (0.0f), x, y1, false);
+    g.addColour (0.3, c.withAlpha (opacity));
+    g.addColour (0.7, c.withAlpha (opacity));
     juce::Path p;
     p.addRectangle (x - 0.5f, y0, 1.0f, y1 - y0);
     a.top (p, g);

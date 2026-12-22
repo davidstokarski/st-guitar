@@ -492,7 +492,7 @@ void EqView::renderBack (float scale)
 {
     backScale = scale;
     backRange = range;
-    const auto lines = style::lines(), red = style::red();
+    const auto lines = style::rest (style::red()), red = style::red();
     const auto area = juce::Rectangle<float> (G::x - 18.0f, G::y - 18.0f, G::w + 36.0f, G::h + 36.0f).transformedBy (toLocal)
                           .getSmallestIntegerContainer().getIntersection (getLocalBounds()).toFloat();
     const auto t = toLocal;
@@ -760,7 +760,7 @@ void EqView::drawBand (int i, float scale)
     if (area.isEmpty()) return;
 
     const auto t = toLocal;
-    const auto red = style::red(), grey = style::lines();
+    const auto red = style::red(), grey = style::rest (red);
     const juce::PathStrokeType thin (1.0f, juce::PathStrokeType::beveled, juce::PathStrokeType::butt);
     b.under.render (area, scale, 0.0f, [&] (juce::Graphics& g)
     {
@@ -863,7 +863,7 @@ void EqView::paintAnalyser (juce::Graphics& g)
     const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const float bot = G::floor, x0 = G::x, x1 = G::x + G::w, fadeW = 0.05f * G::w;
     const float lv = clamp01 (level), life = 0.55f + 0.45f * eqOn.current;
-    const auto red = style::red(), grey = style::lines();
+    const auto red = style::red(), grey = style::rest (red);
 
     // the lines, in component pixels: under the edge, each a little lower and smaller
     static constexpr float alphas[] = { 0.62f, 0.3f, 0.22f, 0.16f, 0.12f, 0.09f, 0.06f, 0.04f };

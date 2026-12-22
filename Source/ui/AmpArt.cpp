@@ -559,8 +559,8 @@ void AmpArt::buildCab()
             const auto q = polar (c.x, c.y, SR + 6.0f, an);
             if (q.y > y) continue;
             cabArt.top (circle (q.x, q.y, 3.4f), style::hardwareFace());
-            cabArt.topStroke (circle (q.x, q.y, 3.4f), style::lines().withAlpha (0.8f), line (0.9f));
-            cabArt.top (circle (q.x, q.y, 1.0f), style::lines().withAlpha (0.7f));
+            cabArt.topStroke (circle (q.x, q.y, 3.4f), style::rest (cabArt.getColour()).withAlpha (0.8f), line (0.9f));
+            cabArt.top (circle (q.x, q.y, 1.0f), style::rest (cabArt.getColour()).withAlpha (0.7f));
         }
     }
 

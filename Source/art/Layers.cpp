@@ -333,15 +333,16 @@ void LineArt::render (float pixelScale)
         }
     };
 
-    // fills and shadows under the lines, then the grey lines
+    // fills and shadows under the lines, then the lines as they are at rest
     images.base = newImage();
     {
+        const auto atRest = style::rest (colour);
         juce::Graphics g (images.base);
         blurred (g, Layer::under, [&] (juce::Graphics& gg, const Op& o) { fillOp (gg, o); });
         for (auto& o : ops)
             if (o.layer == Layer::under && o.blur <= 0.0f) fillOp (g, o);
         for (auto& o : ops)
-            if (o.layer == Layer::grey) strokeOp (g, o, style::lines().withAlpha (juce::jlimit (0.0f, 1.0f, o.opacity)), o.width);
+            if (o.layer == Layer::grey) strokeOp (g, o, atRest.withAlpha (juce::jlimit (0.0f, 1.0f, o.opacity)), o.width);
     }
     // the colour: halos (blurred; their opacity stands for 0.55 x level, as the layer is shown at that), then the lines
     if (has ([] (const Op& o) { return o.layer == Layer::grey || o.layer == Layer::glow; }))
