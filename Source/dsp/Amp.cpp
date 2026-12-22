@@ -7,11 +7,11 @@ namespace stg
 
 /*  Tight, stage by stage, in volts:
 
-      in -> High / Low (-6 dB) -> V1 -> tight coupling (130 Hz) -> Bright -> Gain
+      in -> High / Low (-6 dB) -> V1 -> tight coupling (200 Hz) -> Bright -> Gain
          -> V2 -> V3, the cold one: 33k under its cathode leave it almost shut, so it cuts one half of the wave off early and
                   lets the other through
          -> V4                                                        (Crunch: V3 and V4 left out)
-         -> a loss of 24 dB -> V5 -> the passive bass / mid / treble stack -> Master
+         -> a loss of 26 dB -> V5 -> the passive bass / mid / treble stack -> Master
          -> the power amp's loop: (in - feedback) -> phase splitter and four tubes in push-pull, idling cold
                                   -> the cab's impedance: its resonance near 100 Hz, the voice coils' rise from 1 kHz
                                   -> the plates' own limit -> the transformer's leakage -> out
@@ -37,11 +37,11 @@ namespace
     constexpr std::array<Coupling, 5> kCouplings { { { 1.0, 7.0, 12000.0 },
                                                      { 0.68, 26.0, 5000.0 },
                                                      { 0.48, 25.0, 10800.0 },
-                                                     { 0.72, 50.0, 4900.0 },
-                                                     { 0.064, 14.0, 5600.0 } } };
+                                                     { 0.72, 80.0, 4900.0 },
+                                                     { 0.05, 20.0, 5600.0 } } };
 
     constexpr double kLowTaper = 1.65, kHighTaper = 0.86;                       // how the Low and High pots open; Mid is linear
-    constexpr double kMasterMax = 0.0227;              // what Master 10 passes on of the stack's volts, in the power amp's units
+    constexpr double kMasterMax = 0.025;               // what Master 10 passes on of the stack's volts, in the power amp's units
     constexpr double kPlateHz = 9000.0, kSplitterHz = 7000.0;                   // the last plate with its cap; Master's pot into the splitter
     constexpr double kFeedback = 1.1;                  // of the output comes back into the loop. Times the coils' rise and the
                                                        // leakage's corner it has to stay under about 37 kHz, or the loop
@@ -69,8 +69,8 @@ struct Amp::Tubes
         stages[0].make ({ 320.0, 100.0e3, 700.0e3, 2.2e3,  1.0e-6,   68.0e3,  22.0e-9, 1.0e6,  1.0 });
         stages[1].make ({ 320.0, 100.0e3, 900.0e3, 1.8e3,  0.1e-6,   220.0e3, 4.7e-9,  1.47e6, 0.68 });
         stages[2].make ({ 320.0, 100.0e3, 700.0e3, 33.0e3, 0.0,      235.0e3, 22.0e-9, 940.0e3, 0.48 });
-        stages[3].make ({ 320.0, 100.0e3, 500.0e3, 1.8e3,  0.42e-6,  330.0e3, 22.0e-9, 1.4e6,  0.72 });
-        stages[4].make ({ 320.0, 100.0e3, 150.0e3, 1.8e3,  2.7e-6,   33.0e3,  22.0e-9, 500.0e3, 0.064 });
+        stages[3].make ({ 320.0, 100.0e3, 500.0e3, 1.8e3,  0.2e-6,   330.0e3, 22.0e-9, 1.4e6,  0.72 });
+        stages[4].make ({ 320.0, 100.0e3, 150.0e3, 1.8e3,  2.7e-6,   33.0e3,  22.0e-9, 500.0e3, 0.05 });
 
         // two pairs of power tubes, each drawing current for its half and, idling cold, only a little around the middle
         auto pair = [] (double v)
@@ -123,7 +123,7 @@ void Amp::prepare (double sampleRate, int)
         gGrid[i] = circuit::onePoleGain (kCouplings[i].highHz, fs);
     }
     auto g = [this] (double hz) { return circuit::onePoleGain (hz, fs); };
-    gTight = g (130.0);
+    gTight = g (200.0);
     gBright = g (kBrightHz);
     gCoil = g (kCoilHz * kCoilRise);
     gLeakage = g (kLeakageHz);

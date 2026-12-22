@@ -107,6 +107,7 @@ struct CabParams
 {
     bool on = true;                                             // the section (the notch); off = the amp's sound passes by
     std::array<MicParams, limits::numSides> mics;
+    AmpModel head = AmpModel::tight;                            // the head that drives it (amp.model; count = none, the amp is off)
     /** Whether the cab plays at all: off (section off, or both mics off), the amp's sound goes on without a cab. */
     bool plays() const noexcept { return on && (mics[0].on || mics[1].on); }
 };

@@ -367,7 +367,7 @@ struct Cab::Impl : private juce::Thread
     Impl() : juce::Thread ("ST Guitar cab")
     {
         const auto d = defaultCab();
-        for (int i = 0; i < limits::numSides; ++i) sides[(size_t) i].sent = CabDesignInput::from (d.mics[(size_t) i]);
+        for (int i = 0; i < limits::numSides; ++i) sides[(size_t) i].sent = CabDesignInput::from (d.mics[(size_t) i], d.head);
     }
     ~Impl() override { stopThread (4000); }
 
@@ -436,7 +436,7 @@ struct Cab::Impl : private juce::Thread
         for (int i = 0; i < limits::numSides; ++i)
         {
             auto& s = sides[(size_t) i];
-            s.sent = s.wanted = CabDesignInput::from (p.mics[(size_t) i]);
+            s.sent = s.wanted = CabDesignInput::from (p.mics[(size_t) i], p.head);
             update (i);
             s.convolution.reset();
         }
@@ -562,7 +562,7 @@ struct Cab::Impl : private juce::Thread
         {
             auto& s = sides[(size_t) index];
             const auto& m = p.mics[(size_t) index];
-            if (const auto want = CabDesignInput::from (m); ! (want == s.sent))
+            if (const auto want = CabDesignInput::from (m, p.head); ! (want == s.sent))
             {
                 s.sent = want;
                 s.mailbox.put (want);

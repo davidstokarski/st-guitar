@@ -262,6 +262,20 @@ float CabDesign::loudnessWeight (float hz) noexcept
     return std::pow (10.0f, 0.1f * (amp + ear));
 }
 
+float CabDesign::headDb (AmpModel head, float hz) noexcept
+{
+    switch (head)
+    {
+        case AmpModel::tight:      // less of the closed box's thump, more of the mids that carry the note
+            return hump (hz, 85.0f, 0.42f, -5.0f) + hump (hz, 325.0f, 0.35f, 2.5f) + hump (hz, 830.0f, 0.5f, 4.5f) + hump (hz, 7000.0f, 0.5f, -2.2f);
+        case AmpModel::reaper:     // the body the head itself leaves out, and none of the mics' presence on top of its own
+            return hump (hz, 275.0f, 0.85f, 6.5f) + hump (hz, 6440.0f, 0.3f, -7.3f);
+        case AmpModel::count:
+        default:
+            return 0.0f;
+    }
+}
+
 float CabDesign::levelDb (const CabDesignInput& in) noexcept
 {
     const uint32_t key = keyOf (in);
@@ -293,7 +307,7 @@ float CabDesign::magnitudeDb (const CabDesignInput& in, float hz) noexcept
     const int n = echoes (in, e);
     Cpx h (1.0f, 0.0f);
     for (int k = 0; k < n; ++k) h += echoAt (e[k], hz) * std::polar (1.0f, -twoPi * hz * e[k].seconds);
-    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in);
+    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in) + headDb (in.head, hz);
 }
 
 std::vector<float> CabDesign::design (const CabDesignInput& in, double sampleRate, int maxLength)
@@ -352,7 +366,7 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
 void CabDesigner::design (const CabDesignInput& in, float* ir)
 {
     jassert (fft != nullptr);
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]);
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]) + CabDesign::headDb (in.head, gridHz[(size_t) i]);
 
     // curve (dB over the grid) -> log magnitude per bin -> cepstrum, folded onto the causal side -> magnitude and phase
     constexpr float toLog = 0.11512925464970228f;                                             // ln (10) / 20

@@ -392,6 +392,7 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
 
     s.amp.model = pick<AmpModel> (refs.ampModel, (int) AmpModel::count);
     s.amp.power = refs.ampPower.getBool();
+    s.cab.head = s.amp.power ? s.amp.model : AmpModel::count;
     s.amp.standby = refs.ampStandby.getBool();
     s.amp.input = pick<AmpInput> (refs.ampInput, 2);
     s.amp.gain = refs.ampGain.get();

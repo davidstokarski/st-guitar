@@ -13,8 +13,9 @@ struct CabDesignInput
     MicModel mic = MicModel::dynamic57;
     float position = 0.22f;                                     // 0 = cap centre .. 1 = cone edge
     float distanceCm = 2.0f;
+    AmpModel head = AmpModel::count;                            // the head in front of it; count = the cab by itself
 
-    static CabDesignInput from (const MicParams& m) noexcept { return { m.cab, m.speaker, m.model, m.position, m.distanceCm }; }
+    static CabDesignInput from (const MicParams& m, AmpModel head) noexcept { return { m.cab, m.speaker, m.model, m.position, m.distanceCm, head }; }
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
     bool operator== (const CabDesignInput&) const = default;
     JUCE_END_IGNORE_WARNINGS_GCC_LIKE
@@ -35,6 +36,9 @@ public:
     /** The response in dB at a frequency (without the arrival delay), for displays and tests: the direct sound with its early
         reflections and the loudness scaling. Any thread, no allocation. */
     static float magnitudeDb (const CabDesignInput&, float hz) noexcept;
+    /** How a head and the cab meet (dB, part of the design): a head drives a speaker in its own way, and each is balanced with
+        this cab and the EQ's defaults as one sound. The mics, the loudness scaling and files know nothing of it. */
+    static float headDb (AmpModel, float hz) noexcept;
     /** Time from the speaker to the mic. */
     static float arrivalSeconds (float distanceCm) noexcept { return distanceCm * 0.01f / 343.0f; }
     /** The impulse response at a sample rate, at most maxLength samples, arrival delay included. Allocates. */

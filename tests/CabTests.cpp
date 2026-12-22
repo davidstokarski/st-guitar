@@ -27,10 +27,11 @@ namespace
        #endif
     };
 
-    /** The defaults of the parameters (1C without the right mic's phase). */
+    /** The defaults of the parameters (1C without the right mic's phase), the cab by itself (no head's curve). */
     CabParams defaults()
     {
         CabParams p;
+        p.head = AmpModel::count;
         auto& l = p.mics[0];
         l.model = MicModel::dynamic57; l.speaker = 0; l.position = 0.22f; l.distanceCm = 2.0f; l.levelDb = 0.0f; l.pan = -0.6f;
         l.roomDb = -6.0f; l.roomOn = true;
@@ -44,6 +45,7 @@ namespace
     CabParams solo (MicModel m, float pos, float cm, int speaker = 0)
     {
         CabParams p;
+        p.head = AmpModel::count;
         auto& a = p.mics[0];
         a.model = m; a.speaker = speaker; a.position = pos; a.distanceCm = cm; a.levelDb = 0.0f; a.pan = 0.0f; a.roomOn = false; a.roomDb = limits::roomOffDb;
         p.mics[1] = a;
@@ -462,6 +464,7 @@ static test::Suite fades ("cab: changes crossfade without clicks", []
         return during;
     };
     jumps ("another mic, place and distance", [] (CabParams& p) { p.mics[0].model = MicModel::ribbon121; p.mics[0].position = 1.0f; p.mics[0].distanceCm = 30.0f; });
+    jumps ("another head", [] (CabParams& p) { p.head = AmpModel::reaper; });
     jumps ("another speaker", [] (CabParams& p) { p.mics[0].speaker = 3; });
     jumps ("Phase", [] (CabParams& p) { p.mics[0].phase = true; });
     jumps ("level and pan", [] (CabParams& p) { p.mics[0].levelDb = -12.0f; p.mics[0].pan = 1.0f; });
@@ -663,6 +666,39 @@ static test::Suite files ("cab: impulse responses from files, at another rate", 
     test::runGuitar (*second, 40);
     test::check (second->getEngine().level (Part::cabRight) > 0.05f, "and plays it");
     dir.deleteRecursively();
+});
+
+static test::Suite heads ("cab: each head meets the cab in its own way", []
+{
+    const double fs = 48000.0;
+    auto bare = input (MicModel::dynamic57, 0.22f, 2.0f), tight = bare, reaper = bare;
+    tight.head = AmpModel::tight;
+    reaper.head = AmpModel::reaper;
+    const Spectrum none (designed (bare), fs), t (designed (tight), fs), r (designed (reaper), fs);
+    auto by = [&] (const Spectrum& s, double hz) { return s.at (hz, 1.0 / 6.0) - none.at (hz, 1.0 / 6.0); };
+    test::check (by (t, 85.0) < -3.5f && by (t, 830.0) > 3.5f, "Tight: less thump, more mids: " + juce::String (by (t, 85.0), 1) + " dB at 85 Hz, " + juce::String (by (t, 830.0), 1) + " dB at 830 Hz");
+    test::check (by (r, 275.0) > 5.0f && by (r, 6400.0) < -5.5f, "Reaper: more body, less presence: " + juce::String (by (r, 275.0), 1) + " dB at 275 Hz, " + juce::String (by (r, 6400.0), 1) + " dB at 6.4 kHz");
+
+    // the plug-in tells the cab which head is on; none when the amp is off
+    auto p = test::prepared();
+    test::check (p->readSettings().cab.head == AmpModel::tight, "Tight drives the cab");
+    test::set (*p, ids::ampModel, 1.0f);
+    test::check (p->readSettings().cab.head == AmpModel::reaper, "Reaper does once it is chosen");
+    test::set (*p, ids::ampPower, 0.0f);
+    test::check (p->readSettings().cab.head == AmpModel::count, "with the amp off the cab is by itself");
+
+    // a file is played as it is, whichever head is on
+    auto file = std::make_shared<ImpulseResponse>();
+    file->sampleRate = fs;
+    file->samples = designed (bare);
+    Rig rig (fs, solo (MicModel::dynamic57, 0.22f, 2.0f));
+    rig.cab.setImpulseResponse (0, file);
+    const auto before = rig.response (4096);
+    rig.p.head = AmpModel::reaper;
+    const auto after = rig.response (4096);
+    float worst = 0.0f;
+    for (size_t i = 0; i < before.size(); ++i) worst = juce::jmax (worst, std::abs (before[i] - after[i]));
+    test::check (worst < 1.0e-6f, "a file sounds the same behind every head");
 });
 
 static test::Suite extremes ("cab: no NaN at the extremes", []
