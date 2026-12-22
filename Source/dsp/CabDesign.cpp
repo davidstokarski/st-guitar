@@ -41,19 +41,62 @@ namespace
         { 0.965f, 1.030f, 0.985f, true },
         { 1.035f, 0.975f, 1.020f, false },
         { 0.985f, 1.050f, 0.970f, false } };
-    const Speaker& speakerOf (int i) noexcept { return speakers[(size_t) juce::jlimit (0, limits::numSpeakers - 1, i)]; }
+    int indexOf (int i) noexcept { return juce::jlimit (0, limits::numSpeakers - 1, i); }
+    const Speaker& speakerOf (int i) noexcept { return speakers[(size_t) indexOf (i)]; }
 
-    /** A modern closed-back straight 4x12 with modern high-power speakers (dB). `top`: where its steep roll-off starts. */
+    /** The cone doesn't move as one above a few hundred hertz: it breaks into rings and sectors, each a small narrow peak or
+        dip of its own. They are what a real speaker's curve is made of (a smooth one sounds like a filter). Fixed per speaker;
+        each fades in and out along the cone, so moving the mic changes the grain as well as the balance. */
+    constexpr int numModes = 26;
+    float modesDb (int speaker, float pos, float near, float hz) noexcept
+    {
+        struct Mode { float hz, width, db, turns, phase; };
+        using PerSpeaker = std::array<std::array<Mode, (size_t) numModes>, (size_t) limits::numSpeakers>;
+        static const PerSpeaker modes = []
+        {
+            PerSpeaker all {};
+            uint32_t seed = 0x2f6e2b1u;
+            auto next = [&seed] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (float) (seed & 0xffffu) / 65535.0f; };
+            std::array<Mode, (size_t) numModes> cone {};                                      // what the four have in common
+            for (int i = 0; i < numModes; ++i)
+            {
+                const float f = 520.0f * std::exp2 (4.1f * ((float) i + 0.7f * (next() - 0.5f)) / (float) (numModes - 1));
+                const float size = 0.7f + 2.0f * smoothstep (600.0f, 3000.0f, f);
+                cone[(size_t) i] = { f, 0.034f + 0.03f * next(), (i % 2 == 0 ? size : -size) * (0.55f + 0.6f * next()), 0.4f + 1.3f * next(), next() };
+            }
+            for (auto& s : all)
+                for (int i = 0; i < numModes; ++i)
+                {
+                    auto m = cone[(size_t) i];
+                    m.hz *= std::exp2 (0.05f * (next() - 0.5f));
+                    m.db *= 0.75f + 0.5f * next();
+                    m.phase += 0.15f * (next() - 0.5f);
+                    s[(size_t) i] = m;
+                }
+            return all;
+        }();
+        float v = 0.0f;
+        for (auto& m : modes[(size_t) indexOf (speaker)])
+            v += hump (hz, m.hz, m.width, m.db * (0.55f + 0.45f * std::cos (twoPi * (m.turns * near * pos + m.phase))));
+        return v;
+    }
+
+    /** The oversized straight 4x12: a large closed box of birch with four modern 60-watt speakers (dB). `top`: where its steep
+        roll-off starts. */
     float cabDb (CabModel, const Speaker& s, float hz, float top) noexcept
     {
-        const float res = 100.0f * s.resonance, b = s.breakup;
-        return lowCut (hz, 0.8f * res, 2) + hump (hz, res, 0.42f, 5.0f)                       // the closed box on the speaker's resonance
-             + hump (hz, 400.0f, 0.85f, -2.5f)                                                // a little scoop in the low mids
-             + hump (hz, 1650.0f * b, 0.30f, 2.0f) + hump (hz, 2500.0f * b, 0.26f, 4.0f)      // the cone breaking up
-             + hump (hz, 3700.0f * b, 0.24f, 3.0f)
-             - hump (hz, 2050.0f * b, 0.12f, 1.5f) - hump (hz, 3100.0f * b, 0.12f, 2.0f)
-             + highCut (hz, top * s.top, 4)                                                   // steep from about 5.5 kHz
-             - hump (hz, 7000.0f * s.top, 0.10f, 7.0f);                                       // with a dip near 7 kHz
+        const float res = 104.0f * s.resonance, b = s.breakup;
+        // the thump of the closed box, the scoop above it, the air standing in the box (up and across: narrow dips)
+        const float low = lowCut (hz, 0.74f * res, 2) + hump (hz, res, 0.55f, 3.2f) + hump (hz, 1.08f * res, 0.22f, 2.0f)
+             - hump (hz, 430.0f, 0.65f, 2.0f)
+             - hump (hz, 238.0f, 0.07f, 1.8f) + hump (hz, 268.0f, 0.09f, 1.2f) - hump (hz, 500.0f, 0.06f, 1.4f);
+        // the upper mids that cut: a broad peak above 2 kHz and a lower one near 4, with dips beside them
+        const float cone = hump (hz, 1600.0f * b, 0.22f, 1.5f) + hump (hz, 2350.0f * b, 0.25f, 6.0f) + hump (hz, 3600.0f * b, 0.20f, 3.0f)
+             + hump (hz, 4400.0f * b, 0.13f, 1.4f) - hump (hz, 1080.0f * b, 0.22f, 1.4f) - hump (hz, 2950.0f * b, 0.10f, 1.8f);
+        // very steep from about 5 kHz, a notch, and a little of the cone's rattle left far below
+        const float edge = highCut (hz, top * s.top, 5) - hump (hz, 6900.0f * s.top, 0.09f, 7.0f);
+        const float rest = -31.0f + highCut (hz, 9500.0f, 3);
+        return low + cone + 10.0f * std::log10 (std::pow (10.0f, 0.1f * edge) + std::pow (10.0f, 0.1f * rest));
     }
 
     /** How much the place on the cone counts: close up it decides, from further away the mic hears more of the whole cone. */
@@ -64,12 +107,12 @@ namespace
     {
         const float cap = 1.0f - smoothstep (0.0f, 0.35f, pos);                               // on the dust cap: its fizz
         return near * (hump (hz, 4800.0f, 0.38f, 3.5f * cap)
-                     + step (hz, 2600.0f, 0.55f, 2.5f - 9.0f * pos)
+                     + step (hz, 2600.0f, 0.55f, 2.0f - 7.5f * pos)
                      + hump (hz, 330.0f, 0.9f, 3.0f * pos)
                      + hump (hz, 130.0f, 0.7f, 1.2f * pos));
     }
     /** Where the cab's roll-off starts at that place: higher on the cap, lower at the edge. */
-    float topAt (float pos, float near) noexcept { return 5500.0f * std::exp2 (0.4f * near * (0.25f - pos)); }
+    float topAt (float pos, float near) noexcept { return 5250.0f * std::exp2 (0.3f * near * (0.25f - pos)); }
 
     //==============================================================================
     /** Share of the velocity part of a mic: 0 = pressure (omni), 0.5 = cardioid, 1 = figure of eight. Proximity bass and
@@ -145,7 +188,7 @@ namespace
         const float cm = clampedCm (in), pos = juce::jlimit (0.0f, 1.0f, in.position), near = nearness (cm);
         const auto mic = micOf (in.mic);
         const float g = gradientOf (mic);
-        float v = cabDb (in.cab, speakerOf (in.speaker), hz, topAt (pos, near)) + placeDb (pos, near, hz) + micDb (mic, hz)
+        float v = cabDb (in.cab, speakerOf (in.speaker), hz, topAt (pos, near)) + modesDb (in.speaker, pos, near, hz) + placeDb (pos, near, hz) + micDb (mic, hz)
                 + proximityDb (g, cm, hz) - proximityDb (g, 100.0f, hz) + distanceBassDb (cm, hz);
         if (hz > 20000.0f) v -= 24.0f * std::log2 (hz / 20000.0f);                            // nothing up there, at any rate
         return juce::jmax (-80.0f, v);
@@ -155,10 +198,12 @@ namespace
     /** An early reflection, relative to the direct sound: later by `seconds`, `gain` (negative from a figure of eight's back),
         duller above `cornerHz` (a speaker beams: what leaves it far off its axis has little top). */
     struct Echo { float seconds, gain, cornerHz; };
-    constexpr int maxEchoes = 4;
+    constexpr int maxEchoes = 7;
 
-    /** The room around the cab as the mic hears it next to the direct sound: the floor, the ceiling, a side wall and the wall
-        behind the mic. A closed-back cab sends nothing backwards. The further the mic, the louder they are against the
+    /** What the mic hears next to the direct sound. First the cab itself: the two speakers beside this one and the one across,
+        round their cones' edges and so with nothing but lows and low mids, a millisecond late; and the wave that leaves the
+        baffle's edge. Then the room around it: the floor, the ceiling, a side wall and the wall behind the mic. A closed-back
+        cab sends nothing backwards. The further the mic, the louder they are against the
         direct sound, and the less a directional mic turns them away. */
     int echoes (const CabDesignInput& in, Echo* e) noexcept
     {
@@ -173,6 +218,10 @@ namespace
             const float pattern = (1.0f - g) + g * std::cos (angle);                          // angle from the mic's axis
             e[n++] = { (path - d) / speedOfSound, livelier * kept * pattern / (path * direct), corner };
         };
+        const float beside = 0.345f * (1.0f + 0.03f * (speakerOf (in.speaker).resonance - 1.0f) / 0.035f), across = 0.49f, rim = 0.23f;
+        e[n++] = { (std::hypot (d, beside) - d) / speedOfSound, 2.0f * ((1.0f - g) + g * d / std::hypot (d, beside)) / (std::hypot (d, beside) * direct) * 0.75f, 650.0f };
+        e[n++] = { (std::hypot (d, across) - d) / speedOfSound, ((1.0f - g) + g * d / std::hypot (d, across)) / (std::hypot (d, across) * direct) * 0.75f, 550.0f };
+        e[n++] = { (rim + std::hypot (d, rim) - d) / speedOfSound, -0.5f * ((1.0f - g) + g * d / std::hypot (d, rim)) / ((rim + std::hypot (d, rim)) * direct), 2200.0f };
         add (std::hypot (d, 2.0f * height), std::atan2 (2.0f * height, d), 0.7f, 900.0f);
         add (std::hypot (d, 2.0f * (ceiling - height)), std::atan2 (2.0f * (ceiling - height), d), 0.5f, 900.0f);
         add (std::hypot (d, 2.0f * wall), std::atan2 (2.0f * wall, d), 0.5f, 700.0f);

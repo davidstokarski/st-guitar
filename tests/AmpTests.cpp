@@ -31,6 +31,7 @@ namespace
 
         void process (float* l, float* r, int n)
         {
+            juce::ScopedNoDenormals noDenormals;             // as the processor: the oversampler's own delay rings out too
             for (int start = 0; start < n; start += kMaxChunk)
             {
                 const int m = juce::jmin (kMaxChunk, n - start);
@@ -207,6 +208,22 @@ namespace
         std::vector<float> out;
         for (auto v : b) out.push_back ((float) (10.0 * std::log10 (juce::jmax (1.0e-30, v))));
         return out;
+    }
+
+    /** A bridge humbucker into a cable: the synthetic strings are much brighter than a real pickup, so the files hear them
+        through its resonance (3.2 kHz) and the falling top of a real DI (from ~200 Hz), at a DI's level (peaks -8 dBFS). */
+    std::vector<float> pickup (std::vector<float> v, double fs)
+    {
+        st::dsp::Biquad b;
+        b.prepare (1);
+        b.setParameters (st::dsp::BiquadType::lowPass, fs, 3200.0, 1.3);
+        circuit::OnePole tilt;
+        const double g = circuit::onePoleGain (200.0, fs);
+        juce::ScopedNoDenormals nd;
+        for (auto& x : v) x = (float) (tilt.lp ((double) b.processSample (0, x), g) + 0.05 * (double) x);
+        const float p = peak (v);
+        for (auto& x : v) x *= 0.4f / juce::jmax (1.0e-6f, p);
+        return v;
     }
 
     juce::String str (float v, int places = 1) { return juce::String (v, places); }
@@ -407,11 +424,12 @@ static test::Suite gainSuite ("amp: Gain raises the harmonics, step by step", []
         rig.ap.gain = g;
         rig.ap.master = 2.0f;                             // the power amp stays clean: this is the preamp
         h.push_back (harmonics (rig.run (x), fs, 220.0));
-        rising = rising && h.back() > last - 0.05f;
+        // while it plays clean the first stage's and the last one's second harmonics partly cancel; from there on it only rises
+        rising = rising && (h.back() < -35.0f || h.back() > last - 0.3f);
         last = h.back();
         s << " " << str (h.back());
     }
-    measured (rising && h.back() - h.front() > 15.0f, s + " dB");
+    measured (rising && h.back() - h.front() > 15.0f && h[2] < -30.0f, s + " dB");
 });
 
 static test::Suite brightSuite ("amp: Bright adds treble, more at low Gain", []
@@ -534,9 +552,68 @@ static test::Suite aliasing ("amp: aliasing at 2x stays well below the harmonics
             say (what + " (for the record): strongest alias " + str (peakDbc) + " dBc, all aliases " + str (ratio) + " dB under all harmonics");
             continue;
         }
-        measured (peakDbc < -40.0f && peakDbc < harmDbc - 25.0f && ratio < -35.0f, what + ": strongest alias " + str (peakDbc) + " dBc (at " + str ((float) aliasAt, 0) + " Hz), strongest harmonic " + str (harmDbc)
+        measured (peakDbc < -58.0f && peakDbc < harmDbc - 45.0f && ratio < -54.0f, what + ": strongest alias " + str (peakDbc) + " dBc (at " + str ((float) aliasAt, 0) + " Hz), strongest harmonic " + str (harmDbc)
                   + " dBc, all aliases " + str (ratio) + " dB under all harmonics");
     }
+});
+
+static test::Suite touch ("amp: it follows the hand, and its hiss stays far under the guitar", []
+{
+    const double fs = 48000.0;
+    // the amp alone: a string 26 dB softer comes out softer and cleaner, not at the same level
+    float level[2] {}, dirt[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        Rig rig (fs, 1, false, true);
+        const auto y = rig.run (sine (fs, 98.0, k == 0 ? 0.4f : 0.02f, 2.0));
+        level[k] = db (rms (y, (size_t) fs));
+        dirt[k] = harmonics (y, fs, 98.0);
+    }
+    measured (level[0] - level[1] > 3.0f && dirt[0] > dirt[1] + 3.0f, "26 dB softer: " + str (level[0] - level[1]) + " dB less comes out, its harmonics "
+              + str (dirt[0]) + " dB, soft " + str (dirt[1]) + " dB");
+
+    // what an interface hisses (-92 dBFS), against the guitar, at the defaults without the gate
+    float out[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        Rig rig (fs, 1);
+        out[k] = db (rms (rig.run (k == 0 ? pickup (guitar (fs, 4.0), fs) : noise (fs, 2.5e-5f, 2.0)), (size_t) fs));
+    }
+    measured (out[0] - out[1] > 24.0f, "drive + amp at the defaults: the guitar " + str (out[0]) + " dBFS, a hiss of -92 dBFS comes out at " + str (out[1]) + " dBFS");
+});
+
+static test::Suite tubes ("amp: the stages are what their tubes make them", []
+{
+    circuit::Triode hot, cold;
+    hot.make ({});
+    circuit::TriodeParts p;
+    p.cathode = 39.0e3;
+    p.bypass = 0.0;
+    cold.make (p);
+    auto swing = [] (const circuit::Triode& t, double volts)
+    {
+        circuit::Triode::State s;
+        t.reset (s);
+        const auto r = t.rateFor (192000.0);
+        double lo = 0.0, hi = 0.0;
+        for (int i = 0; i < 19200; ++i)
+        {
+            const double y = t.run (volts * std::sin (kTwoPi * 200.0 * i / 192000.0), s, r);
+            if (i > 9600) { lo = juce::jmin (lo, y); hi = juce::jmax (hi, y); }
+        }
+        return std::pair (lo, hi);
+    };
+    measured (hot.smallSignalGain() < -45.0 && hot.smallSignalGain() > -70.0 && cold.smallSignalGain() < -1.5 && cold.smallSignalGain() > -3.0,
+              "gain: " + str ((float) hot.smallSignalGain()) + ", the cold one " + str ((float) cold.smallSignalGain(), 2));
+    const auto a = swing (hot, 20.0), b = swing (cold, 40.0);
+    measured (a.second > 60.0 && a.first < -60.0 && b.second < 15.0 && b.first < -50.0, "driven hard: " + str ((float) a.first, 0) + " .. " + str ((float) a.second, 0)
+              + " V, the cold one cuts one half off: " + str ((float) b.first, 0) + " .. " + str ((float) b.second, 0) + " V");
+    circuit::Triode::State s;
+    hot.reset (s);
+    const auto r = hot.rateFor (192000.0);
+    double rest = 0.0;
+    for (int i = 0; i < 1000; ++i) rest = juce::jmax (rest, std::abs (hot.run (0.0, s, r)));
+    test::check (rest <= 1.0e-12, "at rest it is silent: " + juce::String (rest, 3, true));
 });
 
 static test::Suite driveSuite ("drive: about unity at Drive 0, its hump in the mids", []
@@ -571,7 +648,7 @@ static test::Suite tighten ("drive: in front of the amp it tightens the low end"
 {
     // how much low end goes into the amp's clipping: the pedal's output, lows (60..200 Hz) against mids (500 Hz..2 kHz)
     const double fs = 48000.0;
-    const auto in = chugs (fs, 6.0);
+    const auto in = pickup (chugs (fs, 6.0), fs);
     float share[2] {}, ampLows[2] {};
     for (int on = 0; on < 2; ++on)
     {
@@ -732,22 +809,6 @@ namespace
             w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
     }
 
-    /** A bridge humbucker into a cable: the synthetic strings are much brighter than a real pickup, so the files hear them
-        through its resonance (3.2 kHz) and the falling top of a real DI (from ~200 Hz), at a DI's level (peaks -8 dBFS). */
-    std::vector<float> pickup (std::vector<float> v, double fs)
-    {
-        st::dsp::Biquad b;
-        b.prepare (1);
-        b.setParameters (st::dsp::BiquadType::lowPass, fs, 3200.0, 1.3);
-        circuit::OnePole tilt;
-        const double g = circuit::onePoleGain (200.0, fs);
-        juce::ScopedNoDenormals nd;
-        for (auto& x : v) x = (float) (tilt.lp ((double) b.processSample (0, x), g) + 0.05 * (double) x);
-        const float p = peak (v);
-        for (auto& x : v) x *= 0.4f / juce::jmax (1.0e-6f, p);
-        return v;
-    }
-
     std::vector<float> roughCab (std::vector<float> v, double fs)
     {
         using st::dsp::BiquadType;
@@ -815,8 +876,8 @@ static test::Suite balance ("amp: a solid low end, cutting upper mids, no fizz (
         const float top = *std::max_element (o.begin(), o.end());
         juce::String s;
         for (auto& x : o) { x -= top; s << " " << str (x); }
-        const bool ok = d == 0 ? o[1] > -4.0f && o[5] > -3.0f && o[7] < -4.0f      // the amp: lows and upper mids both near the top
-                               : o[1] > -8.0f && o[1] < -1.0f && o[5] > -1.0f && o[7] < -4.0f;   // with the pedal: tighter, upper mids on top
+        const bool ok = d == 0 ? o[1] > -4.0f && o[5] > -5.0f && o[7] < -8.0f                    // the amp: full lows, the upper mids near them
+                               : o[1] > -8.0f && o[1] < -1.0f && o[5] > -3.0f && o[7] < -6.0f;   // with the pedal: tighter, more upper mids
         measured (ok, juce::String (d == 1 ? "drive + amp" : "amp") + ", octaves 63 Hz .. 8 kHz against the loudest:" + s + " dB");
     }
 });

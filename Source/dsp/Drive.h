@@ -5,9 +5,9 @@
 namespace stg
 {
 
-/** The green Drive pedal, a mid-hump overdrive: an input high-pass so only the mids drive the clipping, soft diode
-    clipping in the gain loop, the clean signal summed back, Tone (a low-pass into a treble shelf) and Level. Level at noon
-    (5) is about unity at Drive 0.
+/** The green Drive pedal, a mid-hump overdrive, solved as the circuit it is: only what is above 720 Hz is amplified, into two
+    diodes that sit in the amplifier's feedback next to a small cap, the clean signal rides on top, and Tone and Level follow.
+    Level at noon (5) is about unity at Drive 0.
 
     Runs inside the oversampled section: prepare() gets the oversampled rate and the longest oversampled block. The engine
     calls process() only while the pedal is on (it fades the switch itself); reset() follows when it comes back on.
@@ -24,23 +24,33 @@ public:
     int latencySamples() const noexcept { return 0; }
 
 private:
-    double fs = 96000.0;
-    int maxBlockSize = kMaxOversampledChunk;
-
     struct Channel
     {
-        circuit::OnePole dcIn, mids, feedback, passive, shelf, dcOut;
-        circuit::Adaa diodes;
+        circuit::Inner::State inner;
+        circuit::OnePole dcIn, mids, dcOut;
+        double diodes = 0.0;                            // volts across them
+        double s1 = 0.0, s2 = 0.0;                      // the tone stage
     };
     std::array<Channel, 2> channels;
 
-    circuit::Curve diodeCurve;
+    /** What the knobs set, gliding sample by sample from block to block. */
+    struct Glide
+    {
+        double leak = 0.0;                              // the feedback resistor's conductance, with the small cap's (siemens)
+        double t1 = 0.0, t2 = 0.0, t3 = 0.0, treble = 0.0;     // the tone stage
+        double level = 1.0;
+    };
+    Glide set;
+
+    circuit::Inner inner;
+    double fs = 96000.0;                                // the rate inside
     circuit::Eased drive, tone, level;
     bool fresh = true;
-    double gDcIn = 0.0, gMids = 0.0, gPassive = 0.0, gDcOut = 0.0, ease = 0.0;
-    double gain = 1.0, gFeedback = 0.0, gShelf = 0.0, shelfGain = 1.0, outGain = 1.0;
+    bool linked = true;                                 // both channels have only ever had the same input: run one, copy it
+    double gDcIn = 0.0, gMids = 0.0, gDcOut = 0.0, ease = 0.0, capacitor = 0.0;
 
     void update() noexcept;
+    double tick (Channel&, double x, const Glide&) const noexcept;
 };
 
 } // namespace stg

@@ -1,16 +1,23 @@
 #pragma once
 #include <st_shell/st_shell.h>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <vector>
 
-/*  Small circuit blocks the Drive pedal and the Tight amp are built from. They run at the oversampled rate, per sample, in
-    double (the antiderivative antialiasing needs it), with the state in plain structs so a part keeps one per channel.
+/*  Small circuit blocks the Drive pedal and the Tight amp are built from. They run per sample, in double (the antiderivative
+    antialiasing needs it), with the state in plain structs so a part keeps one per channel. Tables are made on the message
+    thread, once for every instance.
     Filters are topology-preserving (trapezoidal, pre-warped), so a corner sits where it is meant to at every rate. All
     of it is real-time safe: no allocation, nothing but arithmetic. Owner: `build/amp`. */
 namespace stg::circuit
 {
 
 constexpr double kPi = 3.14159265358979323846;
+/** What full scale is in the circuits: a humbucker's palm mutes peak around half a volt, a DI's at -12 to -6 dBFS. */
+constexpr double kFullScaleVolts = 1.4;
+/** What leaves a part: nothing once it has rung out (-300 dB), so no filter after it is left with denormals to chew on. */
+inline float settled (double v) noexcept { return std::abs (v) < 1.0e-15 ? 0.0f : (float) v; }
 
 /** The instantaneous gain G of a trapezoidal one-pole at `hz` (kept below 0.45 x the rate). */
 inline double onePoleGain (double hz, double fs) noexcept
@@ -40,98 +47,299 @@ struct OnePole
     void flush() noexcept { if (std::abs (s) < 1.0e-30) s = 0.0; }
 };
 
-/** A state-variable filter (trapezoidal) running the shell's SVF designs, in double. */
-struct SvfState
+//==============================================================================
+/** The extra oversampling inside the pedal and the amp: a clipping stage makes harmonics far beyond what the engine's own
+    oversampling holds, and what folds back is the hard, glassy edge that gives a digital amp away. These parts therefore
+    run at 176 kHz or more whatever the setting: 2x or 4x on top of the rate they are given, through polyphase half-band
+    filters of allpasses (elliptic, over 90 dB, next to no delay). */
+struct HalfBand
 {
-    double s1 = 0.0, s2 = 0.0;
-    double run (double x, const st::dsp::SvfCoeffs& c) noexcept
+    static constexpr int maxCoeffs = 10;
+    int count = 4;
+    std::array<double, maxCoeffs> a {};
+
+    /** `transition`: from the end of the passband to a quarter of the higher rate, as a share of that rate. */
+    void design (int coeffs, double transition) noexcept
     {
-        const double v3 = x - s2;
-        const double v1 = c.a1 * s1 + c.a2 * v3;
-        const double v2 = s2 + c.a2 * s1 + c.a3 * v3;
-        s1 = 2.0 * v1 - s1;
-        s2 = 2.0 * v2 - s2;
-        return c.m0 * x + c.m1 * v1 + c.m2 * v2;
+        count = juce::jlimit (1, maxCoeffs, coeffs);
+        double k = std::tan ((1.0 - 2.0 * transition) * kPi / 4.0);
+        k *= k;
+        const double root = std::pow (1.0 - k * k, 0.25), e = 0.5 * (1.0 - root) / (1.0 + root), e4 = e * e * e * e;
+        const double q = e * (1.0 + e4 * (2.0 + e4 * (15.0 + 150.0 * e4)));
+        const double order = 2.0 * count + 1.0;
+        for (int c = 1; c <= count; ++c)
+        {
+            double num = 0.0, den = 0.5;
+            for (int i = 0; i < 8; ++i) num += (i % 2 == 0 ? 1.0 : -1.0) * std::pow (q, i * (i + 1.0)) * std::sin ((2.0 * i + 1.0) * c * kPi / order);
+            for (int i = 1; i < 8; ++i) den += (i % 2 == 0 ? 1.0 : -1.0) * std::pow (q, (double) i * i) * std::cos (2.0 * i * c * kPi / order);
+            const double w = std::pow (q, 0.25) * num / den, w2 = w * w;
+            const double x = std::sqrt ((1.0 - w2 * k) * (1.0 - w2 / k)) / (1.0 + w2);
+            a[(size_t) (c - 1)] = (1.0 - x) / (1.0 + x);
+        }
     }
-    void flush() noexcept
+
+    struct State
     {
-        if (std::abs (s1) < 1.0e-30) s1 = 0.0;
-        if (std::abs (s2) < 1.0e-30) s2 = 0.0;
+        std::array<double, maxCoeffs> x {}, y {};
+        void flush() noexcept
+        {
+            for (auto& v : x) if (std::abs (v) < 1.0e-30) v = 0.0;
+            for (auto& v : y) if (std::abs (v) < 1.0e-30) v = 0.0;
+        }
+    };
+
+    /** The two branches of allpasses: every second coefficient each. */
+    void branches (double& even, double& odd, State& s) const noexcept
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            double& v = i % 2 == 0 ? even : odd;
+            const auto k = (size_t) i;
+            const double out = a[k] * (v - s.y[k]) + s.x[k];
+            s.x[k] = v;
+            s.y[k] = out;
+            v = out;
+        }
     }
+    void up (double in, double& first, double& second, State& s) const noexcept { first = second = in; branches (first, second, s); }
+    double down (double first, double second, State& s) const noexcept { branches (second, first, s); return 0.5 * (first + second); }
 };
 
-/** Gliding between two SVF designs sample by sample: (to - from) x scale, and adding such a step (the trapezoidal SVF
-    takes coefficients that move). */
-inline st::dsp::SvfCoeffs svfStep (const st::dsp::SvfCoeffs& from, const st::dsp::SvfCoeffs& to, double scale) noexcept
+struct Inner
 {
-    st::dsp::SvfCoeffs d;
-    d.a1 = (to.a1 - from.a1) * scale;
-    d.a2 = (to.a2 - from.a2) * scale;
-    d.a3 = (to.a3 - from.a3) * scale;
-    d.m0 = (to.m0 - from.m0) * scale;
-    d.m1 = (to.m1 - from.m1) * scale;
-    d.m2 = (to.m2 - from.m2) * scale;
-    return d;
-}
-inline void svfAdd (st::dsp::SvfCoeffs& c, const st::dsp::SvfCoeffs& d) noexcept
-{
-    c.a1 += d.a1;
-    c.a2 += d.a2;
-    c.a3 += d.a3;
-    c.m0 += d.m0;
-    c.m1 += d.m1;
-    c.m2 += d.m2;
-}
+    int factor = 1;                                            // 1, 2 or 4
+    HalfBand near, far;
+
+    /** Returns the rate the part runs at. */
+    double prepare (double fs) noexcept
+    {
+        factor = fs < 60000.0 ? 4 : fs < 250000.0 ? 2 : 1;
+        const double top = juce::jmin (20000.0, 0.454 * fs);
+        near.design (fs < 60000.0 ? 10 : 5, 0.25 - 0.5 * top / fs);
+        far.design (4, 0.25 - 0.25 * top / fs);
+        return fs * factor;
+    }
+
+    struct State
+    {
+        HalfBand::State upNear, downNear, upFar, downFar;
+        void flush() noexcept { for (auto* h : { &upNear, &downNear, &upFar, &downFar }) h->flush(); }
+    };
+
+    /** One sample through `tick`, which is called `factor` times. */
+    template <typename Tick>
+    double run (double x, State& s, Tick&& tick) const noexcept
+    {
+        if (factor == 1) return tick (x);
+        double a, b;
+        near.up (x, a, b, s.upNear);
+        if (factor == 2)
+        {
+            a = tick (a);
+            b = tick (b);
+            return near.down (a, b, s.downNear);
+        }
+        for (double* v : { &a, &b })
+        {
+            double p, q;
+            far.up (*v, p, q, s.upFar);
+            p = tick (p);
+            q = tick (q);
+            *v = far.down (p, q, s.downFar);
+        }
+        return near.down (a, b, s.downNear);
+    }
+};
 
 //==============================================================================
-/** One side of a saturating curve: the line up to `knee x ceiling`, then a smooth (algebraic) bend that approaches the
-    ceiling. knee = 0 bends from the start (soft, like a grid drawing current); a higher knee clips harder. */
-struct Side
+/** A curve in a table, with its antiderivative: any shape a circuit gives costs the same few multiplications. The cells hold
+    a cubic for the antiderivative that meets the curve at both ends, so the two belong together exactly; outside the table
+    the curve goes on straight. */
+class Curve
 {
-    double ceiling = 1.0, knee = 0.0;
+public:
+    static constexpr int cells = 512;
 
-    /** f (a) for a >= 0. */
-    double f (double a) const noexcept
+    template <typename Fn>
+    void make (double from, double to, Fn&& fn)
     {
-        const double k = knee * ceiling;
-        if (a <= k) return a;
-        const double r = ceiling - k, z = (a - k) / r;
-        return k + r * z / std::sqrt (1.0 + z * z);
+        lo = from;
+        step = (to - from) / cells;
+        inverse = 1.0 / step;
+        std::vector<double> f ((size_t) cells + 1), mid ((size_t) cells);
+        for (int i = 0; i <= cells; ++i) f[(size_t) i] = fn (from + i * step);
+        for (int i = 0; i < cells; ++i) mid[(size_t) i] = fn (from + (i + 0.5) * step);
+        double F = 0.0;
+        for (int i = 0; i < cells; ++i)
+        {
+            const double a = f[(size_t) i], b = f[(size_t) i + 1], mean = (a + 4.0 * mid[(size_t) i] + b) / 6.0;
+            table[(size_t) i] = { F, a, 3.0 * mean - 2.0 * a - b, a + b - 2.0 * mean };
+            F += step * mean;
+        }
+        below = (f[1] - f[0]) * inverse;
+        above = (f[(size_t) cells] - f[(size_t) cells - 1]) * inverse;
+        hi = to;
+        hiF = F;
+        hif = f[(size_t) cells];
     }
-    /** The antiderivative of f from 0 (a >= 0), written so it never cancels. */
-    double F (double a) const noexcept
+
+    /** The curve and its antiderivative at u. */
+    double value (double u) const noexcept
     {
-        const double k = knee * ceiling;
-        if (a <= k) return 0.5 * a * a;
-        const double r = ceiling - k, z = (a - k) / r;
-        return k * (a - 0.5 * k) + r * r * z * z / (1.0 + std::sqrt (1.0 + z * z));
+        if (u <= lo) return table[0].f + below * (u - lo);
+        if (u >= hi) return hif + above * (u - hi);
+        const double p = (u - lo) * inverse;
+        const auto i = juce::jmin (cells - 1, (int) p);
+        const double t = p - i;
+        const auto& c = table[(size_t) i];
+        return c.f + t * (2.0 * c.c2 + 3.0 * t * c.c3);
     }
-};
-
-/** A saturating curve with its own positive and negative side; slope 1 at 0, smooth everywhere. */
-struct Curve
-{
-    Side pos, neg;
-    double f (double u) const noexcept { return u >= 0.0 ? pos.f (u) : -neg.f (-u); }
-    double F (double u) const noexcept { return u >= 0.0 ? pos.F (u) : neg.F (-u); }
-};
-
-/** First-order antiderivative antialiasing of a curve: the average of the curve over the straight line between two
-    samples, (F (x) - F (x1)) / (x - x1), which takes most of the aliasing away (half a sample of delay). */
-struct Adaa
-{
-    double x1 = 0.0, F1 = 0.0;
-
-    double run (double x, const Curve& c) noexcept
+    double integral (double u) const noexcept
     {
-        const double Fx = c.F (x);
-        const double d = x - x1;
-        const double y = std::abs (d) > 1.0e-7 ? (Fx - F1) / d : c.f (0.5 * (x + x1));
-        x1 = x;
-        F1 = Fx;
+        if (u <= lo) { const double d = u - lo; return d * (table[0].f + 0.5 * below * d); }
+        if (u >= hi) { const double d = u - hi; return hiF + d * (hif + 0.5 * above * d); }
+        const double p = (u - lo) * inverse;
+        const auto i = juce::jmin (cells - 1, (int) p);
+        const double t = p - i;
+        const auto& c = table[(size_t) i];
+        return c.F + step * t * (c.f + t * (c.c2 + t * c.c3));
+    }
+
+    /** First-order antiderivative antialiasing: the average of the curve over the straight line between two samples, which
+        takes most of what would fold back away (half a sample of delay). */
+    struct State { double x = 0.0, F = 0.0; };
+    void reset (State& s, double x = 0.0) const noexcept { s.x = x; s.F = integral (x); }
+    double run (double x, State& s) const noexcept
+    {
+        const double F = integral (x), d = x - s.x;
+        const double y = std::abs (d) > 1.0e-5 ? (F - s.F) / d : value (0.5 * (x + s.x));
+        s.x = x;
+        s.F = F;
         return y;
     }
-    void reset (const Curve& c, double x = 0.0) noexcept { x1 = x; F1 = c.F (x); }
+
+private:
+    struct Cell { double F = 0.0, f = 0.0, c2 = 0.0, c3 = 0.0; };
+    std::array<Cell, (size_t) cells> table {};
+    double lo = -1.0, hi = 1.0, step = 1.0, inverse = 1.0, below = 0.0, above = 0.0, hiF = 0.0, hif = 0.0;
+};
+
+//==============================================================================
+/** The parts around one half of a small dual triode (mu 100) as a gain stage. */
+struct TriodeParts
+{
+    double supply = 320.0, plate = 100.0e3, load = 500.0e3;    // volts, ohms; the load is what the next stage puts on the plate
+    double cathode = 1.8e3, bypass = 1.0e-6;                   // ohms, farads (0: not bypassed, the cathode follows at once)
+    double source = 200.0e3;                                   // ohms the grid sees: what limits the current it draws
+    double coupling = 22.0e-9, leak = 1.0e6;                   // the cap in front of it and the resistance it recovers through
+    double divider = 1.0;                                      // the share of that cap's voltage that reaches the grid
+};
+
+/** One triode stage in volts, solved from the tube's curves and its load line when it is made: the plate voltage against the
+    grid, soft where the grid starts to draw current and rounded into cutoff on the other side, never the same on both. Two
+    things move while it plays, and make it breathe: the bypassed cathode follows the current it carries, and the grid's
+    current charges the coupling cap, which pushes the bias towards cutoff until it leaks away. */
+class Triode
+{
+public:
+    void make (const TriodeParts& p)
+    {
+        parts = p;
+        // at rest
+        restI = solve ([&p] (double i) { return plateCurrent (-i * p.cathode, p.supply - i * (p.plate + p.cathode)) - i; }, 0.0, p.supply / (p.plate + p.cathode));
+        const double restPlate = p.supply - restI * p.plate;
+        swing = p.plate * p.load / (p.plate + p.load);
+        const bool bypassed = p.bypass > 0.0;
+        restCathode = restI * p.cathode;
+
+        // u = the source's voltage (against the cathode where that is held by its cap); for a grid-cathode voltage v:
+        auto currentAt = [this, restPlate, bypassed, &p] (double v)
+        {
+            return solve ([&] (double i)
+                          {
+                              const double plate = restPlate - (i - restI) * swing;
+                              return plateCurrent (v, plate - (bypassed ? restCathode : i * p.cathode)) - i;
+                          }, 0.0, 2.0e-2);
+        };
+        auto drive = [bypassed, currentAt, &p] (double v)
+        {
+            const double grid = gridCurrent (v);
+            return v + p.source * grid + (bypassed ? 0.0 : p.cathode * (currentAt (v) + grid));
+        };
+        onset = drive (0.1) - p.source * gridCurrent (0.1);                             // from here on the grid conducts
+        const double from = bypassed ? -9.0 : -12.0, to = bypassed ? 15.0 : 60.0;
+        curve.make (from, to, [&] (double u)
+        {
+            const double v = solve ([&] (double g) { return u - drive (g); }, -60.0, 6.0);
+            return (restI - currentAt (v)) * swing;
+        });
+        // where it settles without a signal, by the table itself: then silence in is silence out, to the last bit
+        if (bypassed)
+            restCathode = solve ([this, &p] (double k) { return restI - curve.value (-k) / swing + juce::jmax (0.0, -k - onset) / p.source - k / p.cathode; }, 0.0, 10.0);
+        rest = bypassed ? -restCathode : 0.0;
+        gain = (curve.value (rest + 0.01) - curve.value (rest - 0.01)) / 0.02;
+        offset = curve.value (rest);
+    }
+
+    struct Rate { double cathode = 0.0, recover = 0.0, charge = 0.0; };
+    Rate rateFor (double fs) const noexcept
+    {
+        const double cc = parts.coupling * parts.leak;
+        return { parts.bypass > 0.0 ? 1.0 / (parts.bypass * fs) : 0.0, 1.0 / (cc * fs), parts.divider * parts.divider / (parts.coupling * fs) };
+    }
+
+    struct State { double cathode = 0.0, bias = 0.0; Curve::State curve; };
+    void reset (State& s) const noexcept
+    {
+        s.cathode = parts.bypass > 0.0 ? restCathode : 0.0;
+        s.bias = 0.0;
+        curve.reset (s.curve, rest);
+    }
+
+    /** The plate's voltage around its rest for the voltage in front of the grid. */
+    double run (double in, State& s, const Rate& r) const noexcept
+    {
+        const double u = in - s.bias - s.cathode;
+        const double y = curve.run (u, s.curve) - offset;
+        const double grid = juce::jmax (0.0, u - onset) / parts.source;                   // amperes, once it conducts
+        s.bias += r.charge * grid - r.recover * s.bias;
+        if (parts.bypass > 0.0) s.cathode += r.cathode * (restI - (y + offset) / swing + grid - s.cathode / parts.cathode);
+        return y;
+    }
+    /** Small-signal gain around the rest (negative: it inverts), without the cathode's own feedback in the lows. */
+    double smallSignalGain() const noexcept { return gain; }
+
+private:
+    TriodeParts parts;
+    Curve curve;
+    double restI = 0.0, restCathode = 0.0, rest = 0.0, offset = 0.0, onset = 0.0, swing = 1.0, gain = 1.0;
+
+    static double softplus (double x) noexcept { return x > 30.0 ? x : x < -30.0 ? 0.0 : std::log1p (std::exp (x)); }
+    /** The usual fit of this tube's plate current (amperes). */
+    static double plateCurrent (double grid, double plate) noexcept
+    {
+        if (plate <= 0.0) return 0.0;
+        const double e = plate / 600.0 * softplus (600.0 * (0.01 + grid / std::sqrt (300.0 + plate * plate)));
+        return 2.0 * std::pow (e, 1.4) / 1060.0;
+    }
+    static double gridCurrent (double v) noexcept { return 6.0e-4 * std::pow (0.12 * softplus ((v + 0.1) / 0.12), 1.5); }
+    /** The zero of a falling function between lo and hi (regula falsi, the Illinois way). */
+    template <typename Fn>
+    static double solve (Fn&& fn, double lo, double hi)
+    {
+        double a = fn (lo), b = fn (hi);
+        if (a <= 0.0) return lo;
+        if (b >= 0.0) return hi;
+        const double close = 1.0e-15 * (hi - lo);
+        for (int i = 0, side = 0; i < 80 && hi - lo > close; ++i)
+        {
+            const double m = i % 8 == 7 ? 0.5 * (lo + hi) : (lo * b - hi * a) / (b - a), v = fn (m);
+            if (std::abs (v) < 1.0e-18) return m;
+            if (v > 0.0) { lo = m; a = v; if (side == 1) b *= 0.5; side = 1; }
+            else         { hi = m; b = v; if (side == -1) a *= 0.5; side = -1; }
+        }
+        return 0.5 * (lo + hi);
+    }
 };
 
 //==============================================================================
