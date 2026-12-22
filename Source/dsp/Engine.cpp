@@ -43,8 +43,14 @@ void Engine::prepareOversampled()
     oversampler.setFactorIndex (osIndex);
     const int factor = 1 << osIndex;
     const double rate = fs * factor;
-    drive.prepare (rate, kMaxChunk * factor);
-    amp.prepare (rate, kMaxChunk * factor);
+    const int most = kMaxChunk * factor;
+    drive.prepare (rate, most);
+    growl.prepare (rate, most);
+    chug.prepare (rate, most);
+    transpose.prepare (rate, most);
+    thicken.prepare (rate, most);
+    bend.prepare (rate, most);
+    amp.prepare (rate, most);
     ampSwitch.prepare (rate);
     for (auto& s : pedalSwitches) s.prepare (rate);
 }
@@ -79,6 +85,11 @@ void Engine::reset() noexcept
     oversampler.reset();
     gate.reset();
     drive.reset();
+    growl.reset();
+    chug.reset();
+    transpose.reset();
+    thicken.reset();
+    bend.reset();
     amp.reset();
     cab.reset();
     room.reset();
@@ -159,6 +170,37 @@ void Engine::measure (Part p, const float* const* x, int n, bool ran) noexcept
 }
 
 //==============================================================================
+bool Engine::pedalOn (PedalId id, const EngineSettings& s) noexcept
+{
+    if (! s.pedalsOn) return false;
+    switch (id)
+    {
+        case PedalId::drive:     return s.drive.on;
+        case PedalId::growl:     return s.growl.on;
+        case PedalId::chug:      return s.chug.on;
+        case PedalId::transpose: return s.transpose.on;
+        case PedalId::thicken:   return s.thicken.on;
+        case PedalId::bend:      return s.bend.on;
+        case PedalId::count: default: return false;
+    }
+}
+
+bool Engine::runPedal (PedalId id, float* const* x, int n, const EngineSettings& s, float* const* spare) noexcept
+{
+    auto& sw = pedalSwitches[(size_t) id];
+    const bool on = pedalOn (id, s);
+    switch (id)
+    {
+        case PedalId::drive:     return sw.run (drive, on, x, n, s.drive, spare);
+        case PedalId::growl:     return sw.run (growl, on, x, n, s.growl, spare);
+        case PedalId::chug:      return sw.run (chug, on, x, n, s.chug, spare);
+        case PedalId::transpose: return sw.run (transpose, on, x, n, s.transpose, spare);
+        case PedalId::thicken:   return sw.run (thicken, on, x, n, s.thicken, spare);
+        case PedalId::bend:      return sw.run (bend, on, x, n, s.bend, spare);
+        case PedalId::count: default: return false;
+    }
+}
+
 void Engine::runOversampled (float* const* x, int n, const EngineSettings& s) noexcept
 {
     const juce::dsp::AudioBlock<const float> in (x, 2, (size_t) n);
@@ -170,19 +212,10 @@ void Engine::runOversampled (float* const* x, int n, const EngineSettings& s) no
     for (int i = 0; i < boardOrder.size; ++i)
     {
         const auto id = boardOrder.slots[(size_t) i];
-        switch (id)
-        {
-            case PedalId::drive:
-            {
-                const bool ran = pedalSwitches[(size_t) id].run (drive, s.pedalsOn && s.drive.on, ox, m, s.drive, os);
-                measure (pedalPart (id), ox, m, ran);
-                break;
-            }
-            case PedalId::count:
-            default: break;
-        }
+        measure (pedalPart (id), ox, m, runPedal (id, ox, m, s, os));
     }
-    if (! boardOrder.contains (PedalId::drive)) setGlow (Part::drive, 0.0f, false);
+    for (int i = 0; i < (int) PedalId::count; ++i)
+        if (! boardOrder.contains ((PedalId) i)) setGlow (pedalPart ((PedalId) i), 0.0f, false);
 
     const bool ampRan = ampSwitch.run (amp, s.amp.power, ox, m, s.amp, os);
     measure (Part::amp, ox, m, ampRan);
@@ -251,7 +284,7 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
         cabSwitch.snap (s.cab.plays());
         eqSwitch.snap (s.eq.on);
         doublerSwitch.snap (s.doubler.on);
-        pedalSwitches[(size_t) PedalId::drive].snap (s.pedalsOn && s.drive.on);
+        for (int i = 0; i < (int) PedalId::count; ++i) pedalSwitches[(size_t) i].snap (pedalOn ((PedalId) i, s));
         rackSwitches[(size_t) RackId::comp].snap (s.rackOn && s.comp.on);
         rackSwitches[(size_t) RackId::delay].snap (s.rackOn && s.delay.on);
         rackSwitches[(size_t) RackId::reverb].snap (s.rackOn && s.reverb.on);
@@ -274,7 +307,7 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
     if (inputMeter != nullptr) inputMeter->push (x, 2, n);
     if (tuning) tuner.process (x, n, s.refPitch);
 
-    gateSwitch.run (gate, s.gate.on, x, n, s.gate, sc);
+    if (! gateSwitch.run (gate, s.gate.on, x, n, s.gate, sc)) gate.watch (x, n);
     runOversampled (x, n, s);
 
     float* sends[2] { send[0], send[1] };

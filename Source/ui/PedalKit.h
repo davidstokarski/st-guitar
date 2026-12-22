@@ -115,10 +115,14 @@ public:
 
     Kind getKind() const noexcept { return kind; }
     juce::Rectangle<float> getArtArea() const noexcept { return artArea; }
+    /** Another place than it was made with (before the hardware's finish()). */
+    void setArtArea (juce::Rectangle<float> a) noexcept { artArea = a; }
     /** The plain value (for tests and the views). */
     float getValue01() const noexcept { return normValue; }
     /** Shows the value in place of the caption (its baseline, art units) while the control is touched. */
     void showValueAt (juce::Point<float> artBaseline, float size, float coverWidth = 0.0f);
+    /** It draws its value itself. */
+    void hideValue() noexcept { showsValue = false; }
     /** Draw again with a new mapping (the hardware was built for another scale). */
     void place();
     void rebuild();
@@ -135,7 +139,7 @@ public:
 private:
     Hardware& owner;
     const Kind kind;
-    const juce::Rectangle<float> artArea;
+    juce::Rectangle<float> artArea;
     art::LineArt art;
     bool dragging = false, showsValue = false;
     juce::Point<float> valueAt;

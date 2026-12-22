@@ -40,6 +40,10 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
 
+    /** A click without a drag (the gate's opens its panel): a small arrow beside the label says that there is more. */
+    std::function<void()> onExpand;
+    void setExpanded (bool e) { expanded.setTarget (e ? 1.0f : 0.0f); }
+
     /** The bar itself, in local coordinates. */
     juce::Rectangle<float> barArea() const;
     static constexpr float barHeight = 24.75f, barRadius = 7.5625f, labelToBar = 8.25f;
@@ -53,7 +57,7 @@ private:
     bool dragging = false;
     float position = 0.0f;
     juce::Point<float> last;
-    st::Animated lit;
+    st::Animated lit, expanded;
     juce::Point<float> origin() const { return { x0 - (float) getX(), baseline - (float) getY() }; }
     void valueChanged() override { repaint(); }
 };

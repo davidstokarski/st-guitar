@@ -72,7 +72,8 @@ void AddPlace::mouseUp (const juce::MouseEvent& e)
 PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
     : ViewBase (p, v, View::pedals), addPlace ("Add pedal", "Add a pedal to the board", false)
 {
-    buildBoard();
+    buildBoard (boards[0], boardW);
+    buildBoard (boards[1], longBoardW);
     for (int i = 0; i < numPedals; ++i)
     {
         const auto id = (PedalId) i;
@@ -92,15 +93,14 @@ PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
 
 PedalsView::~PedalsView() = default;
 
-void PedalsView::buildBoard()
+void PedalsView::buildBoard (art::LineArt& a, float bw)
 {
     // the board: a surface the pedals stand on, its front edge showing, a dark shadow under it; grey lines only
-    auto& a = board;
     a.clear();
     a.setColour (style::grey());
-    const float bx = boardX, bw = boardW, by = boardY, bh = boardH, bz = boardZ;
+    const float bx = rowCentre - 0.5f * bw, by = boardY, bh = boardH, bz = boardZ;
     juce::Path shade;
-    shade.addEllipse (800.0f - 640.0f, by + bh + bz + 10.0f - 22.0f, 1280.0f, 44.0f);
+    shade.addEllipse (bx, by + bh + bz + 10.0f - 22.0f, bw, 44.0f);
     a.shadow (shade, style::shadow().withAlpha (0.35f), 30.0f);
     constexpr float pi = juce::MathConstants<float>::pi;
     auto side = [&] (bool closed)
@@ -130,29 +130,47 @@ void PedalsView::buildBoard()
 }
 
 //==============================================================================
+PedalsView::Row PedalsView::rowFor (const BoardOrder& o) noexcept
+{
+    Row r;
+    for (int i = 0; i < o.size; ++i) r.pedals += PedalUnit::widthOf (o.slots[(size_t) i]);
+    const bool more = o.size < numPedals;
+    const float gaps = (float) juce::jmax (0, more ? o.size : o.size - 1);
+    r.gap = widestGap;
+    // what doesn't fit any more: first the place gets slimmer, then the pedals move closer
+    r.place = more ? juce::jlimit (slimPlace, widestPlace, longestRow - r.pedals - gaps * r.gap) : 0.0f;
+    if (gaps > 0.0f) r.gap = juce::jlimit (12.0f, widestGap, (longestRow - r.pedals - r.place) / gaps);
+    r.width = r.pedals + gaps * r.gap + r.place;
+    r.left = rowCentre - 0.5f * r.width;
+    return r;
+}
+
 std::array<float, (size_t) PedalsView::numPedals> PedalsView::lefts (const BoardOrder& o) const
 {
     std::array<float, (size_t) numPedals> x = lastLeft;
-    const float row = (float) o.size * (PedalUnit::width + gap) + placeW;
-    float left = rowCentre - row * 0.5f;
+    const auto row = rowFor (o);
+    float left = row.left;
     for (int i = 0; i < o.size; ++i)
     {
-        x[(size_t) o.slots[(size_t) i]] = left;
-        left += PedalUnit::width + gap;
+        const auto id = o.slots[(size_t) i];
+        x[(size_t) id] = left;
+        left += PedalUnit::widthOf (id) + row.gap;
     }
     return x;
 }
 
-float PedalsView::placeLeft (const BoardOrder& o) const
+juce::Range<float> PedalsView::placeFor (const BoardOrder& o) const
 {
-    const float row = (float) o.size * (PedalUnit::width + gap) + placeW;
-    return rowCentre - row * 0.5f + (float) o.size * (PedalUnit::width + gap);
+    const auto row = rowFor (o);
+    const float right = row.left + row.width;
+    return { right - row.place, right };
 }
 
 void PedalsView::arrange (const BoardOrder& o, bool animate)
 {
     const auto before = lefts (order), after = lefts (o);
-    const float placeBefore = placeLeft (order) + placeGlide.current;
+    const auto placeWas = placeFor (order), placeNow = placeFor (o);
+    const float placeBefore = placeWas.getStart() + placeGlide.current;
     for (int i = 0; i < numPedals; ++i)
     {
         const auto id = (PedalId) i;
@@ -165,8 +183,15 @@ void PedalsView::arrange (const BoardOrder& o, bool animate)
         pedals[(size_t) i]->setInterceptsMouseClicks (is, is);
     }
     order = o;
-    if (animate) { placeGlide.current = placeBefore - placeLeft (o); placeGlide.setTarget (0.0f); }
-    else placeGlide.snap (0.0f);
+    placeWidth.setTarget (placeNow.getLength());
+    longer.setTarget (rowFor (o).width > boardW - 24.0f ? 1.0f : 0.0f);
+    if (animate) { placeGlide.current = placeBefore - placeNow.getStart(); placeGlide.setTarget (0.0f); }
+    else
+    {
+        placeGlide.snap (0.0f);
+        placeWidth.snap (placeWidth.target);
+        longer.snap (longer.target);
+    }
     layoutPedals();
 }
 
@@ -187,9 +212,12 @@ void PedalsView::layoutPedals()
         const float rise = id == lifted ? 6.0f : 0.0f;
         const auto origin = juce::Point<float> (left, pedalTop - rise).transformedBy (fromMockup()) - pedal.originInLocal();
         pedal.setTopLeftPosition (juce::roundToInt (origin.x), juce::roundToInt (origin.y));
-        shadow.follow (pedal, { 0.0f, 0.0f, PedalUnit::width, PedalUnit::height + PedalUnit::front }, id == lifted);
+        shadow.follow (pedal, { 0.0f, 0.0f, pedal.getArtWidth(), PedalUnit::height + PedalUnit::front }, id == lifted);
     }
-    addPlace.place ({ placeLeft (order) + placeGlide.current, pedalTop + placeDrop, placeW, placeH }, fromMockup());
+    // the place goes once every pedal is on the board
+    addPlace.setVisible (placeWidth.current > 60.0f);
+    addPlace.setAlpha (juce::jlimit (0.0f, 1.0f, (placeWidth.current - 60.0f) / (slimPlace - 60.0f)));
+    addPlace.place ({ placeFor (order).getStart() + placeGlide.current, pedalTop + placeDrop, juce::jmax (60.0f, placeWidth.current), placeH }, fromMockup());
 }
 
 void PedalsView::resized() { layoutPedals(); }
@@ -216,7 +244,8 @@ void PedalsView::lift (PedalId id, float x)
 void PedalsView::dragTo (float x)
 {
     if (lifted == PedalId::count) return;
-    liftX = juce::jlimit (boardX - 40.0f, boardX + boardW - PedalUnit::width + 40.0f, x / u - liftGrab);
+    const float half = 0.5f * (longer.target > 0.5f ? longBoardW : boardW) + 40.0f;
+    liftX = juce::jlimit (rowCentre - half, rowCentre + half - PedalUnit::widthOf (lifted), x / u - liftGrab);
     // the place whose spot is nearest to where the pedal is held
     int best = order.placeOf (lifted);
     float nearest = 1.0e9f;
@@ -279,9 +308,11 @@ juce::PopupMenu PedalsView::addMenu()
     juce::PopupMenu m;
     juce::Component::SafePointer<PedalsView> safe (this);
     const auto now = proc.getBoard();
-    for (int i = 0; i < numPedals; ++i)
-        if (const auto id = (PedalId) i; ! now.contains (id))
-            m.addItem (pedalName (id), [safe, id] { if (safe != nullptr) safe->add (id); });
+    // in the order they belong in the signal
+    for (int rank = 0; rank < numPedals; ++rank)
+        for (int i = 0; i < numPedals; ++i)
+            if (const auto id = (PedalId) i; pedalRank (id) == rank && ! now.contains (id))
+                m.addItem (juce::String (pedalName (id)) + ": " + pedalPurpose (id), [safe, id] { if (safe != nullptr) safe->add (id); });
     if (m.getNumItems() == 0) m.addItem ("Every pedal is on the board", false, false, [] {});
     return m;
 }
@@ -298,7 +329,7 @@ void PedalsView::add (PedalId id)
 {
     auto o = proc.getBoard();
     if (o.contains (id)) return;
-    o.add (id);
+    addWhereItBelongs (o, id);
     lastLeft[(size_t) id] = lefts (o)[(size_t) id];
     proc.setBoard (o, "Add " + juce::String (pedalName (id)));
 }
@@ -325,6 +356,13 @@ void PedalsView::tick (double dt)
     for (auto& g : glide)
         if (! juce::exactlyEqual (g.current, g.target)) { g.tick (dt, 14.0f); if (std::abs (g.current) < 0.2f) g.snap (0.0f); moves = true; }
     if (! juce::exactlyEqual (placeGlide.current, placeGlide.target)) { placeGlide.tick (dt, 14.0f); if (std::abs (placeGlide.current) < 0.2f) placeGlide.snap (0.0f); moves = true; }
+    if (! juce::exactlyEqual (placeWidth.current, placeWidth.target)) { placeWidth.tick (dt, 14.0f); if (std::abs (placeWidth.current - placeWidth.target) < 0.2f) placeWidth.snap (placeWidth.target); moves = true; }
+    if (! juce::exactlyEqual (longer.current, longer.target))
+    {
+        longer.tick (dt, 12.0f);
+        if (std::abs (longer.current - longer.target) < 0.004f) longer.snap (longer.target);
+        repaint();
+    }
     if (moves) layoutPedals();
     for (auto& p : pedals)
         if (p->isVisible()) p->tick (dt);
@@ -334,7 +372,8 @@ void PedalsView::tick (double dt)
 
 void PedalsView::paint (juce::Graphics& g)
 {
-    board.paint (g, 0.0f);
+    if (longer.current < 1.0f) boards[0].paint (g, 0.0f, 1.0f - longer.current);
+    if (longer.current > 0.0f) boards[1].paint (g, 0.0f, longer.current);
     const auto at = juce::Point<float> (rowCentre, hintY).transformedBy (fromMockup());
     g.setColour (style::textFaint());
     art::drawText (g, "Drag a pedal to change the order. Click its footswitch to turn it on or off.", at.x, at.y,

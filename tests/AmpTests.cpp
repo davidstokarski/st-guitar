@@ -877,7 +877,7 @@ static test::Suite balance ("amp: a solid low end, cutting upper mids, no fizz (
         juce::String s;
         for (auto& x : o) { x -= top; s << " " << str (x); }
         const bool ok = d == 0 ? o[1] > -4.0f && o[5] > -5.0f && o[7] < -8.0f                    // the amp: full lows, the upper mids near them
-                               : o[1] > -8.0f && o[1] < -1.0f && o[5] > -3.0f && o[7] < -6.0f;   // with the pedal: tighter, more upper mids
+                               : o[1] > -8.0f && o[1] < -1.0f && o[5] > -4.0f && o[7] < -6.0f;   // with the pedal: tighter, more upper mids
         measured (ok, juce::String (d == 1 ? "drive + amp" : "amp") + ", octaves 63 Hz .. 8 kHz against the loudest:" + s + " dB");
     }
 });

@@ -3,9 +3,10 @@
 A guitar amp in one window: pedals on a board, the amp head, its cab with two microphones, an EQ and a rack of effects.
 Part of the ST family, built on [st-shell](https://github.com/davidstokarski/st-shell) (branch `claude/silk-redesign`).
 
-First version: the Drive pedal, the Tight amp, the 4x12 Modern cab (or an impulse-response file per side) with five
-microphones and a room, the EQ, a compressor, delay and reverb, and the global Input, Gate, Doubler and Output, tuner and
-oversampling. What it is and how it is built: [docs/SPEC.md](docs/SPEC.md); the part interfaces: [docs/FOUNDATION.md](docs/FOUNDATION.md).
+First version: six pedals (Drive, Growl, Chug, Transpose, Thicken, Bend), the Tight amp, the 4x12 Modern cab (or an
+impulse-response file per side) with five microphones and a room, the EQ, a compressor, delay and reverb, and the global
+Input, Gate, Doubler and Output, tuner and oversampling. What it is and how it is built: [docs/SPEC.md](docs/SPEC.md); the
+part interfaces: [docs/FOUNDATION.md](docs/FOUNDATION.md).
 
 ## Build, test, install (macOS, Apple silicon)
 

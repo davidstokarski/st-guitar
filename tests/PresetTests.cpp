@@ -20,7 +20,9 @@ static test::Suite load ("presets: the factory presets load", []
         p->setImpulseResponse (0, "Left over", 48000.0, std::vector<float> (64, 0.1f));
         test::check (p->presets.loadPreset (i), "loads " + name);
         test::check (p->presets.getCurrentName() == name, "is called " + name);
-        test::check (p->getRack().size == 3 && p->getBoard().contains (PedalId::drive), name + ": board " + toText (p->getBoard()) + ", rack " + toText (p->getRack()));
+        test::check (p->getRack().size == 3 && (name == "Growl Wall" ? p->getBoard().contains (PedalId::growl) : p->getBoard().contains (PedalId::drive)), name + ": board " + toText (p->getBoard()) + ", rack " + toText (p->getRack()));
+        for (int k = 0; k < p->getBoard().size; ++k)
+            test::check (k == 0 || pedalRank (p->getBoard().slots[(size_t) k - 1]) < pedalRank (p->getBoard().slots[(size_t) k]), name + ": its pedals stand where they belong");
         test::check (! p->hasImpulseResponse (0), name + " leaves no impulse response behind");
         test::check (juce::roundToInt (test::get (*p, ids::oversampling)) == 2, name + " keeps the oversampling");
         test::runGuitar (*p, 20);

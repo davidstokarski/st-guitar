@@ -14,10 +14,16 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
 {
     auto b = [&s] (Ref& r, const juce::String& id) { r.bind (s, id); };
     b (inGain, ids::inputGain);     b (gateOn, ids::gateOn);          b (gateThr, ids::gateThreshold);
+    b (gateStr, ids::gateStrength); b (gateRel, ids::gateRelease);    b (gateListen, ids::gateListen);
     b (dblOn, ids::doublerOn);      b (dblTime, ids::doublerTime);    b (outGain, ids::outputGain);
     b (os, ids::oversampling);      b (bypass, ids::bypass);
     b (pedalsOn, ids::pedalsOn);    b (cabOn, ids::cabOn);            b (rackOn, ids::rackOn);
     b (drvOn, ids::driveOn);        b (drvDrive, ids::driveDrive);    b (drvTone, ids::driveTone);       b (drvLevel, ids::driveLevel);
+    b (grlOn, ids::growlOn);        b (grlAmount, ids::growlAmount);  b (grlLevel, ids::growlLevel);
+    b (chgOn, ids::chugOn);         b (chgAmount, ids::chugAmount);   b (chgFreq, ids::chugFreq);
+    b (trnOn, ids::transposeOn);    b (trnSemi, ids::transposeSemitones);
+    b (thkOn, ids::thickenOn);      b (thkAmount, ids::thickenAmount); b (thkCut, ids::thickenCut);
+    b (bndOn, ids::bendOn);         b (bndRange, ids::bendRange);     b (bndPos, ids::bendPosition);
     b (ampModel, ids::ampModel);    b (ampPower, ids::ampPower);      b (ampStandby, ids::ampStandby);   b (ampInput, ids::ampInput);
     b (ampGain, ids::ampGain);      b (ampBright, ids::ampBright);    b (ampCrunch, ids::ampCrunch);     b (ampLow, ids::ampLow);
     b (ampMid, ids::ampMid);        b (ampHigh, ids::ampHigh);        b (ampPresence, ids::ampPresence); b (ampResonance, ids::ampResonance);
@@ -244,9 +250,16 @@ void StGuitarProcessor::valueTreeRedirected (juce::ValueTree&)
 }
 
 //==============================================================================
+void StGuitarProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    uiState.setProperty (gateProfile, engine.gate.getProfile(), nullptr);
+    ProcessorBase::getStateInformation (dest);
+}
+
 void StGuitarProcessor::setStateInformation (const void* data, int size)
 {
     ProcessorBase::setStateInformation (data, size);
+    if (const auto profile = uiState.getProperty (gateProfile).toString(); profile.isNotEmpty()) engine.gate.setProfile (profile);
     // a host may restore a session and bounce right away, so nothing of this waits for the message loop
     repairParameters();
     syncChain();
@@ -351,11 +364,29 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
 
     s.gate.on = refs.gateOn.getBool();
     s.gate.thresholdDb = refs.gateThr.get();
+    s.gate.strength = pct (refs.gateStr);
+    s.gate.releaseMs = refs.gateRel.get();
+    s.gate.listen = refs.gateListen.getBool();
 
     s.drive.on = refs.drvOn.getBool();
     s.drive.drive = refs.drvDrive.get();
     s.drive.tone = refs.drvTone.get();
     s.drive.level = refs.drvLevel.get();
+
+    s.growl.on = refs.grlOn.getBool();
+    s.growl.amount = refs.grlAmount.get();
+    s.growl.level = refs.grlLevel.get();
+    s.chug.on = refs.chgOn.getBool();
+    s.chug.amount = refs.chgAmount.get();
+    s.chug.frequency = refs.chgFreq.get();
+    s.transpose.on = refs.trnOn.getBool();
+    s.transpose.semitones = refs.trnSemi.get();
+    s.thicken.on = refs.thkOn.getBool();
+    s.thicken.amount = refs.thkAmount.get();
+    s.thicken.highCut = refs.thkCut.get();
+    s.bend.on = refs.bndOn.getBool();
+    s.bend.range = refs.bndRange.get();
+    s.bend.position = pct (refs.bndPos);
 
     s.amp.model = pick<AmpModel> (refs.ampModel, (int) AmpModel::count);
     s.amp.power = refs.ampPower.getBool();

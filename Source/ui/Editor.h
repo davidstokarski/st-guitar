@@ -6,6 +6,7 @@
 #include "EqView.h"
 #include "EffectsView.h"
 #include "TunerView.h"
+#include "GatePanel.h"
 
 /** ST Guitar's window (1100 x 700, scaled by the shell): the shell's header, the bar with the notch, the chosen view (an eased
     cross-fade when it changes), the footer. One FrameClock drives everything: the bar, the notch and the shown views tick
@@ -22,8 +23,11 @@ public:
     stg::ViewState& getViewState() noexcept { return view; }
     stg::Bar& getBar() noexcept { return bar; }
     stg::Footer& getFooter() noexcept { return footer; }
+    stg::GatePanel& getGatePanel() noexcept { return gatePanel; }
     stg::ViewBase& getViewComponent (stg::View v) noexcept { return *views[(size_t) v]; }
     using st::EditorBase::getContent;
+    /** A click on a component of the window: one on what lies behind the gate's panel closes it. */
+    void clickedSomewhere (juce::Component&);
 
     /** Tests and recordings: stops the display clock; frames are then advanced with stepFrame (deterministic). */
     void driveFramesManually() { clock.reset(); }
@@ -51,6 +55,14 @@ private:
     } veil;
     std::array<st::Animated, stg::kNumViews> off;          // per view: its section is off (1) or plays (0)
     stg::TunerView tuner;                   // the footer's Tuner opens it
+    stg::GatePanel gatePanel;               // a click on the bar's Gate opens it
+    /** Closes the gate's panel at a click on anything behind it (which still does what it does). */
+    struct Outside : public juce::MouseListener
+    {
+        explicit Outside (StGuitarEditor& e) : editor (e) {}
+        void mouseDown (const juce::MouseEvent& e) override { if (e.eventComponent != nullptr) editor.clickedSomewhere (*e.eventComponent); }
+        StGuitarEditor& editor;
+    } outside { *this };
     st::Animated dim;
     std::unique_ptr<st::FrameClock> clock;
     std::unique_ptr<st::MultiView> multiView;

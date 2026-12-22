@@ -6,5 +6,6 @@ namespace stg
 /** Heavy Rhythm (the approved pictures) first, then five more of our own. The board and the rack of a preset go in its
     CHAIN child (see PluginProcessor.h); presets without one play the default board and rack. */
 void registerFactoryPresets (st::PresetManager&);
-inline const juce::StringArray factoryPresetNames { "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Ribbon Edge" };
+inline const juce::StringArray factoryPresetNames { "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Ribbon Edge",
+                                                   "Low Tuned", "Growl Wall", "Octave Below", "Treadle Lead" };
 }

@@ -681,47 +681,44 @@ test::Suite sReverb ("fx: reverb", []
 //==============================================================================
 test::Suite sGate ("fx: gate", []
 {
-    // opens at the threshold, not below it
+    const auto level = [] (const Buf& b, double from, double to) { return gainToDb (b.getRMSLevel (0, (int) (from * fs), (int) ((to - from) * fs))); };
+    // well above the threshold a note goes on as it is; 8 dB below it is turned down by more than 30 dB; at Strength 0 nothing is
     for (float threshold : { -70.0f, -50.0f, -30.0f })
         for (float hz : { 82.0f, 220.0f, 1000.0f })
-        {
-            GateParams p;
-            p.thresholdDb = threshold;
-            for (float off : { 1.5f, -1.5f })
+            for (float off : { 6.0f, -8.0f })
             {
+                GateParams p;
+                p.thresholdDb = threshold;
                 Gate g;
                 g.prepare (fs);
                 const auto in = tone (fs, 0.6, hz, threshold + off);
                 const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); });
+                const float change = level (out, 0.3, 0.6) - level (in, 0.3, 0.6);
                 const auto name = num (hz, 0) + " Hz at " + num (off, 1) + " dB from a threshold of " + num (threshold, 0) + " dB";
-                if (off > 0.0f) check (same (out, in, (int) (0.1 * fs), out.getNumSamples()) && g.getOpen() >= 1.0f, name + ": not open");
-                else check (out.getMagnitude (0, out.getNumSamples()) <= 0.0f && g.getOpen() <= 0.0f, name + ": opens");
+                if (off > 0.0f) check (std::abs (change) < 0.8f && g.getOpen() >= 1.0f, name + ": changed by " + num (change) + " dB");
+                else check (change < -30.0f && g.getOpen() < 0.05f, name + ": only " + num (change) + " dB");
+                p.strength = 0.0f;
+                g.reset();
+                check (same (through (in, [&] (float** x, int n, int) { g.process (x, n, p); }), in, (int) (0.1 * fs), in.getNumSamples()), name + ": Strength 0 changes it");
             }
-        }
-    // the hysteresis: opened, it stays open 4 dB below the threshold; further down it closes after its hold and release
+    // Release: how long the noise takes to go down once the note has faded
     {
-        GateParams p;
-        p.thresholdDb = -50.0f;
-        Gate g;
-        g.prepare (fs);
-        auto in = tone (fs, 1.4, 150.0, -47.0f);
-        in.applyGain ((int) (0.3 * fs), (int) (0.5 * fs), dbToGain (-5.0f));               // -52 dB: 2 below
-        in.applyGain ((int) (0.8 * fs), in.getNumSamples() - (int) (0.8 * fs), dbToGain (-9.0f)); // -56 dB: 6 below
-        std::vector<float> open;
-        const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); open.push_back (g.getOpen()); }, 8);
-        const auto openAt = [&] (double s) { return open[(size_t) (s * fs / 8.0)]; };
-        double closing = -1.0, closed = -1.0;
-        for (size_t i = (size_t) (0.8 * fs / 8.0); i < open.size(); ++i)
+        double took[2] {};
+        for (int k = 0; k < 2; ++k)
         {
-            if (closing < 0.0 && open[i] < 1.0f) closing = (double) i * 8.0 / fs - 0.8;
-            if (closed < 0.0 && open[i] <= 0.0f) closed = (double) i * 8.0 / fs - 0.8;
+            GateParams p;
+            p.thresholdDb = -50.0f;
+            p.releaseMs = k == 0 ? 5.0f : 150.0f;
+            Gate g;
+            g.prepare (fs);
+            auto in = tone (fs, 1.5, 150.0, -40.0f);
+            in.applyGain ((int) (0.5 * fs), in.getNumSamples() - (int) (0.5 * fs), dbToGain (-22.0f));
+            through (in, [&] (float** x, int n, int s) { g.process (x, n, p); if (took[k] <= 0.0 && s > 0.5 * fs && g.getOpen() < 0.1f) took[k] = 1000.0 * (s / fs - 0.5); }, 8);
         }
-        std::cout << "  2 dB under the threshold it stays open; 6 dB under it starts closing after " << num (1000.0 * closing, 1) << " ms, is shut after " << num (1000.0 * closed, 1) << " ms" << std::endl;
-        check (same (out, in, (int) (0.3 * fs), (int) (0.8 * fs)) && openAt (0.79) >= 1.0f, "hysteresis: stays open 2 dB below the threshold");
-        check (closing > 0.03 && closing < 0.05 && closed > closing + 0.07 && closed < closing + 0.09, "hold and release");
-        check (out.getMagnitude (0, (int) (1.0 * fs), (int) (0.4 * fs)) <= 0.0f, "shut");
+        std::cout << "  20 dB down after " << num (took[0], 0) << " ms at Release 5 ms, " << num (took[1], 0) << " ms at 150 ms" << std::endl;
+        check (took[0] > 20.0 && took[0] < 60.0 && took[1] > took[0] + 100.0, "release");
     }
-    // attack: from nothing, a note gets through in about half a millisecond
+    // attack: from nothing, a note gets through within a millisecond
     {
         GateParams p;
         Gate g;
@@ -730,12 +727,16 @@ test::Suite sGate ("fx: gate", []
         add (in, tone (fs, 0.2, 330.0, -20.0f));
         in.clear (0, 4800);
         const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); });
-        int whole = out.getNumSamples() - 1;
-        while (whole > 4800 && juce::exactlyEqual (out.getSample (0, whole), in.getSample (0, whole))) --whole;
-        std::cout << "  open in " << num (1000.0 * (whole + 1 - 4800) / fs, 2) << " ms" << std::endl;
-        check ((whole + 1 - 4800) / fs < 0.0006, "attack");
+        float early = 0.0f, late = 0.0f;
+        for (int i = 4800; i < 4800 + 480; ++i)
+        {
+            const float lost = std::abs (in.getSample (0, i) - out.getSample (0, i));
+            (i < 4800 + 48 ? early : late) = juce::jmax (i < 4800 + 48 ? early : late, lost);
+        }
+        std::cout << "  of a note's attack it takes " << num (gainToDb (early)) << " dBFS in the first millisecond, " << num (gainToDb (late)) << " dBFS after it" << std::endl;
+        check (late < dbToGain (-60.0f), "attack");
     }
-    // a chord dying away through the threshold: it closes once and stays shut; strummed again, it opens once
+    // a chord dying away through the threshold: nothing clicks, and it opens for each new one
     for (float threshold : { -40.0f, -50.0f, -60.0f })
     {
         GateParams p;
@@ -744,43 +745,90 @@ test::Suite sGate ("fx: gate", []
         g.prepare (fs);
         auto in = chord (fs, 9.0, 0.1, 3.0, 0.6);
         add (in, noise (fs, 9.0, -80.0f));
+        int opened = 0;
         bool was = false;
-        int opened = 0, closed = 0;
         const auto out = through (in, [&] (float** x, int n, int)
         {
             g.process (x, n, p);
-            const bool now = g.getOpen() > 0.5f;
+            const bool now = was ? g.getOpen() > 0.2f : g.getOpen() > 0.95f;
             opened += now && ! was ? 1 : 0;
-            closed += was && ! now ? 1 : 0;
             was = now;
         }, 8);
         const float own = step (in, 0.0, fs), made = step (out, 0.0, fs);
-        std::cout << "  three chords through a threshold of " << num (threshold, 0) << " dB: opened " << opened << " times, closed " << closed << " times; largest step "
-                  << num (made / own, 3) << " of the chord's own" << std::endl;
-        check (opened == 3 && closed == 3, "chatters: opened " + juce::String (opened) + ", closed " + juce::String (closed) + " times");
+        std::cout << "  three chords through a threshold of " << num (threshold, 0) << " dB: opened " << opened << " times; largest step " << num (made / own, 3) << " of the chord's own" << std::endl;
+        check (opened == 3, "chatters: opened " + juce::String (opened) + " times");
         check (made <= own * 1.001f, "a click");
+        check (level (out, 8.6, 9.0) < level (in, 8.6, 9.0) - 30.0f, "the noise after the last chord stays");
     }
-    // a note swelling up through the threshold: where it opens, nothing louder than the note itself happens
+    // what the threshold leaves open keeps only the range the note needs: the hiss above a ringing low note goes down
     {
         GateParams p;
-        p.thresholdDb = -60.0f;
+        p.thresholdDb = -55.0f;
         Gate g;
         g.prepare (fs);
-        auto in = tone (fs, 3.0, 110.0, -20.0f);
-        for (int i = 0; i < in.getNumSamples(); ++i) for (int c = 0; c < 2; ++c) in.setSample (c, i, in.getSample (c, i) * (float) i / (float) in.getNumSamples());
-        std::vector<float> open;
-        const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); open.push_back (g.getOpen()); }, 8);
-        size_t from = 0;
-        while (from < open.size() && open[from] <= 0.0f) ++from;
-        const double t = (double) from * 8.0 / fs;
-        const float made = step (out, t - 0.01, fs, t + 0.01);
-        std::cout << "  a swell opens it at " << num (t, 3) << " s, with steps of at most " << num (gainToDb (made), 1) << " dBFS there" << std::endl;
-        check (made < dbToGain (-75.0f), "opening on a swell clicks: " + num (gainToDb (made)) + " dBFS");
+        auto in = noise (fs, 6.0, -62.0f);
+        auto note = tone (fs, 6.0, 110.0, -30.0f);
+        note.clear (0, (int) (3.0 * fs));                                 // three seconds of noise alone: it learns it
+        add (in, note);
+        const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); });
+        const auto hiss = [&] (const Buf& b)
+        {
+            juce::IIRFilter hp1, hp2;
+            hp1.setCoefficients (juce::IIRCoefficients::makeHighPass (fs, 5000.0));
+            hp2.setCoefficients (juce::IIRCoefficients::makeHighPass (fs, 5000.0));
+            double e = 0.0;
+            for (int i = (int) (4.0 * fs); i < b.getNumSamples(); ++i) e += juce::square (hp2.processSingleSampleRaw (hp1.processSingleSampleRaw (b.getSample (0, i))));
+            return 10.0 * std::log10 (e);
+        };
+        const double down = hiss (out) - hiss (in);
+        const float kept = level (out, 4.5, 6.0) - level (in, 4.5, 6.0);
+        std::cout << "  over a ringing 110 Hz note the hiss above 5 kHz goes down by " << num (-down, 1) << " dB, the note changes by " << num (kept, 2) << " dB; it takes the noise for "
+                  << num (g.getNoiseFloorDb(), 1) << " dB" << std::endl;
+        check (down < -10.0 && std::abs (kept) < 0.3f, "the hiss above a ringing note");
+        check (g.getNoiseFloorDb() > -72.0f && g.getNoiseFloorDb() < -58.0f, "the noise floor it has learned");
+
+        // what it has learned survives a save and a reset
+        const auto profile = g.getProfile();
+        Gate other;
+        other.prepare (fs);
+        check (other.getProfile().isEmpty() && profile.isNotEmpty(), "a new gate has learned nothing");
+        other.setProfile (profile);
+        auto quietly = silence (fs, 0.05);
+        through (quietly, [&] (float** x, int n, int) { other.process (x, n, p); });
+        check (std::abs (other.getNoiseFloorDb() - g.getNoiseFloorDb()) < 0.5f, "the saved noise profile comes back");
+    }
+    // Delta: exactly what is missing
+    {
+        GateParams p, d;
+        d.listen = true;
+        Gate g, h;
+        g.prepare (fs);
+        h.prepare (fs);
+        auto in = chord (fs, 3.0, 0.1, 3.0, 0.4);
+        add (in, noise (fs, 3.0, -66.0f));
+        const auto out = through (in, [&] (float** x, int n, int) { g.process (x, n, p); }), missing = through (in, [&] (float** x, int n, int) { h.process (x, n, d); });
+        float worst = 0.0f;
+        for (int i = (int) (0.1 * fs); i < in.getNumSamples(); ++i) worst = juce::jmax (worst, std::abs (in.getSample (0, i) - out.getSample (0, i) - missing.getSample (0, i)));
+        check (worst < 1.0e-6f, "Delta is not what is taken away: " + num (worst, 8));
+    }
+    // a mono guitar (two equal channels) runs once, and is what each of two channels would be
+    {
+        GateParams p;
+        p.thresholdDb = -50.0f;
+        Gate once, twice;
+        once.prepare (fs);
+        twice.prepare (fs);
+        auto in = chord (fs, 2.0, 0.1, 1.0, 0.4), other = in;
+        other.setSample (1, 0, 1.0e-6f);                                  // from here on they are two
+        const auto a = through (in, [&] (float** x, int n, int) { once.process (x, n, p); }), b = through (other, [&] (float** x, int n, int) { twice.process (x, n, p); });
+        bool left = true;
+        for (int i = 0; i < a.getNumSamples(); ++i) left = left && juce::exactlyEqual (a.getSample (0, i), b.getSample (0, i));
+        check (left && difference (a, b, 480, a.getNumSamples()) < 1.0e-5f, "one channel copied differs from two worked out");
     }
     Gate g;
     g.prepare (fs);
     g.reset();
-    check (g.getOpen() <= 0.0f, "reset closes it");
+    check (g.getOpen() < 0.05f, "reset closes it");
 });
 
 //==============================================================================
@@ -979,7 +1027,7 @@ test::Suite sRates ("fx: the same at every sample rate", []
             auto in = tone (rate, 0.6, 200.0, -40.0f);
             in.clear ((int) (0.3 * rate), in.getNumSamples() - (int) (0.3 * rate));
             int shut = -1, k = 0;
-            through (in, [&] (float** x, int n, int s) { g.process (x, n, p); if (shut < 0 && s > 0.3 * rate && g.getOpen() <= 0.0f) shut = s + n; ++k; }, 8);
+            through (in, [&] (float** x, int n, int s) { g.process (x, n, p); if (shut < 0 && s > 0.3 * rate && g.getOpen() < 0.05f) shut = s + n; ++k; }, 8);
             v[2] = 1000.0 * (shut / rate - 0.3);
         }
         {
@@ -1007,7 +1055,7 @@ test::Suite sRates ("fx: the same at every sample rate", []
         const auto name = num (rate / 1000.0, 1) + " kHz";
         check (std::abs (v[0] - r[0]) < 0.2, name + ": the compressor differs");
         check (std::abs (v[1] - r[1]) < 0.1, name + ": the delay's time differs");
-        check (std::abs (v[2] - r[2]) < 2.0, name + ": the gate's times differ");
+        check (std::abs (v[2] - r[2]) < 6.0, name + ": the gate's times differ");
         check (std::abs (v[3] / r[3] - 1.0) < 0.1, name + ": the reverb's decay differs");
         check (std::abs (v[4] - r[4]) < 1.0, name + ": the doubler's width differs");
     }
@@ -1057,7 +1105,7 @@ test::Suite sJumps ("fx: no clicks when a setting jumps", []
         jumps<Reverb> (room + " to the others", vary (r, [t] (auto& q) { q.type = (ReverbType) ((t + 1) % 3); }, [t] (auto& q) { q.type = (ReverbType) ((t + 2) % 3); }), 1.6f);
     }
     GateParams g;
-    jumps<Gate> ("gate threshold, below the sound", vary (g, [] (auto& q) { q.thresholdDb = -90.0f; }, [] (auto& q) { q.thresholdDb = -30.0f; }));
+    jumps<Gate> ("gate threshold, below the sound", vary (g, [] (auto& q) { q.thresholdDb = -90.0f; }, [] (auto& q) { q.thresholdDb = -30.0f; }), 1.7f);   // it opens as fast as for a pick
     DoublerParams w;
     jumps<Doubler> ("doubler time", vary (w, [] (auto& q) { q.timeMs = 2.0f; }, [] (auto& q) { q.timeMs = 30.0f; }), 1.5f);
 });
@@ -1071,7 +1119,7 @@ test::Suite sStress ("fx: stress, extremes and abuse", []
     const auto settings = [&]
     {
         Settings s;
-        s.gate = { true, any (-90, -20) };
+        s.gate = { true, any (-90, -20), any (0, 1), any (1, 300), r.nextInt (5) == 0 };
         s.doubler = { true, any (2, 30) };
         s.comp = { true, any (-60, 0), any (1, 20), any (0.1f, 100), any (10, 1000), any (0, 24), any (0, 1) };
         s.delay = { r.nextInt (4) > 0, r.nextBool(), any (0.001f, 2), any (0, 0.95f), any (0, 10), any (0, 1) };

@@ -73,11 +73,40 @@ juce::StringArray getNoteValueNames()
 }
 
 //==============================================================================
-const char* pedalKey (PedalId p)  { static const char* k[] = { "drive" }; return k[juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
-const char* pedalName (PedalId p) { static const char* k[] = { "Drive" }; return k[juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
+namespace
+{
+    struct PedalInfo { const char* key; const char* name; const char* purpose; int rank; };
+    constexpr PedalInfo pedalInfos[] = {
+        { "drive",     "Drive",     "overdrive",                    5 },
+        { "growl",     "Growl",     "low dirt under the guitar",    4 },
+        { "chug",      "Chug",      "tightens the pick attack",     3 },
+        { "transpose", "Transpose", "the whole guitar up or down",  0 },
+        { "thicken",   "Thicken",   "an octave below",              2 },
+        { "bend",      "Bend",      "pitch under your foot",        1 } };
+    static_assert (std::size (pedalInfos) == (size_t) PedalId::count);
+    const PedalInfo& infoOf (PedalId p) noexcept { return pedalInfos[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
+}
+
+const char* pedalKey (PedalId p)      { return infoOf (p).key; }
+const char* pedalName (PedalId p)     { return infoOf (p).name; }
+const char* pedalPurpose (PedalId p)  { return infoOf (p).purpose; }
+int pedalRank (PedalId p) noexcept    { return infoOf (p).rank; }
+
+void addWhereItBelongs (BoardOrder& o, PedalId p) noexcept
+{
+    int place = 0;
+    while (place < o.size && pedalRank (o.slots[(size_t) place]) < pedalRank (p)) ++place;
+    o.add (p, place);
+}
+
 const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", "reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
-juce::String pedalSwitch (PedalId) { return ids::driveOn; }
+juce::String pedalSwitch (PedalId p)
+{
+    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn };
+    return all[juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
+}
+
 juce::String rackSwitch (RackId r)
 {
     const juce::String all[] = { ids::compOn, ids::delayOn, ids::reverbOn };
@@ -121,7 +150,7 @@ float parseNumber (const juce::String& s)
     return s.replace (juce::String::charToString (0x2212), "-").retainCharacters ("-+.0123456789").getFloatValue();
 }
 
-juce::StringArray getSessionParameters() { return { ids::bypass, ids::oversampling }; }
+juce::StringArray getSessionParameters() { return { ids::bypass, ids::oversampling, ids::gateListen }; }
 
 //==============================================================================
 namespace
@@ -327,6 +356,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeFloat (ids::inputGain, "Input", linear (-24.0f, 24.0f, 0.01f), 0.0f, decibels (1)));
         g->addChild (makeBool (ids::gateOn, "Gate", true));
         g->addChild (makeFloat (ids::gateThreshold, "Gate Threshold", linear (-90.0f, -20.0f, 0.1f), -62.0f, decibels (0, false)));
+        g->addChild (percent (ids::gateStrength, "Gate Strength", 100.0f, 100.0f));
+        g->addChild (makeFloat (ids::gateRelease, "Gate Release", logarithmic (1.0f, 300.0f), 15.0f, millis()));
+        g->addChild (makeBool (ids::gateListen, "Gate Listen to Removed", false));
         g->addChild (makeBool (ids::doublerOn, "Doubler", false));
         g->addChild (makeFloat (ids::doublerTime, "Doubler Time", skewed (2.0f, 30.0f, 12.0f, 0.01f), 8.0f, millis()));
         g->addChild (makeFloat (ids::outputGain, "Output", linear (-24.0f, 24.0f, 0.01f), 0.0f, decibels (1)));
@@ -340,6 +372,40 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (tenth (ids::driveDrive, "Drive Amount", 3.8f));
         g->addChild (tenth (ids::driveTone, "Drive Tone", 6.2f));
         g->addChild (tenth (ids::driveLevel, "Drive Level", 7.4f));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("growl", "Growl");
+        g->addChild (makeBool (ids::growlOn, "Growl", true));
+        g->addChild (tenth (ids::growlAmount, "Growl Amount", 3.0f));
+        g->addChild (tenth (ids::growlLevel, "Growl Level", 5.0f));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("chug", "Chug");
+        g->addChild (makeBool (ids::chugOn, "Chug", true));
+        g->addChild (tenth (ids::chugAmount, "Chug Amount", 5.0f));
+        g->addChild (makeFloat (ids::chugFreq, "Chug Frequency", logarithmic (20.0f, 2500.0f), 250.0f, hzAttributes()));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("transpose", "Transpose");
+        g->addChild (makeBool (ids::transposeOn, "Transpose", true));
+        g->addChild (makeFloat (ids::transposeSemitones, "Transpose Semitones", linear (-24.0f, 24.0f, 1.0f), 0.0f, whole ("st")));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("thicken", "Thicken");
+        g->addChild (makeBool (ids::thickenOn, "Thicken", true));
+        g->addChild (tenth (ids::thickenAmount, "Thicken Amount", 5.0f));
+        g->addChild (makeFloat (ids::thickenCut, "Thicken High Cut", logarithmic (20.0f, 20000.0f), 200.0f, hzAttributes()));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("bend", "Bend");
+        g->addChild (makeBool (ids::bendOn, "Bend", true));
+        g->addChild (makeFloat (ids::bendRange, "Bend Range", linear (-24.0f, 24.0f, 1.0f), 12.0f, whole ("st")));
+        g->addChild (makeFloat (ids::bendPosition, "Bend Position", linear (0.0f, 100.0f, 0.01f), 0.0f, percentAttributes (false)));
         layout.add (std::move (g));
     }
     {

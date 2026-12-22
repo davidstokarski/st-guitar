@@ -7,13 +7,13 @@ namespace stg
 
 /*  Tight, stage by stage, in volts:
 
-      in -> High / Low (-6 dB) -> V1 -> tight coupling (100 Hz) -> Bright -> Gain
-         -> V2 -> V3, the cold one: 39k under its cathode leave it almost shut, so it cuts one half of the wave off early and
+      in -> High / Low (-6 dB) -> V1 -> tight coupling (150 Hz) -> Bright -> Gain
+         -> V2 -> V3, the cold one: 33k under its cathode leave it almost shut, so it cuts one half of the wave off early and
                   lets the other through
          -> V4                                                        (Crunch: V3 and V4 left out)
-         -> a loss of 22 dB -> V5 -> the passive bass / mid / treble stack -> Master
+         -> a loss of 23 dB -> V5 -> the passive bass / mid / treble stack -> Master
          -> the power amp's loop: (in - feedback) -> phase splitter and four tubes in push-pull, idling cold
-                                  -> the cab's impedance: its resonance near 100 Hz, the voice coils' rise from 1.5 kHz
+                                  -> the cab's impedance: its resonance near 100 Hz, the voice coils' rise from 2 kHz
                                   -> the plates' own limit -> the transformer's leakage -> out
                                   -> back through Presence (less feedback in the highs) and Resonance (less in the lows)
          -> transformer -> out
@@ -28,26 +28,28 @@ namespace
     constexpr int kBlock = 8;                          // knobs ease and coefficients follow per block of this many samples
 
     constexpr double kPreGainFloor = 3.0e-4;           // what the pre-gain pot passes at 0 (-70 dB: Gain 0 plays clean)
-    constexpr double kPreGainTaper = 4.5;              // Gain 2 is about clean, 5 crunch, 7 and up high gain
+    constexpr double kPreGainTaper = 4.9;              // Gain 2 is about clean, 5 crunch, 7 and up high gain
     constexpr double kBrightHz = 3800.0;               // the bright cap's shelf is full above this
 
     /** What stands in front of each stage: the share of the last plate's voltage that gets through, the coupling cap's
         corner, the low-pass its grid makes with the resistance in front of it. */
     struct Coupling { double share, lowHz, highHz; };
     constexpr std::array<Coupling, 5> kCouplings { { { 1.0, 7.0, 12000.0 },
-                                                     { 0.68, 30.0, 6000.0 },
-                                                     { 0.48, 30.0, 10000.0 },
-                                                     { 0.32, 30.0, 6000.0 },
-                                                     { 0.08, 20.0, 7000.0 } } };
+                                                     { 0.68, 26.0, 5000.0 },
+                                                     { 0.48, 25.0, 10800.0 },
+                                                     { 0.66, 40.0, 4900.0 },
+                                                     { 0.068, 17.0, 5000.0 } } };
 
-    constexpr double kMasterMax = 0.036;                // what Master 10 passes on of the stack's volts, in the power amp's units
+    constexpr double kMasterMax = 0.038;               // what Master 10 passes on of the stack's volts, in the power amp's units
     constexpr double kPlateHz = 9000.0, kSplitterHz = 7000.0;                   // the last plate with its cap; Master's pot into the splitter
-    constexpr double kFeedback = 1.7;                  // of the output comes back into the loop
-    constexpr double kConeHz = 105.0, kConeQ = 1.6, kConePeak = 2.6;           // the cab's impedance around its resonance: 1 + this
-    constexpr double kCoilHz = 1600.0, kCoilRise = 2.4;                        // and where the voice coils' inductance takes over
-    constexpr double kLeakageHz = 9000.0;
-    constexpr double kSag = 0.12;                      // the headroom at full output: 1 / (1 + kSag)
-    constexpr double kOutput = 0.5;                    // the transformer's output into the cab
+    constexpr double kFeedback = 2.1;                  // of the output comes back into the loop. Times the coils' rise and the
+                                                       // leakage's corner it has to stay under about 37 kHz, or the loop
+                                                       // whistles at Presence 0
+    constexpr double kConeHz = 102.0, kConeQ = 1.0, kConePeak = 3.0;           // the cab's impedance around its resonance: 1 + this
+    constexpr double kCoilHz = 1950.0, kCoilRise = 2.7;                        // and where the voice coils' inductance takes over
+    constexpr double kLeakageHz = 6000.0;
+    constexpr double kSag = 0.15;                      // the headroom at full output: 1 / (1 + kSag)
+    constexpr double kOutput = 0.55;                   // the transformer's output into the cab
 
     double pregain (double gain) noexcept
     {
@@ -64,15 +66,15 @@ struct Amp::Tubes
     {
         //              supply  plate    load     cathode bypass    source   coupling leak    divider
         stages[0].make ({ 320.0, 100.0e3, 700.0e3, 2.2e3,  1.0e-6,   68.0e3,  22.0e-9, 1.0e6,  1.0 });
-        stages[1].make ({ 320.0, 100.0e3, 900.0e3, 1.8e3,  0.68e-6,  220.0e3, 4.7e-9,  1.47e6, 0.68 });
-        stages[2].make ({ 320.0, 100.0e3, 700.0e3, 39.0e3, 0.0,      235.0e3, 22.0e-9, 940.0e3, 0.48 });
-        stages[3].make ({ 320.0, 100.0e3, 500.0e3, 1.8e3,  0.68e-6,  330.0e3, 22.0e-9, 1.4e6,  0.32 });
-        stages[4].make ({ 320.0, 100.0e3, 150.0e3, 1.8e3,  1.0e-6,   33.0e3,  22.0e-9, 500.0e3, 0.08 });
+        stages[1].make ({ 320.0, 100.0e3, 900.0e3, 1.8e3,  0.18e-6,  220.0e3, 4.7e-9,  1.47e6, 0.68 });
+        stages[2].make ({ 320.0, 100.0e3, 700.0e3, 33.0e3, 0.0,      235.0e3, 22.0e-9, 940.0e3, 0.48 });
+        stages[3].make ({ 320.0, 100.0e3, 500.0e3, 1.8e3,  0.39e-6,  330.0e3, 22.0e-9, 1.4e6,  0.66 });
+        stages[4].make ({ 320.0, 100.0e3, 150.0e3, 1.8e3,  2.7e-6,   33.0e3,  22.0e-9, 500.0e3, 0.068 });
 
         // two pairs of power tubes, each drawing current for its half and, idling cold, only a little around the middle
         auto pair = [] (double v)
         {
-            constexpr double idle = 0.09, soft = 0.05;
+            constexpr double idle = 0.066, soft = 0.05;
             const double z = (v + idle) / soft;
             return std::pow (z > 30.0 ? v + idle : soft * std::log1p (std::exp (z)), 1.35);
         };
@@ -106,7 +108,7 @@ const Amp::Tubes& Amp::sharedTubes()
 
 circuit::ToneStack::Analog Amp::toneStack (float lowKnob, float midKnob, float highKnob) noexcept
 {
-    return circuit::ToneStack::analog (circuit::audioTaper (highKnob / 10.0, 2.5), midKnob / 10.0, circuit::audioTaper (lowKnob / 10.0, 3.6));
+    return circuit::ToneStack::analog (circuit::audioTaper (highKnob / 10.0), midKnob / 10.0, circuit::audioTaper (lowKnob / 10.0));
 }
 
 void Amp::prepare (double sampleRate, int)
@@ -120,12 +122,12 @@ void Amp::prepare (double sampleRate, int)
         gGrid[i] = circuit::onePoleGain (kCouplings[i].highHz, fs);
     }
     auto g = [this] (double hz) { return circuit::onePoleGain (hz, fs); };
-    gTight = g (100.0);
+    gTight = g (150.0);
     gBright = g (kBrightHz);
     gCoil = g (kCoilHz * kCoilRise);
     gLeakage = g (kLeakageHz);
-    gFeedbackHigh = g (1800.0);
-    gFeedbackLow = g (170.0);
+    gFeedbackHigh = g (3500.0);
+    gFeedbackLow = g (200.0);
     gPlate = g (kPlateHz);
     gSplitter = g (kSplitterHz);
     gTransformer = g (14000.0);
@@ -167,8 +169,8 @@ void Amp::updateGains() noexcept
     set.crunch = crunch.value;
     const double m = master.value / 10.0;
     set.master = kMasterMax * m * m;
-    set.presence = 1.0 - 0.09 * presence.value;         // what is left of the feedback in the highs, and in the lows
-    set.resonance = 1.0 - 0.097 * resonance.value;
+    set.presence = std::pow (1.0 - 0.09 * presence.value, 2.2);         // what is left of the feedback in the highs,
+    set.resonance = std::pow (1.0 - 0.097 * resonance.value, 1.4);       // and in the lows
 }
 
 void Amp::updateStack() noexcept

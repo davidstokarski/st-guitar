@@ -290,7 +290,7 @@ static test::Suite pedalDrag ("views: dragging a pedal along the board", []
     auto& drive = board.getPedal (PedalId::drive);
     const int x0 = drive.getX();
     // one pedal: it can be lifted and moved, and lands where it was (there is nothing to swap with)
-    const auto at = juce::Point<float> (PedalUnit::width * 0.5f, 300.0f).transformedBy (drive.toLocal());
+    const auto at = juce::Point<float> (drive.getArtWidth() * 0.5f, 300.0f).transformedBy (drive.toLocal());
     const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
     drive.mouseDown (mouse (drive, at, mods));
     for (int i = 1; i <= 6; ++i) { drive.mouseDrag (mouse (drive, at.translated (20.0f * (float) i, 0.0f), mods, at, true)); w.frames (1); }
@@ -339,11 +339,118 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         test::check ((float) board.getAddPlace().getX() < placeX0 - 50.0f, "the place to add moves into the middle");
         test::check (items (board.menuFor (PedalId::drive)).first.contains ("Take off the board"), "a pedal's menu offers to take it off");
         const auto offered = items (board.addMenu()).first;
-        test::check (offered == juce::StringArray { "Drive" }, "the place offers the Drive: " + offered.joinIntoString (","));
+        test::check (offered.size() == (int) PedalId::count && offered[0].startsWith ("Transpose") && offered[offered.size() - 1].startsWith ("Drive"),
+                     "the place offers every pedal, first in the signal first: " + offered.joinIntoString (","));
         board.add (PedalId::drive);
         w.frames (60);
         test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
+
+        // the others go where they belong in the signal, whatever the order they are added in
+        for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::bend, PedalId::thicken }) board.add (id);
+        w.frames (90);
+        test::check (toText (p.getBoard()) == "transpose,bend,thicken,chug,growl,drive", "each where it belongs: " + toText (p.getBoard()));
+        const auto window = board.getLocalBounds();
+        int right = 0;
+        for (int i = 0; i < p.getBoard().size; ++i)
+        {
+            const auto& pedal = board.getPedal (p.getBoard().slots[(size_t) i]);
+            const auto body = juce::Rectangle<float> (0.0f, 0.0f, pedal.getArtWidth(), PedalUnit::height).transformedBy (pedal.toLocal())
+                                  .translated ((float) pedal.getX(), (float) pedal.getY()).toNearestInt();
+            test::check (pedal.isVisible() && window.contains (body) && body.getX() >= right, juce::String (pedalName (pedal.getPedal())) + " stands free, inside the window");
+            right = body.getRight() + 1;
+        }
+        test::check (! board.getAddPlace().isVisible() && items (board.addMenu()).first.isEmpty(), "nothing left to add: no place for it");
+        p.undoManager.undo();
+        w.frames (60);
+        test::check (toText (p.getBoard()) == "transpose,bend,chug,growl,drive" && board.getAddPlace().isVisible(), "adding is one undo step");
     }
+});
+
+//==============================================================================
+static test::Suite gatePanel ("views: a click on the gate's fader opens all of the gate", []
+{
+    Window w (View::amp);
+    auto& p = *w.p;
+    auto& panel = w.e->getGatePanel();
+    auto& fader = w.e->getBar().gate;
+    const auto on = fader.barArea().getCentre();
+    test::check (! panel.isVisible(), "closed at first");
+    const float before = norm (p, ids::gateThreshold);
+    click (fader, on);
+    w.frames (30);
+    test::check (panel.isOpen() && panel.isVisible() && panel.getPresence() > 0.99f, "a click opens it");
+    test::check (juce::exactlyEqual (norm (p, ids::gateThreshold), before), "and leaves the threshold alone");
+    dragBy (fader, { 20.0f, 0.0f });
+    w.frames (2);
+    test::check (panel.isOpen() && norm (p, ids::gateThreshold) > before + 0.05f, "dragging the fader moves the threshold, the panel stays");
+
+    // the threshold's line is the same parameter: drag it, Alt-click resets it, the wheel nudges it
+    auto& levels = panel.getLevels();
+    w.frames (30);
+    const auto at = levels.handleBounds().getCentre();
+    const float db = test::get (p, ids::gateThreshold);
+    const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+    levels.mouseDown (mouse (levels, at, mods));
+    levels.mouseDrag (mouse (levels, at.translated (0.0f, -10.0f), mods, at, true));
+    levels.mouseUp (mouse (levels, at.translated (0.0f, -10.0f), mods, at, true));
+    w.frames (30);
+    test::check (test::get (p, ids::gateThreshold) > db + 4.0f && std::abs (levels.handleBounds().getCentreY() - (at.y - 10.0f)) < 1.5f, "the line follows the pointer");
+    click (levels, levels.handleBounds().getCentre(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+    w.frames (60);
+    test::check (std::abs (test::get (p, ids::gateThreshold) + 62.0f) < 0.05f, "Alt-click resets it");
+    click (levels, { 60.0f, 20.0f });
+    test::check (std::abs (test::get (p, ids::gateThreshold) + 62.0f) < 0.05f, "a click beside the line does nothing");
+
+    // the knobs
+    const juce::String knobs[] = { ids::gateThreshold, ids::gateStrength, ids::gateRelease };
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& k = panel.getKnob (i);
+        test::set (p, knobs[i], i == 1 ? 50.0f : i == 0 ? -60.0f : 20.0f);
+        const float from = norm (p, knobs[i]);
+        dragBy (k, { 0.0f, -20.0f });
+        test::check (std::abs (norm (p, knobs[i]) - from - 0.1f) < 0.02f, knobs[i] + ": drag up raises it");
+        dragBy (k, { 0.0f, -20.0f }, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        test::check (norm (p, knobs[i]) - from < 0.13f, knobs[i] + ": Shift is finer");
+        click (k, k.getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        test::check (std::abs (norm (p, knobs[i]) - p.param (knobs[i]).getDefaultValue()) < 1.0e-4f, knobs[i] + ": Alt-click resets it");
+        wheel (k, 0.2f);
+        test::check (i == 1 || norm (p, knobs[i]) > p.param (knobs[i]).getDefaultValue(), knobs[i] + ": the wheel nudges it");
+    }
+
+    // the light and the words follow the playing
+    for (int i = 0; i < 40; ++i) { test::runGuitar (p, 2); w.frames (1); }
+    test::check (panel.getReadout().playing && panel.getReadout().light > 0.9f, "the guitar lights it");
+    juce::AudioBuffer<float> quiet (2, 512);
+    juce::MidiBuffer midi;
+    juce::Random r (3);
+    for (int i = 0; i < 90; ++i)
+    {
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < 512; ++k) quiet.setSample (c, k, (r.nextFloat() - 0.5f) * 1.0e-4f);
+        p.processBlock (quiet, midi);
+        w.frames (1);
+    }
+    test::check (! panel.getReadout().playing && panel.getReadout().reductionDb < -20.0f, "noise doesn't: " + panel.getReadout().number);
+
+    // Delta only while the panel is open; the display's time comes back with the session
+    click (panel.getDelta(), { 20.0f, 10.0f });
+    test::check (norm (p, ids::gateListen) > 0.5f, "Delta");
+    panel.setSeconds (8.0f);
+    test::check (std::abs ((float) (double) p.uiState.getProperty ("gateSeconds") - 8.0f) < 0.01f, "the time is kept in the session");
+    click (fader, on);
+    w.frames (30);
+    test::check (! panel.isVisible() && norm (p, ids::gateListen) < 0.5f, "another click closes it, and Delta ends with it");
+
+    // a click on what lies behind it closes it, too; its own controls and the bar don't
+    const auto press = [&] (juce::Component& c) { w.e->clickedSomewhere (c); w.frames (30); };
+    click (fader, on);
+    w.frames (30);
+    press (panel.getKnob (1));
+    press (fader);
+    press (w.e->getBar().gateOn);
+    test::check (panel.isOpen(), "a click in it or on the bar keeps it open");
+    press (w.e->getViewComponent (View::amp));
+    test::check (! panel.isOpen() && ! panel.isVisible(), "a click on the view behind it closes it");
 });
 
 //==============================================================================
@@ -383,10 +490,11 @@ static test::Suite tuner ("views: the tuner opens, reads and closes", []
 //==============================================================================
 static test::Suite frameTime ("views: a frame of the window takes under 10 ms at 2x while the level moves", []
 {
-    auto measure = [] (View v, std::function<void (StGuitarProcessor&)> setup, const juce::String& what)
+    auto measure = [] (View v, std::function<void (StGuitarProcessor&)> setup, const juce::String& what, bool gateOpen = false)
     {
         Window w (v, setup);
-        if (setup) w.frames (60);
+        if (gateOpen) w.e->getGatePanel().setOpen (true);
+        if (setup || gateOpen) w.frames (60);
         juce::Image img (juce::Image::ARGB, 2 * StGuitarEditor::designWidth, 2 * StGuitarEditor::designHeight, true);
         int count = 0;
         auto frame = [&]
@@ -415,6 +523,8 @@ static test::Suite frameTime ("views: a frame of the window takes under 10 ms at
     measure (View::pedals, {}, "Pedals");
     measure (View::effects, {}, "Effects");
     measure (View::effects, [] (StGuitarProcessor& p) { p.getEngine().tunerOpen.store (true); }, "Effects with the tuner open");
+    measure (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,chug,growl,drive")); }, "Pedals, all six");
+    measure (View::amp, {}, "Amp with the gate's panel open", true);
 });
 
 //==============================================================================
@@ -430,6 +540,46 @@ namespace
     test::Shot restEffects ("6E_rest_effects", [] (StGuitarProcessor& p) { atRest (p, View::effects); });
     test::Shot driveOff ("3A_pedals_drive_off", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); test::set (p, ids::driveOn, 0.0f); });
     test::Shot offBoard ("3B_pedals_board_empty", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard ({}); });
+    void everyPedal (StGuitarProcessor& p)
+    {
+        test::showView (p, View::pedals);
+        p.setBoard (boardFromText ("transpose,bend,thicken,chug,growl,drive"));
+        test::set (p, ids::transposeSemitones, -5.0f);
+    }
+    test::Shot sixPedals ("3K_pedals_all_six", everyPedal);
+    test::Shot threePedals ("3L_pedals_three", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("transpose,growl,drive")); });
+    test::Shot toeDown ("3M_pedals_toe_down", [] (StGuitarProcessor& p) { everyPedal (p); test::set (p, ids::bendPosition, 100.0f); test::set (p, ids::chugOn, 0.0f); });
+    test::Shot gate ("4A_gate_panel", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e)
+    {
+        e.driveFramesManually();
+        e.getGatePanel().setOpen (true);
+        auto& p = e.getViewState().processor();
+        p.getEngine().levelOverride.store (-1.0f);
+        juce::AudioBuffer<float> b (2, 800);
+        juce::MidiBuffer midi;
+        juce::Random r (9);
+        const double sr = p.getSampleRateOrDefault();
+        double t = 0.0, phase = 0.0, since = 9.0;
+        for (int k = 0; k < 330; ++k)
+        {
+            for (int i = 0; i < b.getNumSamples(); ++i, t += 1.0 / sr)
+            {
+                // palm mutes, a rest, a chord that rings; hum and hiss all the time
+                const double beat = std::fmod (t, 2.4);
+                since += 1.0 / sr;
+                for (double hit : { 0.0, 0.15, 0.3, 0.6, 0.75, 1.2 }) if (std::abs (beat - hit) < 0.5 / sr) since = 0.0;
+                const double decay = beat < 1.2 ? 0.045 : 0.28;
+                phase += 82.4 / sr;
+                double x = 0.0;
+                for (int h = 1; h < 12; ++h) x += std::sin (juce::MathConstants<double>::twoPi * phase * h) * std::exp (-since / decay * (1.0 + 0.12 * h)) / h;
+                x = 0.22 * x + 0.00016 * std::sin (juce::MathConstants<double>::twoPi * 50.0 * t) + 0.00011 * (r.nextFloat() * 2.0 - 1.0);
+                b.setSample (0, i, (float) x);
+                b.setSample (1, i, (float) x);
+            }
+            p.processBlock (b, midi);
+            e.stepFrame (1.0 / 60.0);
+        }
+    });
     test::Shot reordered ("3C_effects_reordered", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("reverb,comp,delay")); });
     test::Shot takenOut ("3D_effects_delay_taken_out", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("comp,reverb")); });
     test::Shot unitsOff ("3E_effects_off_free_time", [] (StGuitarProcessor& p)

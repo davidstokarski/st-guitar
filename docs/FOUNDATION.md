@@ -52,7 +52,8 @@ Every part follows the same contract, and the header of each one says what its `
 
 | Header | Owner | What the .cpp must do |
 |---|---|---|
-| `dsp/Gate.h` | build/fx | Keyed on its own input: threshold, fast attack, hold, release, a little hysteresis; `getOpen()` for a display. |
+| `dsp/Gate.h` | build/fx | ST DN's algorithm: six stages with their own detectors, a learned noise profile (`getProfile` / `setProfile`), `history` and `getResponseDb` for the panel, `watch` while it is off. |
+| `dsp/Pedals.h`, `dsp/Shifter.h` | main | Growl, Chug, Transpose, Bend, Thicken at the oversampled rate; the shared pitch shifter. |
 | `dsp/Drive.h` | build/amp | The green Drive pedal at the oversampled rate: mid hump into soft clipping, tone, level. `latencySamples()` stays 0 or is reported. |
 | `dsp/Amp.h` | build/amp | Tight, the red head, at the oversampled rate: High / Low input, cascaded stages, Bright, Crunch, tone stack, presence, resonance, master, power amp sag. The stub already fades to silence in standby; keep `getLamp()`. |
 | `dsp/CabDesign.h` | build/cab | `magnitudeDb` (speaker, mic model, position, distance) for displays and tests, `design()` the impulse response. The stub designs an impulse at the arrival time. |

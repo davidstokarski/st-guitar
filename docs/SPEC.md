@@ -11,8 +11,10 @@ Amps, cabs and pedals have our own names; microphones are called by type and num
 
 ## First version: what is built
 Only these, even where a picture shows more:
-- Pedals: the green **Drive** (a mid-hump overdrive). The Add pedal place offers the pedals not on the board (today: Drive, if it
-  was taken off).
+- Pedals: the green **Drive** (a mid-hump overdrive), **Growl** (low dirt under the guitar), **Chug** (takes the boom out of each
+  pick), **Transpose** (the whole guitar up or down), **Thicken** (the octave below) and **Bend** (a pitch treadle). The Add pedal
+  place offers the ones not on the board, in the order they belong in, and puts each where it belongs: the pitch pedals first,
+  the dirt last.
 - Amp: **Tight**, a red high-gain head. The row of amps in 1B shows the amps that exist: one today, centred, no arrows.
 - Cab: **4x12 Modern**, a red closed-back straight 4x12, and per side an impulse response from a file instead.
 - Microphones: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84.
@@ -31,6 +33,7 @@ Only these, even where a picture shows more:
   | the Tight amp, the 4x12 Modern cab, the EQ and the global controls | red `#f2605d` |
 | the notch's icons | white (faded while their section is off) |
   | Drive | green `#4fca7f` |
+  | Growl, Chug, Transpose, Thicken, Bend | yellow `#e9c84a`, teal `#3fc6c4`, pink `#f07ab2`, periwinkle `#8593f7`, lime `#aad651` |
   | Compressor | orange `#f3a14b` |
   | Delay | blue `#62a6f5` |
   | Reverb | purple `#a873f2` |
@@ -53,7 +56,10 @@ settings the output is about as loud as the input.
 
 | Part | Made from | Notes |
 |---|---|---|
-| Gate | new, small | before the pedals, keyed on the input: threshold, fixed fast attack, hold, release, a little hysteresis |
+| Gate | ST DN's `Denoiser` | before the pedals, keyed on the input: a full-band expander and five high shelves (250 Hz .. 6 kHz) in series, each with its own detector, so a ringing note keeps the range it needs while the hiss above it goes down; a pick opens all at once. What stays below the threshold is learned as the noise's shape (kept with the session). Threshold, Strength (100 %: the bar's gate shuts fully), Release, Delta = hear what is taken away. Zero latency. |
+| Growl | new | boosted 24 dB (the lows up to 20 dB more), clipped hard at full scale with its aliasing taken out, mixed with the guitar as it came in; Growl = how much, Level = the pedal's volume (5 = as it is) |
+| Chug | new | split at Freq (12 dB/oct each side); a pick turns the lower half down at once, it comes back along an S-curve; Chug sets how long that takes, up to about a quarter of a second. Follows the picking, not the level. |
+| Transpose, Bend, Thicken | new, one shared `Shifter` | a tap reads a short delay line at another speed and jumps to a place where the wave looks the same (correlation, one period or a chord's common one), crossfaded; a pick pulls it straight to the present. No latency reported: on time when shifting down, 2 to 4 ms late when shifting up. 0 semitones = bit for bit the input. Bend's treadle sweeps from the guitar's own pitch to Range. Thicken mixes the octave below, low-passed at High Cut, at equal power. |
 | Drive | new | the circuit itself, solved per sample: the gain loop with its diodes, its small cap and the Drive pot in one equation (only the mids above ~720 Hz drive the clipping, the clean signal is added back), then the exact tone stage, level. Level at noon is about unity at Drive 0. |
 | Tight (amp) | new | high input (Lo = -6 dB); five triode stages in volts, their curves solved once from the tube's equations and the parts around it, with the coupling caps charged by grid current, a cathode voltage that moves, and a loss with its low-pass in front of every grid (so the gain doesn't hiss). The third stage is biased cold and cuts one half of the wave off. Bright = treble boost before the gain, Crunch = the third and fourth stage left out (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull in a real feedback loop with the cab's impedance as its load, driven by Master; Presence and Resonance take feedback away in the highs and the lows; sag. Runs at 176 kHz or more inside, its curves antialiased. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
 | Cab and mics | new, on ST AG's `MicDesigner` / `MicConvolver` approach | each side designs one impulse response on a worker thread from cab + speaker + mic + position + distance: a magnitude curve on a log grid (a large closed box: a low thump near 100 Hz, its box modes, a scoop around 430 Hz, the speakers' two upper-mid peaks, a steep edge near 5 kHz, and narrow cone modes that differ per speaker; mic response; cap = brighter, cone edge = darker; close = proximity bass for directional mics, far = less bass, more early reflections; the neighbouring speakers and the edge of the baffle arrive a little later), made minimum phase, plus the arrival delay by distance (so two mics really comb when mixed, and Phase matters). Zero-latency convolution, crossfaded on change. An impulse-response file replaces cab + mic of its side (wav/aiff, resampled, at most 1 s, kept in the state so a session opens without the file). |
@@ -66,12 +72,17 @@ settings the output is about as loud as the input.
 | Tuner | ST AG's `Tuner` | down to 55 Hz; while open the output is muted |
 
 ## Parameters (IDs permanent)
-Global: `in_gain` (-24..24 dB, 0), `gate_on` (on), `gate_thr` (-90..-20 dB, -62), `dbl_on` (off), `dbl_time` (2..30 ms, 8),
+Global: `in_gain` (-24..24 dB, 0), `gate_on` (on), `gate_thr` (-90..-20 dB, -62), `gate_str` (0..100 %,
+100), `gate_rel` (1..300 ms, 15), `gate_listen` (off; not in presets), `dbl_on` (off), `dbl_time` (2..30 ms, 8),
 `out_gain` (-24..24 dB, 0), `os` (choice 1x, 2x, 4x; 2x). Bypass as the shell does it.
 Sections (the notch's double-click; off = their sound passes by): `pedals_on`, `cab_on`, `rack_on` (on). The amp's section is
 `amp_power`, the EQ's `eq_on`. The cab also passes the amp's sound by, without a cab, while both mic sides are off.
 
 Drive: `drv_on` (on), `drv_drive` (0..10, 3.8), `drv_tone` (0..10, 6.2), `drv_level` (0..10, 7.4).
+Growl: `grl_on` (on), `grl_amount` (0..10, 3), `grl_level` (0..10, 5). Chug: `chg_on` (on), `chg_amount` (0..10, 5), `chg_freq`
+(20..2500 Hz, 250). Transpose: `trn_on` (on), `trn_semi` (-24..24, 0). Thicken: `thk_on` (on), `thk_amount` (0..10, 5), `thk_cut`
+(20..20000 Hz, 200). Bend: `bnd_on` (on), `bnd_range` (-24..24, 12), `bnd_pos` (0..100 %, 0). A pedal plays only while it stands on
+the board.
 
 Amp: `amp_model` (choice: Tight), `amp_power` (on), `amp_standby` (off), `amp_input` (choice: High, Low), `amp_gain` (0..10, 7.2),
 `amp_bright` (off), `amp_crunch` (off), `amp_low` (0..10, 5.5), `amp_mid` (0..10, 3.8), `amp_high` (0..10, 6.4),
@@ -93,9 +104,11 @@ dotted), `dly_fb` (0..95 %, 38), `dly_tone` (0..10, 6), `dly_mix` (0..100 %, 24)
 Reverb: `rev_on`, `rev_type` (choice Room, Hall, Plate; Hall), `rev_pre` (0..200 ms, 20), `rev_size` (0..10, 6), `rev_decay`
 (0.2..12 s, 2.4), `rev_damp` (0..10, 4.4), `rev_mix` (0..100 %, 20).
 
-In `apvts.state` besides the parameters (they belong to presets): `pedals` (the board, left to right: `drive`), `rack` (top to
+In `apvts.state` besides the parameters (they belong to presets): `pedals` (the board, left to right, of `transpose`, `bend`, `thicken`, `chug`,
+`growl`, `drive`; a new session has `drive`), `rack` (top to
 bottom: `comp,delay,reverb`), and per side an `IR` child (name, sample rate, samples) when a file is loaded. In `uiState`: the
-view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and five more of our own.
+view, the EQ's chosen band, the noise the gate has learned and its display's time. Factory presets: Heavy Rhythm (the pictures),
+and nine more of our own.
 
 ## Window (window pixels; mockup units x 0.6875)
 - Header 0..44 and footer 668..700 as the shell draws them. Footer: Bypass, Tuner | "2x oversampling, 1.3 ms latency" (a menu
@@ -109,8 +122,13 @@ view, the EQ's chosen band. Factory presets: Heavy Rhythm (the pictures), and fi
   short line under it. No captions. A double-click on an icon turns that section
   off: its sound passes by, the icon fades (and its line, while chosen) and its view is veiled; another double-click
   turns it on.
+- **Gate panel**: a click on the Gate fader (without a drag; a small arrow by its label says so) opens ST DN's controls under it
+  (x 44..604, y 121..437), another click, Esc or a click on the view behind closes it: the levels scrolling by with the threshold as a line
+  to drag (white = goes on, red = taken away, dotted = the noise it has learned), the detection light, Threshold, Strength,
+  Release, the live response, the display's time (2 to 16 s) and Delta (ends when the panel closes).
 - **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.
+  Six fit side by side; the board grows with them. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
   Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click.
 - **Cab** (1C, 1D, 1E): the head on its cab in the middle (click the head to go to Amp); each mic drawn on its speaker, dragged

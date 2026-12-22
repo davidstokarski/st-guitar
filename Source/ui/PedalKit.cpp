@@ -338,8 +338,11 @@ void HardwareControl::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
         }
         case Kind::knob:
         {
-            const float step = e.mods.isShiftDown() ? 0.002f : 0.02f;
-            setNormalisedAsGesture (normValue + step * sign * juce::jmin (4.0f, 1.0f + std::abs (dy) * 4.0f));
+            // at least the parameter's own step (semitones)
+            const auto range = param.getNormalisableRange();
+            const float own = range.interval >= 1.0f ? range.interval / (range.end - range.start) : 0.0f;
+            const float step = juce::jmax (own, e.mods.isShiftDown() ? 0.002f : 0.02f);
+            setNormalisedAsGesture (normValue + step * sign * (own > 0.0f ? 1.0f : juce::jmin (4.0f, 1.0f + std::abs (dy) * 4.0f)));
             break;
         }
     }

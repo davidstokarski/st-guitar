@@ -11,6 +11,9 @@ namespace ids
     inline const juce::String inputGain     = "in_gain";
     inline const juce::String gateOn        = "gate_on";
     inline const juce::String gateThreshold = "gate_thr";
+    inline const juce::String gateStrength  = "gate_str";
+    inline const juce::String gateRelease   = "gate_rel";
+    inline const juce::String gateListen    = "gate_listen";  // hear only what the gate takes away
     inline const juce::String doublerOn     = "dbl_on";
     inline const juce::String doublerTime   = "dbl_time";
     inline const juce::String outputGain    = "out_gain";
@@ -27,6 +30,30 @@ namespace ids
     inline const juce::String driveDrive = "drv_drive";
     inline const juce::String driveTone  = "drv_tone";
     inline const juce::String driveLevel = "drv_level";
+
+    // Growl pedal: a wall of low dirt under the guitar
+    inline const juce::String growlOn     = "grl_on";
+    inline const juce::String growlAmount = "grl_amount";
+    inline const juce::String growlLevel  = "grl_level";
+
+    // Chug pedal: takes the lows out of each pick attack
+    inline const juce::String chugOn     = "chg_on";
+    inline const juce::String chugAmount = "chg_amount";
+    inline const juce::String chugFreq   = "chg_freq";
+
+    // Transpose pedal: the whole guitar up or down by semitones
+    inline const juce::String transposeOn        = "trn_on";
+    inline const juce::String transposeSemitones = "trn_semi";
+
+    // Thicken pedal: an octave below, low-passed, mixed in
+    inline const juce::String thickenOn     = "thk_on";
+    inline const juce::String thickenAmount = "thk_amount";
+    inline const juce::String thickenCut    = "thk_cut";
+
+    // Bend pedal: the treadle sweeps the pitch from the guitar's own (heel) to the range (toe)
+    inline const juce::String bendOn       = "bnd_on";
+    inline const juce::String bendRange    = "bnd_range";
+    inline const juce::String bendPosition = "bnd_pos";
 
     // Amp
     inline const juce::String ampModel     = "amp_model";
@@ -136,7 +163,7 @@ juce::StringArray getNoteValueNames();
 
 //==============================================================================
 /** The pedals there are, and the units of the rack. Their keys are what `apvts.state` stores ("drive", "comp,delay,reverb"). */
-enum class PedalId { drive, count };
+enum class PedalId { drive, growl, chug, transpose, thicken, bend, count };
 enum class RackId  { comp, delay, reverb, count };
 const char* pedalKey (PedalId);
 const char* pedalName (PedalId);
@@ -144,6 +171,10 @@ const char* rackKey (RackId);
 const char* rackName (RackId);
 /** The switch of a pedal or unit (its on/off parameter). */
 juce::String pedalSwitch (PedalId);
+/** What a pedal does, in a few words (the board's menu). */
+const char* pedalPurpose (PedalId);
+/** Where a pedal belongs in the signal, 0 = first: what shifts the pitch wants the clean guitar, dirt comes after it. */
+int pedalRank (PedalId) noexcept;
 juce::String rackSwitch (RackId);
 
 /** The pedals on the board (left to right = signal order) or the units in the rack (top to bottom). Each kind at most once.
@@ -213,6 +244,8 @@ using RackOrder  = ChainOrder<RackId, limits::maxRackUnits>;
 juce::String toText (const BoardOrder&);
 juce::String toText (const RackOrder&);
 BoardOrder boardFromText (const juce::String&);
+/** Puts a pedal on the board where it belongs: before the first one that comes later in the signal. */
+void addWhereItBelongs (BoardOrder&, PedalId) noexcept;
 RackOrder rackFromText (const juce::String&);
 inline const juce::String defaultBoard = "drive";
 inline const juce::String defaultRack = "comp,delay,reverb";
@@ -224,7 +257,7 @@ juce::String withMinus (const juce::String&);
 /** A number from typed text (a real minus sign counts as one). */
 float parseNumber (const juce::String&);
 
-/** Parameters that belong to the session, never to a preset or an A/B slot: bypass and oversampling. */
+/** Parameters that belong to the session, never to a preset or an A/B slot: bypass, oversampling, listening to the gate. */
 juce::StringArray getSessionParameters();
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

@@ -75,7 +75,7 @@ namespace
         {
             const int th = juce::jmin (tile, d.height - ty);
             int runStart = -1;
-            for (int tx = 0; tx <= d.width; tx += tile)
+            for (int tx = 0; tx < d.width + tile; tx += tile)             // one past the edge, which ends a run that reaches it
             {
                 bool any = false;
                 if (tx < d.width)

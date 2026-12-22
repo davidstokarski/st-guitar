@@ -3,7 +3,7 @@
 using namespace stg;
 
 StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
-    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p), tuner (p)
+    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p), tuner (p), gatePanel (p)
 {
     header.setProductName ("Guitar");
     header.setLogoColour (st::Theme::get().silkMark);
@@ -21,6 +21,9 @@ StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
     content.addChildComponent (tuner);
     content.addAndMakeVisible (bar);
     content.addAndMakeVisible (footer);
+    content.addChildComponent (gatePanel);
+    bar.gate.onExpand = [this] { gatePanel.toggle(); };
+    content.addMouseListener (&outside, true);
     header.setBufferedToImage (true);
     header.toFront (false);
 
@@ -43,6 +46,16 @@ StGuitarEditor::~StGuitarEditor()
     view.removeChangeListener (this);
     clock.reset();
     multiView.reset();
+    getContent().removeMouseListener (&outside);
+}
+
+void StGuitarEditor::clickedSomewhere (juce::Component& c)
+{
+    if (! gatePanel.isOpen()) return;
+    // the panel itself and the bar (its fader and switch, the levels) keep it open; the notch, which changes the view, doesn't
+    const auto within = [&c] (juce::Component& parent) { return &c == &parent || parent.isParentOf (&c); };
+    if (within (gatePanel) || (within (bar) && ! within (bar.notch))) return;
+    gatePanel.setOpen (false);
 }
 
 void StGuitarEditor::openMultiView()
@@ -136,6 +149,8 @@ void StGuitarEditor::onFrame (double dt)
     for (auto& v : views)
         if (v->isVisible()) v->tick (dt);
     tuner.tick (dt);
+    gatePanel.tick (dt);
+    bar.gate.setExpanded (gatePanel.isOpen());
     dim.setTarget (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
     if (dim.tick (dt, 10.0f)) getContent().repaint (0, headerHeight, designWidth, footerTop - headerHeight);
 }

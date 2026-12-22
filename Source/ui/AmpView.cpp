@@ -112,7 +112,7 @@ AmpView::~AmpView() = default;
 
 juce::AffineTransform AmpView::stackToView() const
 {
-    return juce::AffineTransform::translation (-800.0f, -231.0f).scaled (1.86f).translated (800.0f, 236.0f).followedBy (fromMockup());
+    return juce::AffineTransform::translation (-800.0f, -231.0f).scaled (2.45f).translated (800.0f, 197.0f).followedBy (fromMockup());
 }
 
 HotSpot* AmpView::getControl (const juce::String& paramId, float selectValue) const
@@ -127,8 +127,8 @@ void AmpView::resized()
 {
     const auto t = stackToView();
     art.setTransform (t);
-    // the cab under the head fades out: shown to the picture's y 586, gone at 756
-    art.setFadeDown (586.0f * kMockupUnit - (float) top, 755.84f * kMockupUnit - (float) top);
+    // the cab under the head fades out: shown to y 660, gone at 776
+    art.setFadeDown (660.0f * kMockupUnit - (float) top, 776.0f * kMockupUnit - (float) top);
     const float scale = std::sqrt (std::abs (t.getDeterminant()));
     size_t i = 0;
     for (auto& c : art.controls())

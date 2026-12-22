@@ -19,12 +19,48 @@ struct GateParams
 {
     bool on = true;
     float thresholdDb = -62.0f;
+    float strength = 1.0f;                                      // 0..1: how far the noise is turned down
+    float releaseMs = 15.0f;                                    // how fast, once a note has faded
+    bool listen = false;                                        // hear only what is taken away
 };
 
 struct DriveParams
 {
     bool on = true;
     float drive = 3.8f, tone = 6.2f, level = 7.4f;              // 0..10
+};
+
+struct GrowlParams
+{
+    bool on = true;
+    float amount = 3.0f, level = 5.0f;                          // 0..10; level 5 = as loud as the dirt comes
+};
+
+struct ChugParams
+{
+    bool on = true;
+    float amount = 5.0f;                                        // 0..10
+    float frequency = 250.0f;
+};
+
+struct TransposeParams
+{
+    bool on = true;
+    float semitones = 0.0f;                                     // -24..24
+};
+
+struct ThickenParams
+{
+    bool on = true;
+    float amount = 5.0f;                                        // 0..10: the guitar .. the octave alone
+    float highCut = 200.0f;
+};
+
+struct BendParams
+{
+    bool on = true;
+    float range = 12.0f;                                        // semitones at the toe, -24..24
+    float position = 0.0f;                                      // the treadle, 0 = heel .. 1 = toe
 };
 
 struct AmpParams
@@ -130,6 +166,11 @@ struct EngineSettings
 
     GateParams gate;
     DriveParams drive;
+    GrowlParams growl;
+    ChugParams chug;
+    TransposeParams transpose;
+    ThickenParams thicken;
+    BendParams bend;
     AmpParams amp;
     CabParams cab;
     EqParams eq;
@@ -142,10 +183,21 @@ struct EngineSettings
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 /** The parts whose output makes the hardware glow (Engine::level). */
-enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, count };
+enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, count };
 constexpr int kNumParts = (int) Part::count;
 inline Part cabPart (int side) noexcept { return side == 0 ? Part::cabLeft : Part::cabRight; }
 inline Part rackPart (RackId r) noexcept { return r == RackId::comp ? Part::comp : r == RackId::delay ? Part::delay : Part::reverb; }
-inline Part pedalPart (PedalId) noexcept { return Part::drive; }
+inline Part pedalPart (PedalId p) noexcept
+{
+    switch (p)
+    {
+        case PedalId::growl:     return Part::growl;
+        case PedalId::chug:      return Part::chug;
+        case PedalId::transpose: return Part::transpose;
+        case PedalId::thicken:   return Part::thicken;
+        case PedalId::bend:      return Part::bend;
+        case PedalId::drive: case PedalId::count: default: return Part::drive;
+    }
+}
 
 } // namespace stg

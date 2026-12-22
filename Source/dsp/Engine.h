@@ -1,6 +1,7 @@
 #pragma once
 #include "Gate.h"
 #include "Drive.h"
+#include "Pedals.h"
 #include "Amp.h"
 #include "Cab.h"
 #include "Room.h"
@@ -82,6 +83,11 @@ public:
 
     Gate gate;
     Drive drive;
+    Growl growl;
+    Chug chug;
+    Transpose transpose;
+    Thicken thicken;
+    Bend bend;
     Amp amp;
     Cab cab;
     Room room;
@@ -139,6 +145,9 @@ private:
     float scratch[2][kMaxChunk] {}, send[2][kMaxChunk] {}, osScratch[2][kMaxOversampledChunk] {};
 
     void prepareOversampled();
+    /** The switch of a pedal in the settings, its section's included. */
+    static bool pedalOn (PedalId, const EngineSettings&) noexcept;
+    bool runPedal (PedalId, float* const* x, int n, const EngineSettings&, float* const* spare) noexcept;
     void updateLatency();
     void runOversampled (float* const* x, int n, const EngineSettings&) noexcept;
     void runRack (float* const* x, int n, const EngineSettings&) noexcept;

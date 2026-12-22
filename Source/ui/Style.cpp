@@ -33,6 +33,11 @@ void applyTheme()
 juce::Colour lines()        { return juce::Colour (0xffbdbac6); }
 juce::Colour red()          { return juce::Colour (0xfff2605d); }
 juce::Colour driveColour()  { return juce::Colour (0xff4fca7f); }
+juce::Colour growlColour()  { return juce::Colour (0xffe9c84a); }
+juce::Colour chugColour()   { return juce::Colour (0xff3fc6c4); }
+juce::Colour transposeColour() { return juce::Colour (0xfff07ab2); }
+juce::Colour thickenColour() { return juce::Colour (0xff8593f7); }
+juce::Colour bendColour()   { return juce::Colour (0xffaad651); }
 juce::Colour compColour()   { return juce::Colour (0xfff3a14b); }
 juce::Colour delayColour()  { return juce::Colour (0xff62a6f5); }
 juce::Colour reverbColour() { return juce::Colour (0xffa873f2); }
@@ -40,7 +45,7 @@ juce::Colour grey()         { return juce::Colour (0xff8f8d98); }
 
 juce::Colour ampColour (AmpModel)   { return red(); }
 juce::Colour cabColour (CabModel)   { return red(); }
-juce::Colour pedalColour (PedalId)  { return driveColour(); }
+juce::Colour pedalColour (PedalId p) { return partColour (pedalPart (p)); }
 juce::Colour rackColour (RackId r)  { return r == RackId::comp ? compColour() : r == RackId::delay ? delayColour() : reverbColour(); }
 juce::Colour sideColour (CabModel c, bool ir) { return ir ? grey() : cabColour (c); }
 
@@ -49,6 +54,11 @@ juce::Colour partColour (Part p)
     switch (p)
     {
         case Part::drive:  return driveColour();
+        case Part::growl:  return growlColour();
+        case Part::chug:   return chugColour();
+        case Part::transpose: return transposeColour();
+        case Part::thicken: return thickenColour();
+        case Part::bend:   return bendColour();
         case Part::comp:   return compColour();
         case Part::delay:  return delayColour();
         case Part::reverb: return reverbColour();

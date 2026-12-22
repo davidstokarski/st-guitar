@@ -49,12 +49,14 @@ public:
 
     /** Applies a pending change of oversampling or latency (normally done by a 20 Hz timer). Message thread. */
     void applyPendingChanges();
+    void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
     void stateRestored() override;
 
     // Names in apvts.state
     static inline const juce::Identifier chainType { "CHAIN" }, pedalsProperty { "pedals" }, rackProperty { "rack" };
     static inline const juce::Identifier irsType { "IRS" }, irType { "IR" }, irSide { "side" }, irName { "name" }, irRate { "rate" }, irSamples { "samples" };
+    static inline const juce::Identifier gateProfile { "gateProfile" };      // in uiState: the noise the gate has learned (the session's)
 
 private:
     stg::Engine engine;
@@ -63,9 +65,10 @@ private:
     struct Refs
     {
         using Ref = st::params::Ref;
-        Ref inGain, gateOn, gateThr, dblOn, dblTime, outGain, os, bypass;
+        Ref inGain, gateOn, gateThr, gateStr, gateRel, gateListen, dblOn, dblTime, outGain, os, bypass;
         Ref pedalsOn, cabOn, rackOn;
         Ref drvOn, drvDrive, drvTone, drvLevel;
+        Ref grlOn, grlAmount, grlLevel, chgOn, chgAmount, chgFreq, trnOn, trnSemi, thkOn, thkAmount, thkCut, bndOn, bndRange, bndPos;
         Ref ampModel, ampPower, ampStandby, ampInput, ampGain, ampBright, ampCrunch, ampLow, ampMid, ampHigh, ampPresence, ampResonance, ampMaster;
         struct Mic { Ref on, model, cab, speaker, pos, dist, level, pan, room, phase; };
         std::array<Mic, stg::limits::numSides> mics;

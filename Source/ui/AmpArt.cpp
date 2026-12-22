@@ -272,8 +272,8 @@ void AmpArt::build (const Options& o)
     add (K::jack, ids::ampInput, s.along (42), ky, 9.0f, "Lo", 1.0f);
     add (K::lamp, {}, s.along (66), ky - 1.0f, 7.5f, {});
     add (K::knob, ids::ampGain, s.along (88), ky, kr + 6.0f, "Gain");
-    add (K::toggle, ids::ampBright, s.along (116), ky, 10.0f, "Bright");
-    add (K::toggle, ids::ampCrunch, s.along (140), ky, 10.0f, "Crunch");
+    add (K::toggle, ids::ampBright, s.along (118), ky, 11.0f, "Bright");
+    add (K::toggle, ids::ampCrunch, s.along (145), ky, 11.0f, "Crunch");
     const char* names[] = { "Low", "Mid", "High" };
     const juce::String tone[] = { ids::ampLow, ids::ampMid, ids::ampHigh };
     for (int i = 0; i < 3; ++i) add (K::knob, tone[i], s.along (174.0f + (float) i * 32.0f), ky, kr + 6.0f, names[i]);
@@ -406,9 +406,7 @@ void AmpArt::buildHead()
                     head.line (seg (polar (x, y + 1.0f, 1.9f, (float) (i * 60 + 30)), polar (x, y + 1.0f, 3.2f, (float) (i * 60 + 30))), 0.3f, lw);
                 break;
             }
-            case Control::Kind::toggle:
-                underText (head, x, y, 16.2f, c.caption, ink);
-                break;
+            case Control::Kind::toggle:                 // straight under it, as under the switches on the right
             case Control::Kind::rocker:
                 head.text (c.caption.toUpperCase(), x, y + 16.0f, font (4.7f, st::fonts::Weight::medium, 0.1f), ink, juce::Justification::horizontallyCentred);
                 break;
@@ -669,12 +667,18 @@ bool AmpArt::setAmp (const AmpParams& a)
             changed = true;
             piece.art.clear();
             piece.art.setColour (ampColour);
-            const float sgn = on ? -1.0f : 1.0f, tx = x + (on ? 1.8f : -1.8f), ty = y + 1.4f + sgn * (on ? 8.5f : 6.0f);
-            piece.art.line (hexagon (x, y, 4.4f), 0.6f, lw);
-            piece.art.line (circle (x, y + 1.4f, 2.4f), 0.6f, lw);
-            piece.art.line (segment (x - 1.0f, y + 1.4f, tx - 0.6f, ty), 0.85f, lw);
-            piece.art.line (segment (x + 1.0f, y + 1.4f, tx + 0.6f, ty), 0.85f, lw);
-            piece.art.line (circle (tx, ty, 1.5f), 0.9f, lw);
+            // a round nut, and the lever standing straight up (on) or down out of its middle: the same both ways
+            constexpr float base = 1.25f, tip = 2.0f, length = 8.2f, pi = juce::MathConstants<float>::pi;
+            const float sgn = on ? -1.0f : 1.0f, ty = y + sgn * length;
+            piece.art.line (circle (x, y, 4.9f), 0.7f, lw);
+            piece.art.line (circle (x, y, 3.3f), 0.34f, lw);
+            juce::Path lever;
+            lever.addCentredArc (x, y, base, base, 0.0f, on ? 0.5f * pi : -0.5f * pi, on ? 1.5f * pi : 0.5f * pi, true);
+            lever.addCentredArc (x, ty, tip, tip, 0.0f, on ? -0.5f * pi : 0.5f * pi, on ? 0.5f * pi : 1.5f * pi);
+            lever.closeSubPath();
+            piece.art.fill (lever, style::hardwareFace());
+            piece.art.line (lever, 0.95f, lw);
+            piece.art.line (segment (x, y + sgn * 1.6f, x, ty - sgn * 0.6f), 0.3f, lw);
             piece.art.setTransform (toView);
         }
         else if (c.kind == Control::Kind::rocker && r < 2)

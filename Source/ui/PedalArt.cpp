@@ -5,24 +5,133 @@ namespace stg
 
 namespace
 {
-    /** What a pedal shows: its name, the line under it, and its knobs (parameter, caption, tooltip; left, right, middle). */
+    /** What a pedal shows: its name and the line under it, its knobs (parameter, caption, tooltip). */
     struct Spec
     {
         const char* name;
         const char* sub;
         struct Knob { const juce::String* id; const char* caption; const char* tooltip; };
-        Knob knobs[3];
-        const char* footswitch;
+        std::vector<Knob> knobs;
     };
 
-    const Spec& specOf (PedalId)
+    const Spec& specOf (PedalId p)
     {
-        static const Spec drive { "Drive", "Tight boost",
-                                  { { &ids::driveDrive, "Drive", "Drive: how hard the pedal pushes into its clipping" },
-                                    { &ids::driveLevel, "Level", "Level: how loud the pedal sends it on (about as loud as it came in at noon, with little drive)" },
-                                    { &ids::driveTone, "Tone", "Tone: darker to the left, brighter to the right" } },
-                                  "Footswitch: turns the Drive on or off" };
-        return drive;
+        static const std::array<Spec, (size_t) PedalId::count> all { {
+            { "Drive", "Tight boost",
+              { { &ids::driveDrive, "Drive", "Drive: how hard the pedal pushes into its clipping" },
+                { &ids::driveLevel, "Level", "Level: how loud the pedal sends it on (about as loud as it came in at noon, with little drive)" },
+                { &ids::driveTone, "Tone", "Tone: darker to the left, brighter to the right" } } },
+            { "Growl", "Low dirt",
+              { { &ids::growlAmount, "Growl", "Growl: how much of the wall of low dirt goes under the guitar" },
+                { &ids::growlLevel, "Level", "Level: how loud the pedal sends it on (5 = as it is)" } } },
+            { "Chug", "Tight attack",
+              { { &ids::chugAmount, "Chug", "Chug: how long the lows stay out of the way after each pick" },
+                { &ids::chugFreq, "Freq", "Frequency: what is below it makes way for the pick" } } },
+            { "Transpose", "Whole guitar",
+              { { &ids::transposeSemitones, "Semitones", "Semitones: moves the whole guitar up or down (0 = untouched)" } } },
+            { "Thicken", "Octave below",
+              { { &ids::thickenAmount, "Thicken", "Thicken: from the guitar alone to the octave below it alone" },
+                { &ids::thickenCut, "High cut", "High cut: takes the top off the octave below" } } },
+            { "Bend", "Pitch treadle",
+              { { &ids::bendRange, "Range", "Range: how far the pitch goes with the toe all the way down (semitones)" },
+                { &ids::bendPosition, "", "Treadle: drag up to press the toe down; automate it or map it to a foot controller in your host" } } } } };
+        return all[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
+    }
+
+    /** A sine across a box: `periods` of it, cut off at `clip` of its height. */
+    juce::Path wave (juce::Rectangle<float> box, float periods, float clip = 1.0f)
+    {
+        juce::Path p;
+        for (int i = 0; i <= 72; ++i)
+        {
+            const float t = (float) i / 72.0f;
+            const float y = juce::jlimit (-clip, clip, std::sin (t * periods * juce::MathConstants<float>::twoPi)) / clip;
+            const juce::Point<float> at (box.getX() + t * box.getWidth(), box.getCentreY() - y * box.getHeight() * 0.5f);
+            if (i == 0) p.startNewSubPath (at); else p.lineTo (at);
+        }
+        return p;
+    }
+
+    /** A small picture of what the pedal does to the sound. */
+    void motif (art::LineArt& a, PedalId p, juce::Rectangle<float> box)
+    {
+        switch (p)
+        {
+            case PedalId::growl:            // a wave driven flat, the one it was behind it
+                a.line (wave (box.reduced (0.0f, 3.0f), 2.0f, 0.3f), 0.85f);
+                a.line (wave (box, 2.0f), 0.3f);
+                break;
+            case PedalId::chug:             // the lows are cut, and come back
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float drop = 1.0f - (float) i / 3.6f, x0 = box.getX(), y0 = box.getY() + 3.0f, y1 = y0 + drop * (box.getHeight() - 3.0f);
+                    juce::Path c;
+                    c.startNewSubPath (x0, y1);
+                    c.cubicTo (x0 + box.getWidth() * 0.26f, y1, x0 + box.getWidth() * 0.3f, y0, x0 + box.getWidth() * 0.56f, y0);
+                    c.lineTo (box.getRight(), y0);
+                    a.line (c, i == 0 ? 0.85f : 0.4f - 0.09f * (float) i);
+                }
+                break;
+            }
+            case PedalId::thicken:          // the guitar and the octave below
+                a.line (wave (box, 1.5f), 0.85f);
+                a.line (wave (box.reduced (0.0f, 6.0f), 3.0f), 0.34f);
+                break;
+            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::count: default: break;
+        }
+    }
+
+    /** The treadle (Bend): `v` 0 = heel down, 1 = toe down. Seen from above and in front, so what is lifted sits higher;
+        only up and down. `well`: the frame it stands in. */
+    void treadle (art::LineArt& a, juce::Rectangle<float> well, float v, const juce::Path& name)
+    {
+        const float toe = (1.0f - v) * 22.0f, heel = v * 24.0f;
+        const float yt = well.getY() + 12.0f - toe, yb = well.getBottom() - 20.0f - heel;
+        const float lt = well.getX() + 9.0f - (1.0f - v) * 3.0f, lb = well.getX() + 9.0f - v * 3.0f;
+        const float rt = well.getRight() - 9.0f + (1.0f - v) * 3.0f, rb = well.getRight() - 9.0f + v * 3.0f;
+        const float side = 10.0f;
+        auto plate = [] (float x0t, float x1t, float y0, float x0b, float x1b, float y1, float r)
+        {
+            juce::Path p;
+            p.startNewSubPath (x0t, y0);
+            p.lineTo (x1t, y0);
+            p.lineTo (x1b, y1);
+            p.lineTo (x0b, y1);
+            p.closeSubPath();
+            return p.createPathWithRoundedCorners (r);
+        };
+        // its side under the edge nearest to us (only what shows below the plate is drawn), and the plate
+        constexpr float pi = juce::MathConstants<float>::pi, round = 9.0f;
+        juce::Path under;
+        under.startNewSubPath (lb + 0.5f, yb - round);
+        under.lineTo (lb + 0.5f, yb + side - round);
+        under.addCentredArc (lb + 0.5f + round, yb + side - round, round, round, 0.0f, 1.5f * pi, pi);
+        under.lineTo (rb - 0.5f - round, yb + side);
+        under.addCentredArc (rb - 0.5f - round, yb + side - round, round, round, 0.0f, pi, 0.5f * pi);
+        under.lineTo (rb - 0.5f, yb - round);
+        const auto top = plate (lt, rt, yt, lb, rb, yb, 11.0f);
+        auto lip = under;
+        lip.closeSubPath();
+        a.fill (lip, style::hardwareBox());
+        a.line (under, 0.6f);
+        a.fill (top, style::hardwareFace());
+        a.halo (top, 0.3f, 3.0f, 3.0f);
+        a.line (top, 0.95f);
+        a.line (plate (lt + 4.0f, rt - 4.0f, yt + 4.0f, lb + 4.0f, rb - 4.0f, yb - 4.0f, 8.0f), 0.3f);
+        // the ribs of its rubber, room for the name in the middle
+        constexpr int ribs = 21;
+        for (int i = 1; i < ribs; ++i)
+        {
+            const float t = (float) i / (float) ribs, y = yt + t * (yb - yt), l = lt + t * (lb - lt) + 14.0f, r = rt + t * (rb - rt) - 14.0f;
+            if (std::abs (t - 0.5f) < 0.12f) continue;
+            a.line (art::segment (l, y, r, y), 0.34f);
+            a.line (art::segment (l, y + 3.0f, r, y + 3.0f), 0.16f);
+        }
+        auto moved = name;
+        moved.applyTransform (juce::AffineTransform::translation (0.5f * well.getWidth() + well.getX(), 0.5f * (yt + yb)));
+        a.halo (moved, 0.35f, 3.0f, 2.5f);
+        a.line (moved, 1.0f);
     }
 
     /** The front band of the enclosure, open at the top (closed: its outline). */
@@ -41,12 +150,65 @@ namespace
     }
 }
 
-PedalUnit::PedalUnit (StGuitarProcessor& p, PedalId id) : Hardware (p, style::pedalColour (id), pedalPart (id)), pedal (id)
+float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend ? 236.0f : 200.0f; }
+
+juce::Point<float> PedalUnit::lampAt() const noexcept
+{
+    return pedal == PedalId::bend ? juce::Point<float> (width * 0.5f, 74.0f) : juce::Point<float> (width * 0.5f, 238.0f);
+}
+
+juce::Point<float> PedalUnit::footswitchAt() const noexcept
+{
+    return pedal == PedalId::bend ? juce::Point<float> (width * 0.5f + 62.0f, 74.0f) : juce::Point<float> (width * 0.5f, 400.0f);
+}
+
+PedalUnit::PedalUnit (StGuitarProcessor& p, PedalId id)
+    : Hardware (p, style::pedalColour (id), pedalPart (id)), pedal (id), width (widthOf (id))
 {
     setSwitch (pedalSwitch (id));
     build();
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     setTooltip (juce::String (pedalName (id)) + ": drag it along the board to change the order; right-click to take it off");
+}
+
+HardwareControl& PedalUnit::addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip)
+{
+    const float captionY = y + r * 1.6f + 16.0f;
+    const auto text = hw::upper (caption);
+    ink.add (text, x, captionY, hw::engraved (9.5f));
+    const float capW = juce::GlyphArrangement::getStringWidth (hw::engraved (9.5f), text);
+    auto area = juce::Rectangle<float> (2.9f * r, 2.9f * r).withCentre ({ x, y + 0.1f * r });
+    area = area.getUnion ({ x - juce::jmax (r * 1.2f, capW * 0.5f + 8.0f), captionY - 12.0f, juce::jmax (r * 2.4f, capW + 16.0f), 17.0f });
+    auto& c = addControl (id, HardwareControl::Kind::knob, area, tooltip);
+    c.drawValue = [x, y, r] (art::LineArt& la, float v) { hw::knob (la, x, y, r, v); };
+    c.showValueAt ({ x, captionY }, 9.5f, capW);
+    c.entryArea = { x - 32.0f, captionY - 12.0f, 64.0f, 16.0f };
+    feats.push_back (art::Feature::circle ({ x, y + 4.0f }, r * 1.62f));
+    return c;
+}
+
+void PedalUnit::footswitch (float fx, float fy, const juce::String& tooltip)
+{
+    // its nut, then the switch standing out of it (the Bend's is a small one)
+    auto& a = body;
+    const float k = pedal == PedalId::bend ? 0.72f : 1.0f, r = 15.0f * k, z = 6.0f * k;
+    a.line (art::hexagon (fx, fy, 27.0f * k), 0.6f);
+    a.line (art::hexagon (fx, fy, 22.0f * k), 0.3f);
+    a.line (art::arc (fx, fy, r, -90.0f, 90.0f), 0.55f);
+    a.line (art::segment (fx - r, fy, fx - r, fy + z), 0.55f);
+    a.line (art::segment (fx + r, fy, fx + r, fy + z), 0.55f);
+    for (int an = -75; an <= 75; an += 15)
+    {
+        const auto p0 = art::polar (fx, fy, r, (float) an), p1 = art::polar (fx, fy + z, r, (float) an);
+        a.line (art::segment (p0.x, p0.y, p1.x, p1.y), 0.24f);
+    }
+    a.fill (art::circle (fx, fy + z, r), style::hardwareFace());
+    a.line (art::circle (fx, fy + z, r), 0.95f);
+    a.line (art::circle (fx, fy + z, r * 0.667f), 0.4f);
+    a.line (art::circle (fx, fy + z, r * 0.333f), 0.22f);
+    feats.push_back (art::Feature::circle ({ fx, fy + 3.0f * k }, 34.0f * k));
+    addControl (pedalSwitch (pedal), HardwareControl::Kind::toggle,
+                { fx - 28.0f * k, fy - 28.0f * k, 56.0f * k, 60.0f * k }, tooltip);
 }
 
 void PedalUnit::build()
@@ -56,6 +218,7 @@ void PedalUnit::build()
     auto& a = body;
     a.clear();
     ink.clear();
+    feats.clear();
     auto engrave = [this] (float x, float y, const juce::String& t, float size, float tracking = 0.16f)
     {
         ink.add (hw::upper (t), x, y, hw::engraved (size, tracking));
@@ -75,7 +238,8 @@ void PedalUnit::build()
     a.line (art::roundedBox ({ 3.5f, 3.5f, w - 7.0f, h - 7.0f }, r - 3.5f), 0.3f);
 
     // jacks on top: in, power, out
-    for (auto [x, t] : { std::pair<float, const char*> { cx - 80.0f, "In" }, { cx + 80.0f, "Out" } })
+    const float jacks = juce::jmin (80.0f, cx - 44.0f);
+    for (auto [x, t] : { std::pair<float, const char*> { cx - jacks, "In" }, { cx + jacks, "Out" } })
     {
         const auto box = art::roundedBox ({ x - 13.0f, -14.0f, 26.0f, 16.0f }, 3.0f);
         a.fill (box, style::hardwareBox());
@@ -87,61 +251,81 @@ void PedalUnit::build()
     a.line (art::circle (cx, -6.0f, 3.0f), 0.6f);
     engrave (cx, 22.0f, "9V", 8.0f);
 
-    // the knobs: left, right, and the smaller one between them
-    struct K { float x, y, r; };
-    const K places[] = { { cx - 74.0f, 102.0f, 29.0f }, { cx + 74.0f, 102.0f, 29.0f }, { cx, 160.0f, 23.0f } };
-    std::vector<art::Feature> feats;
-    for (int i = 0; i < 3; ++i)
-    {
-        const auto [x, y, kr] = places[i];
-        const auto& k = spec.knobs[i];
-        const float captionY = y + kr * 1.6f + 16.0f;
-        engrave (x, captionY, k.caption, 9.5f);
-        auto area = juce::Rectangle<float> (2.9f * kr, 2.9f * kr).withCentre ({ x, y + 0.1f * kr });
-        const float capW = juce::GlyphArrangement::getStringWidth (hw::engraved (9.5f), hw::upper (k.caption));
-        area = area.getUnion ({ x - juce::jmax (kr * 1.2f, capW * 0.5f + 8.0f), captionY - 12.0f, juce::jmax (kr * 2.4f, capW + 16.0f), 17.0f });
-        auto& c = addControl (*k.id, HardwareControl::Kind::knob, area, k.tooltip);
-        c.drawValue = [kx = x, ky = y, kkr = kr] (art::LineArt& la, float v) { hw::knob (la, kx, ky, kkr, v); };
-        c.showValueAt ({ x, captionY }, 9.5f, capW);
-        c.entryArea = { x - 32.0f, captionY - 12.0f, 64.0f, 16.0f };
-        feats.push_back (art::Feature::circle ({ x, y + 4.0f }, kr * 1.62f));
-    }
-
     // the lamp (its light is drawn live: it eases with the switch)
     const auto lamp = lampAt();
     art::led (a, lamp.x, lamp.y, false, 5.5f);
     feats.push_back (art::Feature::circle (lamp, 16.0f));
 
-    // the name in outlined letters, glowing a little, and the line under it
-    const float ny = 318.0f;
-    const auto name = hw::textOutline (hw::upper (spec.name), cx, ny, art::font (40.0f, st::fonts::Weight::bold, 0.12f), juce::Justification::horizontallyCentred);
-    a.halo (name, 0.35f, 3.0f, 2.5f);
-    a.line (name, 1.0f);
-    engrave (cx, ny + 24.0f, spec.sub, 8.5f, 0.3f);
-    feats.push_back (art::Feature::box ({ 22.0f, ny - 40.0f, w - 44.0f, 72.0f }, 24.0f));
+    // the name in outlined letters as large as the pedal allows (40 at most)
+    const auto nameFont = [] (float size) { return art::font (size, st::fonts::Weight::bold, 0.12f); };
+    const auto nameText = hw::upper (spec.name);
+    const float nameSize = juce::jmin (40.0f, 40.0f * (w - 40.0f) / juce::GlyphArrangement::getStringWidth (nameFont (40.0f), nameText));
+    const juce::String switchTip = "Footswitch: turns the " + juce::String (spec.name) + " on or off";
+    const auto& knobs = spec.knobs;
 
-    // the footswitch: its nut, then the switch standing out of it
-    const auto fs = footswitchAt();
-    const float fx = fs.x, fy = fs.y;
-    a.line (art::hexagon (fx, fy, 27.0f), 0.6f);
-    a.line (art::hexagon (fx, fy, 22.0f), 0.3f);
-    a.line (art::arc (fx, fy, 15.0f, -90.0f, 90.0f), 0.55f);
-    a.line (art::segment (fx - 15.0f, fy, fx - 15.0f, fy + 6.0f), 0.55f);
-    a.line (art::segment (fx + 15.0f, fy, fx + 15.0f, fy + 6.0f), 0.55f);
-    for (int an = -75; an <= 75; an += 15)
+    if (pedal == PedalId::bend)
     {
-        const auto p0 = art::polar (fx, fy, 15.0f, (float) an), p1 = art::polar (fx, fy + 6.0f, 15.0f, (float) an);
-        a.line (art::segment (p0.x, p0.y, p1.x, p1.y), 0.24f);
+        addKnob (*knobs[0].id, cx - 62.0f, 74.0f, 19.0f, knobs[0].caption, knobs[0].tooltip);
+        footswitch (footswitchAt().x, footswitchAt().y, switchTip);
+        const juce::Rectangle<float> well (26.0f, 158.0f, w - 52.0f, 276.0f);
+        a.fill (art::roundedBox (well, 13.0f), style::well());
+        a.line (art::roundedBox (well, 13.0f), 0.6f);
+        const float size = juce::jmin (34.0f, nameSize);
+        const auto name = hw::textOutline (nameText, 0.0f, size * 0.36f, nameFont (size), juce::Justification::horizontallyCentred);
+        auto& c = addControl (*knobs[1].id, HardwareControl::Kind::knob, well.expanded (0.0f, 14.0f).withBottom (well.getBottom()), knobs[1].tooltip);
+        c.drawValue = [well, name] (art::LineArt& la, float v) { treadle (la, well, v, name); };
+        c.showValueAt ({ cx, well.getBottom() - 6.0f }, 9.5f);
+        c.entryArea = juce::Rectangle<float> (64.0f, 16.0f).withCentre ({ cx, well.getBottom() - 9.0f });
+        engrave (cx, 454.0f, spec.sub, 8.5f, 0.3f);
+        feats.push_back (art::Feature::box (well.expanded (4.0f, 16.0f), 16.0f));
+        feats.push_back (art::Feature::box ({ cx - 70.0f, 444.0f, 140.0f, 14.0f }, 7.0f));
     }
-    a.fill (art::circle (fx, fy + 6.0f, 15.0f), style::hardwareFace());
-    a.line (art::circle (fx, fy + 6.0f, 15.0f), 0.95f);
-    a.line (art::circle (fx, fy + 6.0f, 10.0f), 0.4f);
-    a.line (art::circle (fx, fy + 6.0f, 5.0f), 0.22f);
-    feats.push_back (art::Feature::circle ({ fx, fy + 3.0f }, 34.0f));
-    addControl (pedalSwitch (pedal), HardwareControl::Kind::toggle, { fx - 28.0f, fy - 28.0f, 56.0f, 60.0f }, spec.footswitch);
+    else
+    {
+        if (pedal == PedalId::drive)                    // left, right, and the smaller one between them
+        {
+            addKnob (*knobs[0].id, cx - 74.0f, 102.0f, 29.0f, knobs[0].caption, knobs[0].tooltip);
+            addKnob (*knobs[1].id, cx + 74.0f, 102.0f, 29.0f, knobs[1].caption, knobs[1].tooltip);
+            addKnob (*knobs[2].id, cx, 160.0f, 23.0f, knobs[2].caption, knobs[2].tooltip);
+        }
+        else if (pedal == PedalId::transpose)           // one big knob, its semitones always in figures
+        {
+            const float ky = 96.0f, kr = 35.0f, figures = 188.0f;
+            auto& c = addKnob (*knobs[0].id, cx, ky, kr, "", knobs[0].tooltip);
+            c.drawValue = [cx, ky, kr, figures, &param = c.getParameter()] (art::LineArt& la, float v)
+            {
+                hw::knob (la, cx, ky, kr, v);
+                const int semitones = juce::roundToInt (param.convertFrom0to1 (v));
+                const auto text = (semitones > 0 ? "+" : semitones < 0 ? juce::String::charToString ((juce::juce_wchar) 0x2212) : juce::String()) + juce::String (std::abs (semitones));
+                la.line (hw::textOutline (text, cx, figures, art::font (32.0f, st::fonts::Weight::bold, 0.04f), juce::Justification::horizontallyCentred), 1.0f);
+            };
+            c.setArtArea ({ cx - 58.0f, ky - 56.0f, 116.0f, figures + 6.0f - ky + 56.0f });
+            c.entryArea = { cx - 36.0f, figures - 26.0f, 72.0f, 30.0f };
+            c.hideValue();
+            engrave (cx, 206.0f, knobs[0].caption, 9.5f);
+            feats.push_back (art::Feature::box ({ cx - 48.0f, 160.0f, 96.0f, 50.0f }, 14.0f));
+        }
+        else                                            // two knobs, what the pedal does under them
+        {
+            addKnob (*knobs[0].id, cx - 47.0f, 98.0f, 26.0f, knobs[0].caption, knobs[0].tooltip);
+            addKnob (*knobs[1].id, cx + 47.0f, 98.0f, 26.0f, knobs[1].caption, knobs[1].tooltip);
+            const juce::Rectangle<float> picture (cx - 34.0f, 184.0f, 68.0f, 26.0f);
+            motif (a, pedal, picture);
+            feats.push_back (art::Feature::box (picture.expanded (14.0f, 10.0f), 14.0f));
+        }
+
+        // the name, glowing a little, and the line under it
+        const float ny = 318.0f;
+        const auto name = hw::textOutline (nameText, cx, ny, nameFont (nameSize), juce::Justification::horizontallyCentred);
+        a.halo (name, 0.35f, 3.0f, 2.5f);
+        a.line (name, 1.0f);
+        engrave (cx, ny + 24.0f, spec.sub, 8.5f, 0.3f);
+        feats.push_back (art::Feature::box ({ 22.0f, ny - 40.0f, w - 44.0f, 72.0f }, 24.0f));
+        footswitch (footswitchAt().x, footswitchAt().y, switchTip);
+    }
 
     // behind it all, lines from the edge in to the controls
-    feats.push_back (art::Feature::box ({ cx - 110.0f, 8.0f, 220.0f, 22.0f }, 10.0f));
+    feats.push_back (art::Feature::box ({ cx - jacks - 30.0f, 8.0f, 2.0f * jacks + 60.0f, 22.0f }, 10.0f));
     const juce::Rectangle<float> inner (7.0f, 7.0f, w - 14.0f, h - 14.0f);
     art::field (a, { 0.0f, 0.0f, w, h }, [inner, r] (float x, float y) { return art::sdRoundRect (x, y, inner, r - 6.0f); }, feats, 9, 0.26f, 0.15f);
 

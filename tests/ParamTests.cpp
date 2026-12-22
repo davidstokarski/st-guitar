@@ -17,9 +17,12 @@ static test::Suite ids_ ("parameters: every id, once", []
     unique.removeDuplicates (false);
     test::check (unique.size() == all.size(), "ids twice: " + juce::String (all.size() - unique.size()));
 
-    juce::StringArray expected { ids::inputGain, ids::gateOn, ids::gateThreshold, ids::doublerOn, ids::doublerTime, ids::outputGain, ids::oversampling, ids::bypass,
+    juce::StringArray expected { ids::inputGain, ids::gateOn, ids::gateThreshold, ids::gateStrength, ids::gateRelease, ids::gateListen, ids::doublerOn, ids::doublerTime, ids::outputGain, ids::oversampling, ids::bypass,
                                  ids::pedalsOn, ids::cabOn, ids::rackOn,
                                  ids::driveOn, ids::driveDrive, ids::driveTone, ids::driveLevel,
+                                 ids::growlOn, ids::growlAmount, ids::growlLevel, ids::chugOn, ids::chugAmount, ids::chugFreq,
+                                 ids::transposeOn, ids::transposeSemitones, ids::thickenOn, ids::thickenAmount, ids::thickenCut,
+                                 ids::bendOn, ids::bendRange, ids::bendPosition,
                                  ids::ampModel, ids::ampPower, ids::ampStandby, ids::ampInput, ids::ampGain, ids::ampBright, ids::ampCrunch,
                                  ids::ampLow, ids::ampMid, ids::ampHigh, ids::ampPresence, ids::ampResonance, ids::ampMaster, ids::eqOn,
                                  ids::compOn, ids::compThresh, ids::compRatio, ids::compAttack, ids::compRelease, ids::compMakeup, ids::compMix,
@@ -54,6 +57,10 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::inputGain, 0.0f);       near (ids::gateThreshold, -62.0f);  near (ids::doublerTime, 8.0f);   near (ids::outputGain, 0.0f);
     near (ids::gateOn, 1.0f);          near (ids::doublerOn, 0.0f);        near (ids::oversampling, 1.0f);  near (ids::bypass, 0.0f);
     near (ids::pedalsOn, 1.0f);        near (ids::cabOn, 1.0f);            near (ids::rackOn, 1.0f);
+    near (ids::gateStrength, 100.0f);  near (ids::gateRelease, 15.0f, 0.01f); near (ids::gateListen, 0.0f);
+    near (ids::growlAmount, 3.0f);     near (ids::growlLevel, 5.0f);       near (ids::chugAmount, 5.0f);    near (ids::chugFreq, 250.0f, 0.1f);
+    near (ids::transposeSemitones, 0.0f); near (ids::thickenAmount, 5.0f); near (ids::thickenCut, 200.0f, 0.1f);
+    near (ids::bendRange, 12.0f);      near (ids::bendPosition, 0.0f);
     near (ids::driveOn, 1.0f);         near (ids::driveDrive, 3.8f);       near (ids::driveTone, 6.2f);     near (ids::driveLevel, 7.4f);
     near (ids::ampGain, 7.2f);         near (ids::ampMid, 3.8f);           near (ids::ampMaster, 4.5f);     near (ids::ampPower, 1.0f);
     near (ids::mic (0, "model"), (float) MicModel::dynamic57);             near (ids::mic (1, "model"), (float) MicModel::ribbon121);

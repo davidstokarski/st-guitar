@@ -34,7 +34,8 @@ private:
 
 /** The pedal board (picture 1A): the board in grey lines (no glow) with a dark shadow under it, the pedals standing on it in
     a row, left to right in the order they play (`pedals` in the state), each in its colour and glowing with its level; the
-    dashed place after the last one adds a pedal, the hint under the board says what to do.
+    dashed place after the last one adds a pedal (it goes where it belongs in the signal, not simply last), the hint under
+    the board says what to do. The more pedals, the closer they stand and the longer the board, up to all of them.
 
     Drag a pedal along the board to move it (the others make room, everything glides); right-click a pedal to take it off.
     Its footswitch turns it on and off, its knobs are the pedal's parameters. */
@@ -66,29 +67,34 @@ public:
     void add (PedalId);
 
     /** The pictures' geometry (their units): the board, the row of pedals and the place after them, the hint. */
-    static constexpr float boardX = 160.0f, boardW = 1280.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
-    static constexpr float pedalTop = 300.0f, gap = 50.0f, placeW = 230.0f, placeH = 400.0f, placeDrop = 52.0f, rowCentre = 800.0f, hintY = 902.0f;
+    static constexpr float boardW = 1280.0f, longBoardW = 1504.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
+    static constexpr float pedalTop = 300.0f, placeH = 400.0f, placeDrop = 52.0f, rowCentre = 800.0f, hintY = 902.0f;
+    static constexpr float widestGap = 50.0f, widestPlace = 230.0f, slimPlace = 130.0f, longestRow = 1456.0f;
 
 private:
     static constexpr int numPedals = (int) PedalId::count;
-    art::LineArt board;
+    std::array<art::LineArt, 2> boards;                     // the board, and the long one for many pedals
+    st::Animated longer;                                    // 1 = the long one
     std::array<std::unique_ptr<PedalUnit>, (size_t) numPedals> pedals;
     std::array<st::Animated, (size_t) numPedals> glide, presence;
     std::array<float, (size_t) numPedals> lastLeft {};      // where a pedal was last (it fades out there when taken off)
     AddPlace addPlace;
     LiftShadow shadow;
-    st::Animated placeGlide;
+    st::Animated placeGlide, placeWidth;
     BoardOrder order;
     PedalId lifted = PedalId::count;
     float liftX = 0.0f, liftGrab = 0.0f;                    // pictures' units
     bool placed = false;
 
-    /** The left edge of each pedal in an order (by kind), and of the dashed place. */
+    /** A row of pedals and the place after them (none once every pedal is on the board). */
+    struct Row { float left = 0.0f, gap = 0.0f, place = 0.0f, width = 0.0f, pedals = 0.0f; };
+    static Row rowFor (const BoardOrder&) noexcept;
+    /** The left edge of each pedal in an order (by kind), and the dashed place. */
     std::array<float, (size_t) numPedals> lefts (const BoardOrder&) const;
-    float placeLeft (const BoardOrder&) const;
+    juce::Range<float> placeFor (const BoardOrder&) const;
     void arrange (const BoardOrder&, bool animate);
     void layoutPedals();
-    void buildBoard();
+    void buildBoard (art::LineArt&, float width);
 };
 
 } // namespace stg

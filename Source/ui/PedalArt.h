@@ -5,9 +5,13 @@ namespace stg
 {
 
 /** A pedal on the board (picture 1A; `pedal` in docs/design/mockup/gtr/hw.mjs): the enclosure seen a little from above
-    with its front band showing, In / 9V / Out jacks on top, its knobs (Drive and Level, Tone between them), the lamp, its
-    name in outlined letters with the line under it, the footswitch, and lines from the edge in to the controls; all drawn
-    in the pedal's colour, glowing with its level, grey and dark while it is off.
+    with its front band showing, In / 9V / Out jacks on top, its knobs, the lamp, its name in outlined letters with the line
+    under it, the footswitch, and lines from the edge in to the controls; all drawn in the pedal's colour, glowing with its
+    level, a low tint of it while it is off.
+
+    The Drive is the big one with three knobs. The others are narrower, so that all of them fit on the board: Growl, Chug and
+    Thicken have two knobs over a small picture of what they do, Transpose one with its semitones in figures under it, Bend a
+    treadle (drag it up to press the toe down) with its range and switch above it.
 
     Built once (art units: the enclosure's top left at 0, 0; the pictures' numbers), then only composited: the component
     moves on the board without drawing again. Its footswitch turns it on and off; drag the enclosure to move it along the
@@ -18,11 +22,13 @@ public:
     PedalUnit (StGuitarProcessor&, PedalId);
     PedalId getPedal() const noexcept { return pedal; }
 
-    /** The enclosure (art units): 280 x 470, its front band 18 below. */
-    static constexpr float width = 280.0f, height = 470.0f, front = 18.0f, radius = 22.0f;
+    /** The enclosure (art units): 280 (the Drive), 236 (Bend) or 200 x 470, its front band 18 below. */
+    static float widthOf (PedalId) noexcept;
+    float getArtWidth() const noexcept { return width; }
+    static constexpr float height = 470.0f, front = 18.0f, radius = 22.0f;
     /** The lamp and the footswitch (art units). */
-    juce::Point<float> lampAt() const noexcept { return { width * 0.5f, 238.0f }; }
-    juce::Point<float> footswitchAt() const noexcept { return { width * 0.5f, 400.0f }; }
+    juce::Point<float> lampAt() const noexcept;
+    juce::Point<float> footswitchAt() const noexcept;
 
     /** Dragging the enclosure: x is the pointer in the parent's coordinates. */
     std::function<void (float x)> onLift, onDrag;
@@ -38,8 +44,12 @@ public:
 
 private:
     const PedalId pedal;
+    const float width;
     bool pressed = false, lifted = false;
     void build();
+    HardwareControl& addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip);
+    void footswitch (float x, float y, const juce::String& tooltip);
+    std::vector<art::Feature> feats;                   // what the lines flow round
 };
 
 } // namespace stg

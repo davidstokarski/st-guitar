@@ -48,7 +48,8 @@ bool FillSlider::isLit() const { return switchValue == nullptr || switchValue->l
 void FillSlider::tick (double dt)
 {
     lit.setTarget (isLit() ? 1.0f : 0.0f);
-    if (lit.tick (dt, 14.0f)) repaint();
+    const bool turns = expanded.tick (dt, 18.0f);
+    if (lit.tick (dt, 14.0f) || turns) repaint();
 }
 
 void FillSlider::place (float x, float labelBaseline, float w)
@@ -73,6 +74,17 @@ void FillSlider::paint (juce::Graphics& g)
 
     g.setColour (style::textDim());
     art::drawText (g, label, o.x + 1.0f * u, o.y, art::font (13.5f * u));
+    if (onExpand != nullptr)
+    {
+        // points down; up while what it opens is open
+        const float x = o.x + 11.0f * u + juce::GlyphArrangement::getStringWidth (art::font (13.5f * u), label), y = o.y - 4.6f * u, d = 2.0f * u * (1.0f - 2.0f * expanded.current);
+        juce::Path arrow;
+        arrow.startNewSubPath (x - 4.0f * u, y - d);
+        arrow.lineTo (x, y + d);
+        arrow.lineTo (x + 4.0f * u, y - d);
+        g.setColour (isMouseOverOrDragging() || expanded.current > 0.5f ? style::text() : style::textFaint());
+        g.strokePath (arrow, juce::PathStrokeType (1.6f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 
     const auto bar = barArea();
     juce::Path well;
@@ -127,11 +139,12 @@ void FillSlider::mouseDrag (const juce::MouseEvent& e)
     setNormalisedDuringEdit (position);
 }
 
-void FillSlider::mouseUp (const juce::MouseEvent&)
+void FillSlider::mouseUp (const juce::MouseEvent& e)
 {
     if (! dragging) return;
     dragging = false;
     endEdit();
+    if (onExpand != nullptr && ! e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1) onExpand();
     repaint();
 }
 
@@ -503,7 +516,7 @@ void Notch::mouseDoubleClick (const juce::MouseEvent& e)
 //==============================================================================
 Bar::Bar (StGuitarProcessor& p, ViewState& v)
     : input (p, ids::inputGain, "Input", "Input: the level into the gate and the pedals", true),
-      gate (p, ids::gateThreshold, "Gate", "Gate threshold: quieter than this is shut (before the pedals)", false),
+      gate (p, ids::gateThreshold, "Gate", "Gate threshold: quieter than this is shut (before the pedals). Drag it; click it for all of the gate", false),
       doubler (p, ids::doublerTime, "Doubler", "Doubler: a second take this much later, after the EQ", false),
       output (p, ids::outputGain, "Output", "Output: the level out of the plug-in", true),
       gateOn (p, ids::gateOn, "Gate on / off"),
