@@ -94,8 +94,9 @@ l = Dynamic 57, r = Ribbon 121), `cabX_model` (choice: 4x12 Modern), `micX_speak
 `micX_level` (-24..12 dB; l = 0, r = -3), `micX_pan` (-100..100; l = -60, r = 60), `micX_room` (-60..0 dB, -60 = Off; l = -6,
 r = Off), `micX_phase` (off; r = on in 1C).
 
-EQ: `eq_on` and ST AG's manual band parameters with the prefix `eq_` (8 bands). Defaults: the six bands of 1F (low cut 82 Hz,
-bell 125 Hz +2.2, bell 420 Hz -3.6, bell 2.6 kHz +3.4 dynamic range -3, bell 6.3 kHz Q 3.2 -3.4, high cut 11.5 kHz).
+EQ: `eq_on` and ST AG's manual band parameters with the prefix `eq_` (8 bands). Defaults: six bands, chosen together with
+the amp and the cab's two microphones at their defaults, no longer those drawn in 1F (low cut 58 Hz, bell 155 Hz Q 2 +1.8, bell
+400 Hz Q 0.7 +4.5, bell 2.35 kHz Q 1.8 +5 dynamic range -3, bell 3.85 kHz Q 1.5 -4.5, high cut 10 kHz).
 
 Compressor: `cmp_on`, `cmp_thr` (-60..0 dB, -18), `cmp_ratio` (1..20, 4), `cmp_attack` (0.1..100 ms, 10), `cmp_release`
 (10..1000 ms, 120), `cmp_makeup` (0..24 dB, 0), `cmp_mix` (0..100 %, 100).

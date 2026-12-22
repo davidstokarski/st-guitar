@@ -102,10 +102,10 @@ static test::Suite sum ("eq view: the line is what the EQ does", []
     // a band turned off leaves the line, and comes back
     setBand (*w.p, 1, "on", 0.0f);
     w.frames (40);
-    check (std::abs (v.bandCurveDb (1, 125.0f)) < 0.01f && v.handle (1).y < v.displayArea().getBottom(), "a band off is not in the line, its handle stays");
+    check (std::abs (v.bandCurveDb (1, 155.0f)) < 0.01f && v.handle (1).y < v.displayArea().getBottom(), "a band off is not in the line, its handle stays");
     setBand (*w.p, 1, "on", 1.0f);
     w.frames (40);
-    check (v.bandCurveDb (1, 125.0f) > 2.0f, "and comes back");
+    check (v.bandCurveDb (1, 155.0f) > 1.7f, "and comes back");
 
     // the range of the display
     const float y6 = v.yForDb (6.0f);
@@ -281,7 +281,7 @@ static test::Suite bands ("eq view: adding, choosing and removing bands", []
     check (! eqbands::isUsed (*w.p, 1) && eqbands::count (*w.p) == 6, "Backspace too, also a band of the first six");
     w.p->undoManager.undo();
     w.frames (30);
-    check (eqbands::isUsed (*w.p, 1) && near (w.band (1, "freq"), 125.0f, 1.0f), "undo brings it back as it was");
+    check (eqbands::isUsed (*w.p, 1) && near (w.band (1, "freq"), 155.0f, 1.0f), "undo brings it back as it was");
 
     // clicking a handle chooses its band; Escape lets go
     st::testing::click (v, v.handle (0));
@@ -322,7 +322,7 @@ static test::Suite panelControls ("eq view: the band's panel", []
     check (panel.isVisible() && panel.getBand() == 3 && panel.q != nullptr, "the chosen band has its panel");
     if (panel.q == nullptr) return;
 
-    check (panel.getBounds().toFloat().getCentreX() > 0.0f && near (panel.getMiddle(), v.xForHz (2600.0f) / art::kMockupUnit, 0.5f), "at the band");
+    check (panel.getBounds().toFloat().getCentreX() > 0.0f && near (panel.getMiddle(), v.xForHz (2350.0f) / art::kMockupUnit, 0.5f), "at the band");
     for (auto* k : { panel.q.get(), panel.gain.get(), panel.depth.get() })
         st::testing::checkGesturesAt (*k, k->centre(), k->getParameter(), report);
     st::testing::checkGesturesAt (*panel.arc, panel.arc->getLocalBounds().toFloat().getCentre().translated (0.0f, 10.0f), panel.arc->getParameter(), report);

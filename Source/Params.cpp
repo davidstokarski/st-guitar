@@ -335,15 +335,15 @@ namespace
         return makeFloat (id, name, linear (0.0f, 10.0f, 0.01f), def, dial());
     }
 
-    /** The six bands of the approved EQ picture; the last two slots are free. */
+    /** Six bands, chosen together with the amp and the cab's two microphones at their defaults; the last two slots are free. */
     struct BandDefault { bool used; Shape shape; float hz, gain, q, range; };
     constexpr BandDefault bandDefaults[limits::numBands] = {
-        { true,  Shape::lowCut,  82.0f,    0.0f,  0.75f, 0.0f },
-        { true,  Shape::bell,    125.0f,   2.2f,  1.1f,  0.0f },
-        { true,  Shape::bell,    420.0f,  -3.6f,  1.3f,  0.0f },
-        { true,  Shape::bell,    2600.0f,  3.4f,  1.05f, -3.0f },
-        { true,  Shape::bell,    6300.0f, -3.4f,  3.2f,  0.0f },
-        { true,  Shape::highCut, 11500.0f, 0.0f,  0.75f, 0.0f },
+        { true,  Shape::lowCut,  58.0f,    0.0f,  0.75f, 0.0f },
+        { true,  Shape::bell,    155.0f,   1.8f,  2.0f,  0.0f },
+        { true,  Shape::bell,    400.0f,   4.5f,  0.7f,  0.0f },
+        { true,  Shape::bell,    2350.0f,  5.0f,  1.8f, -3.0f },
+        { true,  Shape::bell,    3850.0f, -4.5f,  1.5f,  0.0f },
+        { true,  Shape::highCut, 10000.0f, 0.0f,  0.75f, 0.0f },
         { false, Shape::bell,    1000.0f,  0.0f,  1.0f,  0.0f },
         { false, Shape::bell,    1000.0f,  0.0f,  1.0f,  0.0f } };
 }

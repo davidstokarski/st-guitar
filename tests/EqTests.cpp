@@ -106,7 +106,7 @@ namespace
         return (float) (20.0 * std::log10 (2.0 * std::abs (sum) / (double) n + 1.0e-9));
     }
 
-    /** The six bands the EQ starts with (the approved picture 1F), as the parameters give them. */
+    /** The six bands the EQ starts with, as the parameters give them. */
     EqParams defaults()
     {
         auto p = test::prepared();
@@ -198,17 +198,17 @@ static test::Suite eqStable ("eq: every design is stable", []
     test::check (unstable == 0, juce::String (unstable) + " designs are unstable");
 });
 
-static test::Suite eqDefaults ("eq: the six bands of the picture sound as drawn", []
+static test::Suite eqDefaults ("eq: the six bands of a new session sound as drawn", []
 {
     const auto p0 = defaults();
     int used = 0;
     for (auto& b : p0.bands) used += b.used ? 1 : 0;
     const auto& b = p0.bands;
     test::check (used == 6 && p0.on, "six bands are used: " + juce::String (used));
-    test::check (b[0].shape == Shape::lowCut && std::abs (b[0].freq - 82.0f) < 0.5f && b[1].shape == Shape::bell && std::abs (b[1].freq - 125.0f) < 0.5f && std::abs (b[1].gain - 2.2f) < 0.01f
-                 && std::abs (b[2].freq - 420.0f) < 1.0f && std::abs (b[2].gain + 3.6f) < 0.01f && std::abs (b[3].freq - 2600.0f) < 5.0f && std::abs (b[3].gain - 3.4f) < 0.01f
-                 && std::abs (b[3].dynRange + 3.0f) < 0.01f && std::abs (b[4].freq - 6300.0f) < 10.0f && std::abs (b[4].q - 3.2f) < 0.01f && std::abs (b[4].gain + 3.4f) < 0.01f
-                 && b[5].shape == Shape::highCut && std::abs (b[5].freq - 11500.0f) < 20.0f, "the bands of 1F");
+    test::check (b[0].shape == Shape::lowCut && std::abs (b[0].freq - 58.0f) < 0.5f && b[1].shape == Shape::bell && std::abs (b[1].freq - 155.0f) < 0.5f && std::abs (b[1].gain - 1.8f) < 0.01f
+                 && std::abs (b[2].freq - 400.0f) < 1.0f && std::abs (b[2].gain - 4.5f) < 0.01f && std::abs (b[3].freq - 2350.0f) < 5.0f && std::abs (b[3].gain - 5.0f) < 0.01f
+                 && std::abs (b[3].dynRange + 3.0f) < 0.01f && std::abs (b[4].freq - 3850.0f) < 10.0f && std::abs (b[4].q - 1.5f) < 0.01f && std::abs (b[4].gain + 4.5f) < 0.01f
+                 && b[5].shape == Shape::highCut && std::abs (b[5].freq - 10000.0f) < 20.0f, "the bands of a new session");
     test::check (b[3].isDynamic() && ! p0.needsSpectral(), "the fourth is dynamic, nothing spectral (no latency)");
 
     for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })

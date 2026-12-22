@@ -69,10 +69,10 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::compRatio, 4.0f);       near (ids::delayTime, 380.0f);      near (ids::reverbDecay, 2.4f);   near (ids::reverbType, (float) ReverbType::hall);
     near (ids::delayNote, (float) getNoteValueNames().indexOf ("1/8 dotted"));
 
-    // the EQ as the picture of the EQ (1F)
+    // the EQ that goes with the amp and the cab at their defaults
     struct B { bool used; int shape; float hz, gain, q; };
-    const B bands[] = { { true, (int) Shape::lowCut, 82, 0, 0.75f }, { true, (int) Shape::bell, 125, 2.2f, 1.1f }, { true, (int) Shape::bell, 420, -3.6f, 1.3f },
-                        { true, (int) Shape::bell, 2600, 3.4f, 1.05f }, { true, (int) Shape::bell, 6300, -3.4f, 3.2f }, { true, (int) Shape::highCut, 11500, 0, 0.75f },
+    const B bands[] = { { true, (int) Shape::lowCut, 58, 0, 0.75f }, { true, (int) Shape::bell, 155, 1.8f, 2.0f }, { true, (int) Shape::bell, 400, 4.5f, 0.7f },
+                        { true, (int) Shape::bell, 2350, 5.0f, 1.8f }, { true, (int) Shape::bell, 3850, -4.5f, 1.5f }, { true, (int) Shape::highCut, 10000, 0, 0.75f },
                         { false, 0, 0, 0, 0 }, { false, 0, 0, 0, 0 } };
     for (int b = 0; b < limits::numBands; ++b)
     {
