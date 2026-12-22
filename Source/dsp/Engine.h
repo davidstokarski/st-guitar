@@ -2,7 +2,7 @@
 #include "Gate.h"
 #include "Drive.h"
 #include "Pedals.h"
-#include "Amp.h"
+#include "Reaper.h"
 #include "Cab.h"
 #include "Room.h"
 #include "Eq.h"
@@ -88,7 +88,7 @@ public:
     Transpose transpose;
     Thicken thicken;
     Bend bend;
-    Amp amp;
+    Amps amp;
     Cab cab;
     Room room;
     Eq eq;

@@ -28,6 +28,8 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     b (ampGain, ids::ampGain);      b (ampBright, ids::ampBright);    b (ampCrunch, ids::ampCrunch);     b (ampLow, ids::ampLow);
     b (ampMid, ids::ampMid);        b (ampHigh, ids::ampHigh);        b (ampPresence, ids::ampPresence); b (ampResonance, ids::ampResonance);
     b (ampMaster, ids::ampMaster);
+    b (reaperDrive, ids::reaperDrive); b (reaperLow, ids::reaperLow);    b (reaperMid, ids::reaperMid);     b (reaperHigh, ids::reaperHigh);
+    b (reaperPresence, ids::reaperPresence); b (reaperVolume, ids::reaperVolume);
     for (int i = 0; i < limits::numSides; ++i)
     {
         auto& m = mics[(size_t) i];
@@ -401,6 +403,12 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.amp.presence = refs.ampPresence.get();
     s.amp.resonance = refs.ampResonance.get();
     s.amp.master = refs.ampMaster.get();
+    s.amp.reaper.drive = refs.reaperDrive.get();
+    s.amp.reaper.low = refs.reaperLow.get();
+    s.amp.reaper.mid = refs.reaperMid.get();
+    s.amp.reaper.high = refs.reaperHigh.get();
+    s.amp.reaper.presence = refs.reaperPresence.get();
+    s.amp.reaper.volume = refs.reaperVolume.get();
 
     for (int side = 0; side < limits::numSides; ++side) s.cab.mics[(size_t) side] = readMic (side);
 

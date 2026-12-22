@@ -92,6 +92,15 @@ namespace
         test::set (p, ids::ampGain, 10.0f);
         test::set (p, ids::ampMaster, 0.0f);
     });
+    // Reaper on standby: its stone dark, its lever down, the knobs at their ends
+    test::Shot reaperStandby ("4H_reaper_standby", [] (StGuitarProcessor& p)
+    {
+        test::showView (p, View::amp);
+        test::set (p, ids::ampModel, 1.0f);
+        test::set (p, ids::ampStandby, 1.0f);
+        test::set (p, ids::reaperDrive, 10.0f);
+        test::set (p, ids::reaperVolume, 0.0f);
+    });
     // the right side's room send on and phase off, the left mic in the middle of the cap: the panels' other states
     test::Shot panelStates ("4C_cab_panel_states", [] (StGuitarProcessor& p)
     {
@@ -266,29 +275,36 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     Window w (View::amp);
     auto& amp = w.amp();
     const auto& art = amp.getArt();
-    int knobs = 0;
-    for (auto& c : art.controls())
+    for (auto [model, wanted] : { std::pair { AmpModel::reaper, 6 }, std::pair { AmpModel::tight, 7 } })
     {
-        if (c.paramId.isEmpty()) continue;
-        auto* h = amp.getControl (c.paramId, c.kind == art::AmpArt::Control::Kind::jack ? c.value : -1.0f);
-        test::check (h != nullptr && h->getTooltip().isNotEmpty(), c.caption + ": a control with a tooltip");
-        if (h == nullptr) continue;
-        // where the drawing has it
-        const auto at = c.centre.transformedBy (amp.stackToView());
-        test::check (h->getBounds().toFloat().contains (at) && h->hitTest (juce::roundToInt (at.x) - h->getX(), juce::roundToInt (at.y) - h->getY()),
-                     c.caption + ": hit where it is drawn");
-        if (c.kind == art::AmpArt::Control::Kind::knob)
+        test::set (*w.p, ids::ampModel, (float) (int) model);
+        w.frames (2);
+        test::check (art.colour() == style::ampColour (model), juce::String (ampName (model)) + ": the head in its colour");
+        int knobs = 0;
+        for (auto& c : art.controls())
         {
-            ++knobs;
-            const float before = test::get (*w.p, c.paramId);
-            const auto local = at - h->getPosition().toFloat();
-            drag (*h, local, local - juce::Point<float> (0.0f, 20.0f));
-            test::check (test::get (*w.p, c.paramId) > before || before > 9.99f, c.caption + ": dragged up turns up");
-            click (*h, local, juce::ModifierKeys::commandModifier);
-            test::check (std::abs (test::get (*w.p, c.paramId) - before) < 0.051f, c.caption + ": Cmd-click resets");
+            if (c.paramId.isEmpty()) continue;
+            auto* h = amp.getControl (c.paramId, c.kind == art::AmpArt::Control::Kind::jack ? c.value : -1.0f);
+            test::check (h != nullptr && h->getTooltip().isNotEmpty(), c.caption + ": a control with a tooltip");
+            if (h == nullptr) continue;
+            // where the drawing has it
+            const auto at = c.centre.transformedBy (amp.stackToView());
+            test::check (h->getBounds().toFloat().contains (at) && h->hitTest (juce::roundToInt (at.x) - h->getX(), juce::roundToInt (at.y) - h->getY()),
+                         c.caption + ": hit where it is drawn");
+            if (c.kind == art::AmpArt::Control::Kind::knob)
+            {
+                ++knobs;
+                const float before = test::get (*w.p, c.paramId);
+                const auto local = at - h->getPosition().toFloat();
+                drag (*h, local, local - juce::Point<float> (0.0f, 20.0f));
+                test::check (test::get (*w.p, c.paramId) > before || before > 9.99f, c.caption + ": dragged up turns up");
+                click (*h, local, juce::ModifierKeys::commandModifier);
+                test::check (std::abs (test::get (*w.p, c.paramId) - before) < 0.051f, c.caption + ": Cmd-click resets");
+            }
         }
+        test::check (knobs == wanted, juce::String (ampName (model)) + ": " + juce::String (knobs) + " knobs");
     }
-    test::check (knobs == 7, "seven knobs");
+    test::check (amp.getControl (ids::ampGain) != nullptr && amp.getControl (ids::reaperDrive) == nullptr, "only the head that is there can be touched");
 
     auto press = [&] (const juce::String& id, float value = -1.0f)
     {
@@ -342,14 +358,23 @@ static test::Suite cached ("amp and cab art: built once, not per frame", []
     test::set (*a.p, ids::ampMaster, 8.0f);
     a.frames (30);
     test::check (a.amp().getArt().bigBuilds() == ampBig, "turning knobs on the head rebuilds only their pointers");
+    test::set (*a.p, ids::ampModel, 1.0f);
+    a.frames (30);
+    const int reaperBig = a.amp().getArt().bigBuilds();
+    test::set (*a.p, ids::reaperDrive, 8.0f);
+    test::set (*a.p, ids::reaperVolume, 3.0f);
+    a.frames (30);
+    test::check (a.amp().getArt().bigBuilds() == reaperBig, "the same on the Reaper head");
     test::check (a.amp().getArt().imageBytes() < (size_t) 64 * 1024 * 1024, "images: " + juce::String ((double) a.amp().getArt().imageBytes() / 1048576.0, 1) + " MB");
 });
 
 static test::Suite frameTime ("amp and cab views: a frame of the window at 2x under 10 ms", []
 {
-    for (auto v : { View::eq, View::amp, View::cab })
+    for (auto [v, model] : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper } })
     {
         Window w (v);
+        test::set (*w.p, ids::ampModel, (float) (int) model);
+        w.frames (30);
         (void) w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f);       // the first paint renders the art
         std::vector<double> times;
         constexpr int n = 40;
@@ -363,7 +388,7 @@ static test::Suite frameTime ("amp and cab views: a frame of the window at 2x un
         }
         std::sort (times.begin(), times.end());
         const double median = times[times.size() / 2], best = times.front(), worst = times.back();
-        std::cout << "    " << viewName (v) << " view, whole window at 2x: median " << juce::String (median, 2) << " ms a frame (best "
+        std::cout << "    " << viewName (v) << " view, " << ampName (model) << ", whole window at 2x: median " << juce::String (median, 2) << " ms a frame (best "
                   << juce::String (best, 2) << ", worst " << juce::String (worst, 2) << ")" << std::endl;
         // the median: other work on the machine (builds, other tests) only ever adds time
         test::check (median < 10.0, juce::String (viewName (v)) + ": " + juce::String (median, 2) + " ms a frame");

@@ -15,7 +15,8 @@ Only these, even where a picture shows more:
   pick), **Transpose** (the whole guitar up or down), **Thicken** (the octave below) and **Bend** (a pitch treadle). The Add pedal
   place offers the ones not on the board, in the order they belong in, and puts each where it belongs: the pitch pedals first,
   the dirt last.
-- Amp: **Tight**, a red high-gain head. The row of amps in 1B shows the amps that exist: one today, centred, no arrows.
+- Amps: **Tight**, a red high-gain head, and **Reaper**, a dark green modern one. The row of amps in 1B shows the amps that exist:
+  two today, centred, no arrows while they all fit.
 - Cab: **4x12 Modern**, a red closed-back straight 4x12, and per side an impulse response from a file instead.
 - Microphones: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84.
 - EQ: ST EQ's engine and display, drawn like the rest of the window.
@@ -32,6 +33,7 @@ Only these, even where a picture shows more:
   | lines | `#bdbac6` with per-line opacity; on a device mixed 30 % toward its colour (`style::rest`) |
   | the Tight amp, the 4x12 Modern cab, the EQ and the global controls | red `#f2605d` |
 | the notch's icons | white (faded while their section is off) |
+  | the Reaper amp | dark green `#1f9a5e`, its covering `#0b1c14` (`style::ampFace`) |
   | Drive | green `#4fca7f` |
   | Growl, Chug, Transpose, Thicken, Bend | yellow `#e9c84a`, teal `#3fc6c4`, pink `#f07ab2`, periwinkle `#8593f7`, lime `#aad651` |
   | Compressor | orange `#f3a14b` |
@@ -62,6 +64,7 @@ settings the output is about as loud as the input.
 | Transpose, Bend, Thicken | new, one shared `Shifter` | a tap reads a short delay line at another speed and jumps to a place where the wave looks the same (correlation, one period or a chord's common one), crossfaded; a pick pulls it straight to the present. No latency reported: on time when shifting down, 2 to 4 ms late when shifting up. 0 semitones = bit for bit the input. Bend's treadle sweeps from the guitar's own pitch to Range. Thicken mixes the octave below, low-passed at High Cut, at equal power. |
 | Drive | new | the circuit itself, solved per sample: the gain loop with its diodes, its small cap and the Drive pot in one equation (only the mids above ~720 Hz drive the clipping, the clean signal is added back), then the exact tone stage, level. Level at noon is about unity at Drive 0. |
 | Tight (amp) | new | high input (Lo = -6 dB); five triode stages in volts, their curves solved once from the tube's equations and the parts around it, with the coupling caps charged by grid current, a cathode voltage that moves, and a loss with its low-pass in front of every grid (so the gain doesn't hiss). The third stage is biased cold and cuts one half of the wave off. Bright = treble boost before the gain, Crunch = the third and fourth stage left out (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull in a real feedback loop with the cab's impedance as its load, driven by Master; Presence and Resonance take feedback away in the highs and the lows; sag. Runs at 176 kHz or more inside, its curves antialiased. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
+| Reaper (amp) | new (`dsp/Reaper.*`) | tight and very saturated, equally loud however hard it is driven: a gentle clip, a filter (lows out, mids up), Drive (0 to 79 dB), a soft-kneed clip, a voicing filter that puts the weight back, a three-band leveller (splits at 69 Hz and 2.19 kHz; lifts what is quiet, holds what is loud), a last filter. Then the tone knobs, 5 = flat: Low, Mid and High are bells at 50 Hz, 666 Hz and 4.18 kHz, Presence a high shelf at 7.8 kHz, 12 dB either way; Volume is 6 dB a step (5 = as loud as Tight). Runs at 176 kHz or more inside, its clips antialiased. Power and Standby as Tight. `Amps` runs the head that is chosen; changing it crossfades (12 ms). |
 | Cab and mics | new, on ST AG's `MicDesigner` / `MicConvolver` approach | each side designs one impulse response on a worker thread from cab + speaker + mic + position + distance: a magnitude curve on a log grid (a large closed box: a low thump near 100 Hz, its box modes, a scoop around 430 Hz, the speakers' two upper-mid peaks, a steep edge near 5 kHz, and narrow cone modes that differ per speaker; mic response; cap = brighter, cone edge = darker; close = proximity bass for directional mics, far = less bass, more early reflections; the neighbouring speakers and the edge of the baffle arrive a little later), made minimum phase, plus the arrival delay by distance (so two mics really comb when mixed, and Phase matters). Zero-latency convolution, crossfaded on change. An impulse-response file replaces cab + mic of its side (wav/aiff, resampled, at most 1 s, kept in the state so a session opens without the file). |
 | Room | shell `Reverb`, small room | fed by each mic's room send (Off at the left end), returned in stereo |
 | EQ | ST AG's port of ST EQ's `Engine` in zero latency (`Source/dsp/Eq*` there) | 8 bands, dynamics, depth, stereo placement; no profile layer |
@@ -84,9 +87,11 @@ Growl: `grl_on` (on), `grl_amount` (0..10, 3), `grl_level` (0..10, 5). Chug: `ch
 (20..20000 Hz, 200). Bend: `bnd_on` (on), `bnd_range` (-24..24, 12), `bnd_pos` (0..100 %, 0). A pedal plays only while it stands on
 the board.
 
-Amp: `amp_model` (choice: Tight), `amp_power` (on), `amp_standby` (off), `amp_input` (choice: High, Low), `amp_gain` (0..10, 7.2),
+Amp: `amp_model` (choice: Tight, Reaper), `amp_power` (on), `amp_standby` (off), `amp_input` (choice: High, Low), `amp_gain` (0..10, 7.2),
 `amp_bright` (off), `amp_crunch` (off), `amp_low` (0..10, 5.5), `amp_mid` (0..10, 3.8), `amp_high` (0..10, 6.4),
-`amp_presence` (0..10, 5.8), `amp_resonance` (0..10, 5), `amp_master` (0..10, 4.5).
+`amp_presence` (0..10, 5.8), `amp_resonance` (0..10, 5), `amp_master` (0..10, 4.5). Power and standby are every head's, the others
+Tight's. Reaper has its own: `reaper_drive`, `reaper_low`, `reaper_mid`, `reaper_high`, `reaper_presence`, `reaper_volume`
+(0..10, 5).
 
 Each mic side `X` = `l`, `r`: `micX_on` (on), `micX_model` (choice: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84;
 l = Dynamic 57, r = Ribbon 121), `cabX_model` (choice: 4x12 Modern), `micX_speaker` (0..3; l = 0, r = 3), `micX_pos`
@@ -109,7 +114,7 @@ In `apvts.state` besides the parameters (they belong to presets): `pedals` (the 
 `growl`, `drive`; a new session has `drive`), `rack` (top to
 bottom: `comp,delay,reverb`), and per side an `IR` child (name, sample rate, samples) when a file is loaded. In `uiState`: the
 view, the EQ's chosen band, the noise the gate has learned and its display's time. Factory presets: Heavy Rhythm (the pictures),
-and nine more of our own.
+and eleven more of our own.
 
 ## Window (window pixels; mockup units x 0.6875)
 - Header 0..44 and footer 668..700 as the shell draws them. Footer: Bypass, Tuner | "2x oversampling, 1.3 ms latency" (a menu
@@ -131,7 +136,10 @@ and nine more of our own.
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.
   Six fit side by side; the board grows with them. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
-  Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click.
+  Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click. Each head has
+  its own front (`AmpArt::layout`): Reaper's (`AmpArtReaper.cpp`) has cut corners, a window hung with a cloak's folds and a
+  scythe across it that lights with the level, and on a plate below one input, six faceted knobs, a cut stone for a lamp and two
+  levers.
 - **Cab** (1C, 1D, 1E): the head on its cab in the middle (click the head to go to Amp); each mic drawn on its speaker, dragged
   over the four speakers to set speaker and position, with its L / R tag. A panel each side, in its cab's colour: the mic menu
   (models, then "Impulse response...") joined to its power button (drawn like the menu, never lit), the cab menu, four knobs like
@@ -165,10 +173,10 @@ After it, each branch owns its own files and touches the others' only through th
 
 | Branch | Files |
 |---|---|
-| `build/amp` | `dsp/Drive.*`, `dsp/Amp.*`, `tests/AmpTests.cpp` |
+| `build/amp` | `dsp/Drive.*`, `dsp/Amp.*`, `dsp/Reaper.*`, `tests/AmpTests.cpp`, `tests/ReaperTests.cpp` |
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
-| `build/amp-view` | `ui/AmpArt.*`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
+| `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
 | `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
 | `build/eq-view` | `ui/EqView.*` (+ its parts, `ui/Eq*.*`), `tests/EqViewTests.cpp` |
 

@@ -13,7 +13,10 @@ namespace
             && a.crunch == b.crunch && juce::approximatelyEqual (a.gain, b.gain) && juce::approximatelyEqual (a.low, b.low)
             && juce::approximatelyEqual (a.mid, b.mid) && juce::approximatelyEqual (a.high, b.high)
             && juce::approximatelyEqual (a.presence, b.presence) && juce::approximatelyEqual (a.resonance, b.resonance)
-            && juce::approximatelyEqual (a.master, b.master);
+            && juce::approximatelyEqual (a.master, b.master) && juce::approximatelyEqual (a.reaper.drive, b.reaper.drive)
+            && juce::approximatelyEqual (a.reaper.low, b.reaper.low) && juce::approximatelyEqual (a.reaper.mid, b.reaper.mid)
+            && juce::approximatelyEqual (a.reaper.high, b.reaper.high) && juce::approximatelyEqual (a.reaper.presence, b.reaper.presence)
+            && juce::approximatelyEqual (a.reaper.volume, b.reaper.volume);
     }
 
     /** What an amp is for, under its name in the row. */
@@ -22,6 +25,7 @@ namespace
         switch (m)
         {
             case AmpModel::tight: return "Rhythm";
+            case AmpModel::reaper: return "Modern";
             case AmpModel::count: break;
         }
         return "";
@@ -29,6 +33,12 @@ namespace
 
     juce::String tipFor (const AmpArt::Control& c)
     {
+        if (c.paramId == ids::reaperDrive) return "Drive: how hard the amp is driven; the loudness stays about the same";
+        if (c.paramId == ids::reaperLow) return "Low: 12 dB either way around 50 Hz, 5 is flat";
+        if (c.paramId == ids::reaperMid) return "Mid: 12 dB either way around 670 Hz, 5 is flat";
+        if (c.paramId == ids::reaperHigh) return "High: 12 dB either way around 4 kHz, 5 is flat";
+        if (c.paramId == ids::reaperPresence) return "Presence: up to 12 dB either way at the top, 5 is flat";
+        if (c.paramId == ids::reaperVolume) return "Volume: 6 dB a step";
         if (c.paramId == ids::ampInput) return c.value < 0.5f ? "High input: the guitar into the full gain" : "Low input: the guitar into 6 dB less gain";
         if (c.paramId == ids::ampGain) return "Gain: how hard the preamp is driven";
         if (c.paramId == ids::ampBright) return "Bright: more top end, most at low gain";
@@ -45,6 +55,20 @@ namespace
     }
 
     juce::Path rr (float x, float y, float w, float h, float r) { return roundedBox ({ x, y, w, h }, r); }
+    juce::Path cutCorners (juce::Rectangle<float> r, float c)
+    {
+        juce::Path p;
+        p.startNewSubPath (r.getX() + c, r.getY());
+        p.lineTo (r.getRight() - c, r.getY());
+        p.lineTo (r.getRight(), r.getY() + c);
+        p.lineTo (r.getRight(), r.getBottom() - c);
+        p.lineTo (r.getRight() - c, r.getBottom());
+        p.lineTo (r.getX() + c, r.getBottom());
+        p.lineTo (r.getX(), r.getBottom() - c);
+        p.lineTo (r.getX(), r.getY() + c);
+        p.closeSubPath();
+        return p;
+    }
 }
 
 /** A chevron at an end of the row of amps (only while there are more than fit). */
@@ -83,18 +107,21 @@ AmpView::AmpView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::am
     shownOnce = true;
     lamp.snap (shownAmp.power && ! shownAmp.standby ? 1.0f : 0.0f);
 
-    for (auto& c : art.controls())
+    for (int m = 0; m < (int) AmpModel::count; ++m)
+    for (auto& c : AmpArt::layout ((AmpModel) m, art.geometry()))
     {
         if (c.paramId.isEmpty()) continue;
         const auto kind = c.kind == AmpArt::Control::Kind::knob ? HotSpot::Kind::knob
                         : c.kind == AmpArt::Control::Kind::jack ? HotSpot::Kind::select
                         : HotSpot::Kind::toggle;
         controls.push_back (std::make_unique<HotSpot> (proc.param (c.paramId), &proc.undoManager, kind, tipFor (c)));
+        places.push_back ({ (AmpModel) m, c });
         auto& h = *controls.back();
         h.selectValue = c.value;
         h.onChange = [this] { repaint(); };
-        addAndMakeVisible (h);
+        addChildComponent (h);
     }
+    showControls();
 
     left = std::make_unique<Arrow>();
     right = std::make_unique<Arrow>();
@@ -118,9 +145,15 @@ juce::AffineTransform AmpView::stackToView() const
 HotSpot* AmpView::getControl (const juce::String& paramId, float selectValue) const
 {
     for (auto& c : controls)
-        if (c->getParameter().getParameterID() == paramId && (selectValue < 0.0f || juce::approximatelyEqual (c->selectValue, selectValue)))
+        if (c->isVisible() && c->getParameter().getParameterID() == paramId && (selectValue < 0.0f || juce::approximatelyEqual (c->selectValue, selectValue)))
             return c.get();
     return nullptr;
+}
+
+/** Only the controls of the head that is there can be touched. */
+void AmpView::showControls()
+{
+    for (size_t i = 0; i < controls.size(); ++i) controls[i]->setVisible (places[i].model == shownAmp.model);
 }
 
 void AmpView::resized()
@@ -130,11 +163,10 @@ void AmpView::resized()
     // the cab under the head fades out: shown to y 660, gone at 776
     art.setFadeDown (660.0f * kMockupUnit - (float) top, 776.0f * kMockupUnit - (float) top);
     const float scale = std::sqrt (std::abs (t.getDeterminant()));
-    size_t i = 0;
-    for (auto& c : art.controls())
+    for (size_t i = 0; i < controls.size(); ++i)
     {
-        if (c.paramId.isEmpty()) continue;
-        auto& h = *controls[i++];
+        const auto& c = places[i].control;
+        auto& h = *controls[i];
         const auto centre = c.centre.transformedBy (t);
         const float r = c.radius * scale;
         const float w = juce::jmax (2.0f * r, h.getKind() == HotSpot::Kind::knob ? 64.0f : 2.0f * r);
@@ -174,23 +206,41 @@ void AmpView::buildRow()
         m.clear();
         m.setColour (ink);
         constexpr float w = 96.0f, h = 40.0f, x = 0.0f, y = rowY - 6.0f;
-        m.fill (rr (x - w / 2, y, w, h, 6.0f), style::hardwareFace());
-        m.line (rr (x - w / 2, y, w, h, 6.0f), 1.0f);
-        m.line (rr (x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, h - 10.0f, 3.0f), 0.5f);
+        const bool reaper = a.model == AmpModel::reaper;
+        const auto outline = reaper ? cutCorners ({ x - w / 2, y, w, h }, 7.0f) : rr (x - w / 2, y, w, h, 6.0f);
+        m.fill (outline, style::ampFace (a.model));
+        m.line (outline, 1.0f);
         juce::Path handle;
         handle.startNewSubPath (x - 14.0f, y);
-        handle.cubicTo (x - 14.0f, y - 7.0f, x + 14.0f, y - 7.0f, x + 14.0f, y);
+        if (reaper) { handle.lineTo (x - 10.0f, y - 5.5f); handle.lineTo (x + 10.0f, y - 5.5f); handle.lineTo (x + 14.0f, y); }
+        else handle.cubicTo (x - 14.0f, y - 7.0f, x + 14.0f, y - 7.0f, x + 14.0f, y);
         m.line (handle, 1.0f);
-        for (int j = 0; j < 3; ++j)
+        if (reaper)
         {
-            const float yy = y + 11.0f + (float) j * 5.0f;
-            juce::Path q;
-            q.startNewSubPath (x - w / 2 + 11.0f, yy);
-            for (int t = 1; t <= 8; ++t)
-                q.quadraticTo (x - w / 2 + 11.0f + ((float) t - 0.5f) * 9.25f, yy + (t % 2 != 0 ? -1.6f : 1.6f), x - w / 2 + 11.0f + (float) t * 9.25f, yy);
-            m.line (q, 0.45f);
+            m.line (cutCorners ({ x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, 18.0f }, 3.0f), 0.5f);
+            juce::Path blade;
+            blade.startNewSubPath (x - 27.0f, y + 20.5f);
+            blade.cubicTo (x - 18.0f, y + 11.0f, x + 4.0f, y + 6.0f, x + 22.0f, y + 8.0f);
+            blade.lineTo (x + 23.0f, y + 12.0f);
+            blade.cubicTo (x + 6.0f, y + 9.5f, x - 12.0f, y + 13.0f, x - 27.0f, y + 20.5f);
+            blade.closeSubPath();
+            m.line (blade, 0.9f);
+            m.line (segment (x + 22.0f, y + 6.5f, x + 28.0f, y + 23.0f), 0.6f);
         }
-        for (float dx = -30.0f; dx <= 30.0f; dx += 12.0f) m.line (circle (x + dx, y + h - 9.5f, 2.2f), 1.0f);
+        else
+        {
+            m.line (rr (x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, h - 10.0f, 3.0f), 0.5f);
+            for (int j = 0; j < 3; ++j)
+            {
+                const float yy = y + 11.0f + (float) j * 5.0f;
+                juce::Path q;
+                q.startNewSubPath (x - w / 2 + 11.0f, yy);
+                for (int t = 1; t <= 8; ++t)
+                    q.quadraticTo (x - w / 2 + 11.0f + ((float) t - 0.5f) * 9.25f, yy + (t % 2 != 0 ? -1.6f : 1.6f), x - w / 2 + 11.0f + (float) t * 9.25f, yy);
+                m.line (q, 0.45f);
+            }
+        }
+        for (float dx = -30.0f; dx <= 30.0f; dx += 12.0f) m.line (circle (x + dx, y + h - (reaper ? 8.5f : 9.5f), 2.2f), 1.0f);
         m.text (a.name, x, rowY + 62.0f, font (14.5f), sel ? style::text() : style::textFooter(), juce::Justification::horizontallyCentred);
         m.text (a.voice, x, rowY + 81.0f, font (12.0f, st::fonts::Weight::medium), sel ? style::textDim() : style::textFaint(), juce::Justification::horizontallyCentred);
         // the chosen one glows
@@ -202,7 +252,7 @@ void AmpView::buildRow()
             e.addEllipse (x - 84.0f, rowY + 42.0f - 52.0f, 168.0f, 104.0f);
             a.glow.shadow (e, col.withAlpha (0.16f), 14.0f);
             juce::Path ring;
-            juce::PathStrokeType (5.0f).createStrokedPath (ring, rr (x - 48.0f, rowY - 6.0f, 96.0f, 40.0f, 6.0f));
+            juce::PathStrokeType (5.0f).createStrokedPath (ring, outline);
             a.glow.shadow (ring, col.withAlpha (0.4f), 6.0f);
         }
         placeRow();
@@ -216,9 +266,11 @@ void AmpView::placeRow()
     const int sel = (int) shownAmp.model;
     for (int i = 0; i < n; ++i)
     {
-        const float x = 800.0f + ((float) (i - sel) - scroll.current) * spacing;
+        const float middle = n > visible() ? (float) sel + scroll.current : 0.5f * (float) (n - 1);      // all of them, while they fit
+        const float x = 800.0f + ((float) i - middle) * spacing;
         auto& a = *amps[(size_t) i];
         const auto shift = juce::AffineTransform::translation (x, 0.0f).followedBy (t);
+        a.shift = shift;
         a.art.setTransform (shift);
         a.glow.setTransform (shift);
         ampSpots[(size_t) i]->setBounds (juce::Rectangle<float> (x - 60.0f, rowY - 14.0f, 120.0f, 104.0f).transformedBy (t).getSmallestIntegerContainer());
@@ -259,7 +311,7 @@ void AmpView::paintRow (juce::Graphics& g)
         else
         {
             juce::Graphics::ScopedSaveState s2 (g);
-            g.reduceClipRegion (a->art.getBounds().transformedBy (fromMockup().translated (0.0f, 0.0f)).expanded (400.0f, 4.0f).getSmallestIntegerContainer());
+            g.reduceClipRegion (a->art.getBounds().transformedBy (a->shift).expanded (2.0f).getSmallestIntegerContainer());
             g.beginTransparencyLayer (0.62f);
             a->art.paint (g, 0.6f / 0.55f);
             g.endTransparencyLayer();
@@ -276,7 +328,7 @@ void AmpView::tick (double dt)
         const bool model = a.model != shownAmp.model;
         shownAmp = a;
         art.setAmp (a);
-        if (model) { buildRow(); scroll.snap (0.0f); placeRow(); }
+        if (model) { showControls(); buildRow(); scroll.snap (0.0f); placeRow(); }
         repaint();
     }
     lamp.setTarget (a.power && ! a.standby ? 1.0f : 0.0f);

@@ -253,16 +253,13 @@ size_t AmpArt::imageBytes() const
     return total;
 }
 
-void AmpArt::build (const Options& o)
+std::vector<AmpArt::Control> AmpArt::layout (AmpModel model, const StackGeometry& s)
 {
-    opts = o;
-    geo = StackGeometry::make (o.cx, o.floor, o.hw);
-    ampColour = style::ampColour (amp.model);
-    const auto& s = geo;
+    if (model == AmpModel::reaper) return reaperLayout (s);
+    std::vector<Control> panel;
     const float ky = s.ky, kr = StackGeometry::knobRadius;
     using K = Control::Kind;
-    panel.clear();
-    auto add = [this] (K kind, const juce::String& id, float x, float y, float r, const juce::String& caption, float value = 0.0f)
+    auto add = [&panel] (K kind, const juce::String& id, float x, float y, float r, const juce::String& caption, float value = 0.0f)
     {
         Control c;
         c.kind = kind; c.paramId = id; c.centre = { x, y }; c.radius = r; c.caption = caption; c.value = value;
@@ -283,11 +280,38 @@ void AmpArt::build (const Options& o)
     add (K::lamp, {}, s.along (392), ky - 1.0f, 7.5f, {});
     add (K::rocker, ids::ampStandby, s.along (418), ky - 1.0f, 10.0f, "Standby");
     add (K::rocker, ids::ampPower, s.along (446), ky - 1.0f, 10.0f, "Power");
+    return panel;
+}
 
-    pointers.assign (7, {});
-    for (auto& p : toggles) p.key = -1.0e9f;
-    for (auto& p : rockers) p.key = -1.0e9f;
+float AmpArt::knobValue (const AmpParams& a, const juce::String& id) noexcept
+{
+    const std::pair<const juce::String&, float> knobs[] {
+        { ids::ampGain, a.gain }, { ids::ampLow, a.low }, { ids::ampMid, a.mid }, { ids::ampHigh, a.high }, { ids::ampPresence, a.presence },
+        { ids::ampResonance, a.resonance }, { ids::ampMaster, a.master },
+        { ids::reaperDrive, a.reaper.drive }, { ids::reaperLow, a.reaper.low }, { ids::reaperMid, a.reaper.mid }, { ids::reaperHigh, a.reaper.high },
+        { ids::reaperPresence, a.reaper.presence }, { ids::reaperVolume, a.reaper.volume } };
+    for (auto& k : knobs)
+        if (k.first == id) return k.second;
+    return 0.0f;
+}
+
+/** The controls of the head that is on the cab now; every piece of them is to be drawn again. */
+void AmpArt::layPanel()
+{
+    ampColour = style::ampColour (amp.model);
+    panel = layout (amp.model, geo);
+    const auto knobs = std::count_if (panel.begin(), panel.end(), [] (const Control& c) { return c.kind == Control::Kind::knob; });
+    pointers.assign ((size_t) knobs, {});
+    for (auto* group : { &toggles, &rockers })
+        for (auto& p : *group) { p.key = -1.0e9f; p.art.clear(); }
     flowKey = -1.0f;
+}
+
+void AmpArt::build (const Options& o)
+{
+    opts = o;
+    geo = StackGeometry::make (o.cx, o.floor, o.hw);
+    layPanel();
     cableInput = -1;
     ampBuilt = false;
     cabBuilt = false;
@@ -308,6 +332,7 @@ void AmpArt::buildHead()
     ++bigBuildCount;
     head.clear();
     head.setColour (ampColour);
+    if (amp.model == AmpModel::reaper) { buildReaperHead(); return; }
     const auto& s = geo;
     const float cx = s.cx, hx = s.hx, hy = s.hy, hw = s.hw, hh = s.hh, tH = StackGeometry::topHead, lw = line();
     const auto ink = style::ink (ampColour, 0.7f);
@@ -435,6 +460,7 @@ void AmpArt::buildFlow()
     tube.clear();
     flow.setColour (ampColour);
     tube.setColour (ampColour);
+    if (amp.model == AmpModel::reaper) { buildReaperFlow(); return; }
     const auto& s = geo;
     std::vector<Obstacle> obs;
     for (auto& c : panel)
@@ -603,7 +629,9 @@ void AmpArt::buildCable()
     cable.clear();
     cable.setColour (ampColour);
     const auto& s = geo;
-    const float jx = s.along (amp.input == AmpInput::low ? 42.0f : 18.0f), ky = s.ky;
+    float jx = s.along (18.0f), ky = s.ky;
+    for (auto& c : panel)                                       // into the input chosen, or the only one there is
+        if (c.kind == Control::Kind::jack && (juce::approximatelyEqual (c.value, 0.0f) || (int) amp.input == (int) c.value)) { jx = c.centre.x; ky = c.centre.y; }
     juce::Path p;
     p.startNewSubPath (jx, ky + 2.0f);
     P c2 (s.hx - 8.0f, s.hb - 2.0f), at (s.cx0 - 10.0f, s.cy0 + 30.0f);
@@ -631,31 +659,32 @@ bool AmpArt::setAmp (const AmpParams& a)
     bool changed = modelChanged;
     if (modelChanged)
     {
-        ampColour = style::ampColour (a.model);
+        layPanel();
         buildHead();
-        for (auto& p : pointers) p.key = -1.0e9f;
-        for (auto& p : toggles) p.key = -1.0e9f;
-        for (auto& p : rockers) p.key = -1.0e9f;
-        flowKey = -1.0f;
+        head.setTransform (toView);
+        for (auto& l : lamps) l.setTransform (toView);
     }
     const float lw = line();
     // the knobs' pointers
-    const float values[] = { a.gain, a.low, a.mid, a.high, a.presence, a.resonance, a.master };
     int k = 0, t = 0, r = 0;
     for (auto& c : panel)
     {
         const float x = c.centre.x, y = c.centre.y;
         if (c.kind == Control::Kind::knob && k < (int) pointers.size())
         {
-            auto& piece = pointers[(size_t) k];
-            const float v = juce::jlimit (0.0f, 1.0f, values[k++] / 10.0f);
+            auto& piece = pointers[(size_t) k++];
+            const float v = juce::jlimit (0.0f, 1.0f, knobValue (a, c.paramId) / 10.0f);
             if (juce::approximatelyEqual (piece.key, v)) continue;
             piece.key = v;
             changed = true;
             piece.art.clear();
             piece.art.setColour (ampColour);
-            const float r0 = StackGeometry::knobRadius, fy = y + 2.8f, an = knobAngle (v);
-            piece.art.line (seg (polar (x, fy, r0 * 0.22f, an), polar (x, fy, r0 * 0.93f, an)), 0.95f, lw);
+            if (a.model == AmpModel::reaper) reaperPointer (piece.art, c, v);
+            else
+            {
+                const float r0 = StackGeometry::knobRadius, fy = y + 2.8f, an = knobAngle (v);
+                piece.art.line (seg (polar (x, fy, r0 * 0.22f, an), polar (x, fy, r0 * 0.93f, an)), 0.95f, lw);
+            }
             piece.art.setTransform (toView);
         }
         else if (c.kind == Control::Kind::toggle && t < 2)
@@ -691,6 +720,12 @@ bool AmpArt::setAmp (const AmpParams& a)
             piece.art.clear();
             piece.art.setColour (ampColour);
             auto& pa = piece.art;
+            if (a.model == AmpModel::reaper)
+            {
+                reaperRocker (pa, c, on);
+                pa.setTransform (toView);
+                continue;
+            }
             pa.line (rr (x - 5.5f, y - 8.5f, 11.0f, 17.0f, 2.2f), 0.85f, lw);
             pa.line (rr (x - 3.8f, y - 6.8f, 7.6f, 12.4f, 1.6f), 0.45f, lw);
             pa.line (segment (x - 3.8f, y + 6.8f, x + 3.8f, y + 6.8f), 0.3f, lw);
@@ -703,7 +738,7 @@ bool AmpArt::setAmp (const AmpParams& a)
         }
     }
     // the lines of the front part round the toggles as they stand
-    const float fk = (a.bright ? 1.0f : 0.0f) + (a.crunch ? 2.0f : 0.0f);
+    const float fk = a.model == AmpModel::tight ? (a.bright ? 1.0f : 0.0f) + (a.crunch ? 2.0f : 0.0f) : 0.0f;
     if (! juce::approximatelyEqual (fk, flowKey))
     {
         changed = true;
@@ -857,7 +892,8 @@ void AmpArt::applyMasks()
         fadeAcross (m, toImage, x0, x1);
     });
     const auto centre = P (s.cx, (s.gy0 + s.ky) * 0.5f).transformedBy (toView), edge = P (s.cx + s.fw * 0.5f, (s.gy0 + s.ky) * 0.5f).transformedBy (toView);
-    tube.setMask ([x0, x1, centre, edge] (juce::Image& m, const juce::AffineTransform& toImage)
+    if (amp.model == AmpModel::reaper) tube.setMask ({});
+    else tube.setMask ([x0, x1, centre, edge] (juce::Image& m, const juce::AffineTransform& toImage)
     {
         {
             juce::Graphics g (m);

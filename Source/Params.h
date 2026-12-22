@@ -69,6 +69,13 @@ namespace ids
     inline const juce::String ampPresence  = "amp_presence";
     inline const juce::String ampResonance = "amp_resonance";
     inline const juce::String ampMaster    = "amp_master";
+    // Reaper's own knobs: every head keeps its settings while another one plays
+    inline const juce::String reaperDrive    = "reaper_drive";
+    inline const juce::String reaperLow      = "reaper_low";
+    inline const juce::String reaperMid      = "reaper_mid";
+    inline const juce::String reaperHigh     = "reaper_high";
+    inline const juce::String reaperPresence = "reaper_presence";
+    inline const juce::String reaperVolume   = "reaper_volume";
 
     /** A mic side: 0 = left ("micl_"), 1 = right ("micr_"). Suffixes: on, model, speaker, pos, dist, level, pan, room, phase. */
     inline juce::String mic (int side, const char* suffix) { return juce::String (side == 0 ? "micl_" : "micr_") + suffix; }
@@ -126,7 +133,7 @@ namespace limits
 // The order of each choice is permanent (it is what a session stores).
 enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, count };
 enum class CabModel   { modern4x12, count };
-enum class AmpModel   { tight, count };
+enum class AmpModel   { tight, reaper, count };
 enum class AmpInput   { high, low };
 enum class ReverbType { room, hall, plate };
 enum class Placement  { stereo, left, right, mid, side };

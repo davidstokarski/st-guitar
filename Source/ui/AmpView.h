@@ -37,12 +37,15 @@ private:
         AmpModel model;
         juce::String name, voice;
         art::LineArt art, glow;
+        juce::AffineTransform shift;                            // where the row has it
         bool selected = false;
     };
     struct Arrow;
 
     art::AmpArt art;
-    std::vector<std::unique_ptr<HotSpot>> controls;
+    std::vector<std::unique_ptr<HotSpot>> controls;             // every head's, only the chosen one's are shown
+    struct Place { AmpModel model; art::AmpArt::Control control; };
+    std::vector<Place> places;                                 // where they are, in the same order
     std::vector<std::unique_ptr<HotSpot>> ampSpots;
     std::vector<std::unique_ptr<Amp>> amps;
     std::unique_ptr<Arrow> left, right;
@@ -52,6 +55,7 @@ private:
     std::array<float, 2> sideLevels { 0.0f, 0.0f };
     st::Animated lamp, scroll;
 
+    void showControls();
     void buildRow();
     void placeRow();
     void paintRow (juce::Graphics&);

@@ -59,6 +59,7 @@ public:
         float radius = 8.0f;                                   // what can be hit (pictures' units)
         juce::String caption;
         float value = 0.0f;                                    // a jack: the input it is (plain value of amp_input)
+        float size = 0.0f;                                     // a knob: the radius it is drawn with
     };
 
     /** One side's mic on the cab. */
@@ -90,6 +91,10 @@ public:
     const Options& options() const noexcept { return opts; }
     const StackGeometry& geometry() const noexcept { return geo; }
     const std::vector<Control>& controls() const noexcept { return panel; }
+    /** What a model's front has on it, and where. */
+    static std::vector<Control> layout (AmpModel, const StackGeometry&);
+    /** What a knob shows (0..10) by its parameter. */
+    static float knobValue (const AmpParams&, const juce::String& paramId) noexcept;
 
     /** What the head's controls show (rebuilds only the pieces that changed; true if any did). */
     bool setAmp (const AmpParams&);
@@ -125,6 +130,8 @@ public:
     juce::Path headOutline() const;
 
     /** How often the big drawings (head, cab, flow) were built: they are built per size and per switch, never per frame. */
+    /** The colour of the head that is on the cab. */
+    juce::Colour colour() const noexcept { return ampColour; }
     int bigBuilds() const noexcept { return bigBuildCount; }
     /** Bytes of the images of every part. */
     size_t imageBytes() const;
@@ -164,8 +171,15 @@ private:
     float flowKey = -1.0f;
 
     std::vector<LineArt*> all();
+    void layPanel();
     void buildHead();
     void buildFlow();
+    // the Reaper head (AmpArtReaper.cpp)
+    static std::vector<Control> reaperLayout (const StackGeometry&);
+    void buildReaperHead();
+    void buildReaperFlow();
+    void reaperPointer (LineArt&, const Control&, float value) const;
+    void reaperRocker (LineArt&, const Control&, bool on) const;
     void buildCab();
     void buildCable();
     void buildMic (int side);

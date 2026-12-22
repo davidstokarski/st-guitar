@@ -27,6 +27,11 @@ namespace
         return { { ids::ampGain, gain }, { ids::ampLow, low }, { ids::ampMid, mid }, { ids::ampHigh, high }, { ids::ampPresence, presence },
                  { ids::ampResonance, resonance }, { ids::ampMaster, master }, { ids::ampBright, on (bright) }, { ids::ampCrunch, on (crunch) } };
     }
+    Values reaper (float driveKnob, float low, float mid, float high, float presence, float volume)
+    {
+        return { { ids::ampModel, index (AmpModel::reaper) }, { ids::reaperDrive, driveKnob }, { ids::reaperLow, low }, { ids::reaperMid, mid },
+                 { ids::reaperHigh, high }, { ids::reaperPresence, presence }, { ids::reaperVolume, volume } };
+    }
     Values mic (int side, MicModel m, int speaker, float pos, float cm, float level, float pan, float room, bool phase = false)
     {
         return { { ids::mic (side, "model"), index (m) }, { ids::mic (side, "speaker"), (float) speaker }, { ids::mic (side, "pos"), pos },
@@ -146,6 +151,19 @@ void registerFactoryPresets (st::PresetManager& p)
         + delay (true, "1/4", 38.0f, 5.0f, 24.0f, true)
         + reverb (true, ReverbType::hall, 28.0f, 7.0f, 3.2f, 4.8f, 20.0f),
         chain ("bend,drive", "comp,delay,reverb"));
+
+    // The green head: it is tight by itself, so the pedal waits; the EQ gives the low mids their body back and calms the top.
+    const auto reaperEq = band (0, Shape::lowCut, 45.0f, 0.0f, 0.75f) + band (1, Shape::bell, 100.0f, 0.0f, 1.0f) + band (2, Shape::bell, 280.0f, 8.0f, 0.55f)
+        + band (3, Shape::bell, 1000.0f, -3.5f, 2.2f) + band (4, Shape::bell, 4900.0f, -8.0f, 1.9f) + band (5, Shape::highCut, 10000.0f, 0.0f, 0.75f);
+    p.addFactoryPreset ("Reaper Rhythm", "Rhythm",
+        Values { { ids::mic (1, "phase"), 1.0f } } + drive (false, 1.2f, 6.2f, 7.4f) + reaper (5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f) + reaperEq,
+        chain ("drive", "comp,delay,reverb"));
+
+    // The same head for a guitar tuned far down: seven semitones lower, doubled, the picks without their boom.
+    p.addFactoryPreset ("Reaper Drop", "Rhythm",
+        Values { { ids::mic (1, "phase"), 1.0f }, { ids::gateThreshold, -58.0f }, { ids::gateRelease, 9.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 12.0f } }
+        + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (6.0f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f) + reaperEq,
+        chain ("transpose,chug,drive", "comp,delay,reverb"));
 }
 
 } // namespace stg

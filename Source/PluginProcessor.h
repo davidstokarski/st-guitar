@@ -70,6 +70,7 @@ private:
         Ref drvOn, drvDrive, drvTone, drvLevel;
         Ref grlOn, grlAmount, grlLevel, chgOn, chgAmount, chgFreq, trnOn, trnSemi, thkOn, thkAmount, thkCut, bndOn, bndRange, bndPos;
         Ref ampModel, ampPower, ampStandby, ampInput, ampGain, ampBright, ampCrunch, ampLow, ampMid, ampHigh, ampPresence, ampResonance, ampMaster;
+        Ref reaperDrive, reaperLow, reaperMid, reaperHigh, reaperPresence, reaperVolume;
         struct Mic { Ref on, model, cab, speaker, pos, dist, level, pan, room, phase; };
         std::array<Mic, stg::limits::numSides> mics;
         Ref eqOn;

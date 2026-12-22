@@ -34,7 +34,7 @@ juce::StringArray cabNames()
 
 const char* ampName (AmpModel m)
 {
-    static const char* names[] = { "Tight" };
+    static const char* names[] = { "Tight", "Reaper" };
     return names[juce::jlimit (0, (int) AmpModel::count - 1, (int) m)];
 }
 
@@ -515,6 +515,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeBool (ids::pedalsOn, "Pedals", true));
         g->addChild (makeBool (ids::cabOn, "Cab", true));
         g->addChild (makeBool (ids::rackOn, "Effects", true));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("reaper", "Reaper");
+        g->addChild (tenth (ids::reaperDrive, "Reaper Drive", 5.0f));
+        g->addChild (tenth (ids::reaperLow, "Reaper Low", 5.0f));
+        g->addChild (tenth (ids::reaperMid, "Reaper Mid", 5.0f));
+        g->addChild (tenth (ids::reaperHigh, "Reaper High", 5.0f));
+        g->addChild (tenth (ids::reaperPresence, "Reaper Presence", 5.0f));
+        g->addChild (tenth (ids::reaperVolume, "Reaper Volume", 5.0f));
         layout.add (std::move (g));
     }
     return layout;

@@ -25,6 +25,7 @@ static test::Suite ids_ ("parameters: every id, once", []
                                  ids::bendOn, ids::bendRange, ids::bendPosition,
                                  ids::ampModel, ids::ampPower, ids::ampStandby, ids::ampInput, ids::ampGain, ids::ampBright, ids::ampCrunch,
                                  ids::ampLow, ids::ampMid, ids::ampHigh, ids::ampPresence, ids::ampResonance, ids::ampMaster, ids::eqOn,
+                                 ids::reaperDrive, ids::reaperLow, ids::reaperMid, ids::reaperHigh, ids::reaperPresence, ids::reaperVolume,
                                  ids::compOn, ids::compThresh, ids::compRatio, ids::compAttack, ids::compRelease, ids::compMakeup, ids::compMix,
                                  ids::delayOn, ids::delayTime, ids::delaySync, ids::delayNote, ids::delayFeedback, ids::delayTone, ids::delayMix, ids::delayPingPong,
                                  ids::reverbOn, ids::reverbType, ids::reverbPre, ids::reverbSize, ids::reverbDecay, ids::reverbDamp, ids::reverbMix };
@@ -110,7 +111,7 @@ static test::Suite choices ("parameters: choices in their order", []
     test::check (names (ids::reverbType) == juce::StringArray { "Room", "Hall", "Plate" }, "reverbs: " + names (ids::reverbType).joinIntoString (", "));
     test::check (names (ids::mic (0, "model")) == micNames() && names (ids::mic (1, "model")) == micNames(), "mics: " + names (ids::mic (0, "model")).joinIntoString (", "));
     test::check (micNames().size() == 5 && micNames()[(int) MicModel::dynamic57] == micName (MicModel::dynamic57), "mic names");
-    test::check (names (ids::cab (0)) == cabNames() && names (ids::ampModel) == ampNames(), "cabs and amps");
+    test::check (names (ids::cab (0)) == cabNames() && names (ids::ampModel) == juce::StringArray { "Tight", "Reaper" } && ampNames().size() == (int) AmpModel::count, "cabs and amps");
     test::check (names (ids::band (0, "shape")).size() == 8 && names (ids::band (0, "slope"))[1] == "12 dB/oct", "band shapes and slopes");
     test::check (getNoteValueNames().size() == 15 && getNoteValueNames()[0] == "1/32 triplet", "note values: " + getNoteValueNames().joinIntoString (", "));
 });
@@ -206,5 +207,5 @@ static test::Suite hosts ("parameters: hosts can set every one (no NaN, a text f
     }
     test::check (bad.isEmpty(), "parameters a host can't use: " + bad.joinIntoString (", "));
     const auto s = p.readSettings();
-    test::check (s.amp.model == AmpModel::tight && s.cab.mics[0].cab == CabModel::modern4x12, "the one amp and the one cab");
+    test::check (s.amp.model == AmpModel::tight && s.cab.mics[0].cab == CabModel::modern4x12, "Tight on the one cab");
 });

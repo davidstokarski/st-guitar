@@ -63,6 +63,12 @@ struct BendParams
     float position = 0.0f;                                      // the treadle, 0 = heel .. 1 = toe
 };
 
+/** The Reaper head's knobs, 0..10: 5 is flat for the four tone knobs, Volume is 6 dB a step. */
+struct ReaperParams
+{
+    float drive = 5.0f, low = 5.0f, mid = 5.0f, high = 5.0f, presence = 5.0f, volume = 5.0f;
+};
+
 struct AmpParams
 {
     AmpModel model = AmpModel::tight;
@@ -71,6 +77,7 @@ struct AmpParams
     float gain = 7.2f;                                          // 0..10, also the tone stack and the power amp below
     bool bright = false, crunch = false;
     float low = 5.5f, mid = 3.8f, high = 6.4f, presence = 5.8f, resonance = 5.0f, master = 4.5f;
+    ReaperParams reaper;                                        // power and standby above are every head's, the other knobs Tight's
 };
 
 /** One side of the cab: its cab, and the mic on it. */
