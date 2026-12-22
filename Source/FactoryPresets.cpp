@@ -32,6 +32,21 @@ namespace
         return { { ids::ampModel, index (AmpModel::reaper) }, { ids::reaperDrive, driveKnob }, { ids::reaperLow, low }, { ids::reaperMid, mid },
                  { ids::reaperHigh, high }, { ids::reaperPresence, presence }, { ids::reaperVolume, volume } };
     }
+    Values chime (float normal, float brilliant, float low, float high, float cut, float volume)
+    {
+        return { { ids::ampModel, index (AmpModel::chime) }, { ids::chimeNormal, normal }, { ids::chimeBrilliant, brilliant }, { ids::chimeLow, low },
+                 { ids::chimeHigh, high }, { ids::chimeCut, cut }, { ids::chimeVolume, volume } };
+    }
+    Values glass (float gain, bool bright, float low, float mid, float high, float springs, float volume, float speed = 4.0f, float depth = 0.0f)
+    {
+        return { { ids::ampModel, index (AmpModel::glass) }, { ids::glassGain, gain }, { ids::glassBright, on (bright) }, { ids::glassLow, low }, { ids::glassMid, mid },
+                 { ids::glassHigh, high }, { ids::glassReverb, springs }, { ids::glassSpeed, speed }, { ids::glassDepth, depth }, { ids::glassVolume, volume } };
+    }
+    Values squeeze (float input, float output, float ratio, float attack, float release, float dry)
+    {
+        return { { ids::squeezeOn, 1.0f }, { ids::squeezeInput, input }, { ids::squeezeOutput, output }, { ids::squeezeRatio, ratio },
+                 { ids::squeezeAttack, attack }, { ids::squeezeRelease, release }, { ids::squeezeDry, dry } };
+    }
     Values mic (int side, MicModel m, int speaker, float pos, float cm, float level, float pan, float room)
     {
         return { { ids::mic (side, "model"), index (m) }, { ids::mic (side, "speaker"), (float) speaker }, { ids::mic (side, "pos"), pos },
@@ -163,6 +178,39 @@ void registerFactoryPresets (st::PresetManager& p)
         steep + Values { { ids::gateThreshold, -58.0f }, { ids::gateRelease, 9.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 12.0f } }
         + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (6.0f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f),
         chain ("transpose,chug,drive", "comp,delay,reverb"));
+
+    // The copper head as it is played most: open chords that ring, a hard pick just breaks up.
+    const Values open { { ids::gateThreshold, -74.0f } };
+    p.addFactoryPreset ("Chime Jangle", "Clean",
+        open + drive (false, 2.0f, 6.2f, 7.4f) + chime (2.0f, 4.0f, 4.6f, 5.6f, 2.5f, 4.4f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f)
+        + reverb (true, ReverbType::room, 10.0f, 4.5f, 1.3f, 4.4f, 16.0f),
+        chain ("drive", "comp,delay,reverb"));
+
+    // Turned up until the power tubes sing, the drive in front of it, dotted echoes.
+    p.addFactoryPreset ("Chime Pushed", "Lead",
+        open + drive (true, 1.8f, 6.0f, 7.6f) + chime (3.5f, 6.6f, 4.2f, 5.4f, 4.0f, 4.0f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/8 dotted", 36.0f, 5.4f, 20.0f)
+        + reverb (true, ReverbType::plate, 18.0f, 5.5f, 2.0f, 4.6f, 16.0f),
+        chain ("drive", "comp,delay,reverb"));
+
+    // The ice-blue head, clean, its own springs, every note as loud as the last.
+    p.addFactoryPreset ("Glass Clean", "Clean",
+        open + squeeze (4.6f, 5.2f, 4.0f, 0.4f, 180.0f, 3.0f) + drive (false, 2.0f, 6.2f, 7.4f) + glass (3.4f, true, 4.0f, 5.5f, 5.0f, 3.2f, 4.8f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
+        chain ("squeeze,drive", "comp,delay,reverb"));
+
+    // Slow and deep: the amp's tremolo, plenty of springs.
+    p.addFactoryPreset ("Glass Tremolo", "Clean",
+        open + drive (false, 2.0f, 6.2f, 7.4f) + glass (4.0f, false, 4.4f, 6.0f, 5.6f, 5.0f, 4.8f, 3.4f, 5.2f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
+        chain ("drive", "comp,delay,reverb"));
+
+    // On the edge: clean under the fingers, grinding under the pick, the drive as a push.
+    p.addFactoryPreset ("Glass Edge", "Lead",
+        open + squeeze (5.0f, 5.4f, 4.0f, 0.5f, 200.0f, 4.0f) + drive (true, 2.4f, 5.6f, 7.0f) + glass (5.6f, false, 3.4f, 7.0f, 5.2f, 2.8f, 4.2f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 26.0f, 4.6f, 14.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
+        chain ("squeeze,drive", "comp,delay,reverb"));
 }
 
 } // namespace stg

@@ -346,9 +346,9 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
 
         // the others go where they belong in the signal, whatever the order they are added in
-        for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::bend, PedalId::thicken }) board.add (id);
+        for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::squeeze, PedalId::bend, PedalId::thicken }) board.add (id);
         w.frames (90);
-        test::check (toText (p.getBoard()) == "transpose,bend,thicken,chug,growl,drive", "each where it belongs: " + toText (p.getBoard()));
+        test::check (toText (p.getBoard()) == "transpose,bend,thicken,squeeze,chug,growl,drive", "each where it belongs: " + toText (p.getBoard()));
         const auto window = board.getLocalBounds();
         int right = 0;
         for (int i = 0; i < p.getBoard().size; ++i)
@@ -362,7 +362,7 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         test::check (! board.getAddPlace().isVisible() && items (board.addMenu()).first.isEmpty(), "nothing left to add: no place for it");
         p.undoManager.undo();
         w.frames (60);
-        test::check (toText (p.getBoard()) == "transpose,bend,chug,growl,drive" && board.getAddPlace().isVisible(), "adding is one undo step");
+        test::check (toText (p.getBoard()) == "transpose,bend,squeeze,chug,growl,drive" && board.getAddPlace().isVisible(), "adding is one undo step");
     }
 });
 
@@ -523,7 +523,7 @@ static test::Suite frameTime ("views: a frame of the window takes under 10 ms at
     measure (View::pedals, {}, "Pedals");
     measure (View::effects, {}, "Effects");
     measure (View::effects, [] (StGuitarProcessor& p) { p.getEngine().tunerOpen.store (true); }, "Effects with the tuner open");
-    measure (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,chug,growl,drive")); }, "Pedals, all six");
+    measure (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive")); }, "Pedals, all of them");
     measure (View::amp, {}, "Amp with the gate's panel open", true);
 });
 
@@ -543,10 +543,10 @@ namespace
     void everyPedal (StGuitarProcessor& p)
     {
         test::showView (p, View::pedals);
-        p.setBoard (boardFromText ("transpose,bend,thicken,chug,growl,drive"));
+        p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive"));
         test::set (p, ids::transposeSemitones, -5.0f);
     }
-    test::Shot sixPedals ("3K_pedals_all_six", everyPedal);
+    test::Shot sixPedals ("3K_pedals_all", everyPedal);
     test::Shot threePedals ("3L_pedals_three", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("transpose,growl,drive")); });
     test::Shot toeDown ("3M_pedals_toe_down", [] (StGuitarProcessor& p) { everyPedal (p); test::set (p, ids::bendPosition, 100.0f); test::set (p, ids::chugOn, 0.0f); });
     test::Shot gate ("4A_gate_panel", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e)

@@ -95,6 +95,8 @@ public:
     static std::vector<Control> layout (AmpModel, const StackGeometry&);
     /** What a knob shows (0..10) by its parameter. */
     static float knobValue (const AmpParams&, const juce::String& paramId) noexcept;
+    /** Whether a toggle is on by its parameter. */
+    static bool toggleValue (const AmpParams&, const juce::String& paramId) noexcept;
 
     /** What the head's controls show (rebuilds only the pieces that changed; true if any did). */
     bool setAmp (const AmpParams&);
@@ -164,7 +166,7 @@ private:
 
     LineArt head, flow, tube, cabArt, cabArtRight, squiggle, cable;
     std::vector<Piece> pointers;                               // the knobs', in the order of `panel`
-    std::array<Piece, 2> toggles, rockers;                     // Bright, Crunch; Standby, Power
+    std::array<Piece, 2> toggles, rockers;                     // Bright, Crunch (or Glass's Bright); Standby, Power
     std::array<LineArt, 2> lamps;
     std::array<MicPiece, 2> mics;
     int bigBuildCount = 0, cableInput = -1;
@@ -173,6 +175,7 @@ private:
     std::vector<LineArt*> all();
     void layPanel();
     void buildHead();
+    void buildBody();                                          // the box with its top and handle, rounded corners
     void buildFlow();
     // the Reaper head (AmpArtReaper.cpp)
     static std::vector<Control> reaperLayout (const StackGeometry&);
@@ -180,6 +183,16 @@ private:
     void buildReaperFlow();
     void reaperPointer (LineArt&, const Control&, float value) const;
     void reaperRocker (LineArt&, const Control&, bool on) const;
+    // the Chime head (AmpArtChime.cpp)
+    static std::vector<Control> chimeLayout (const StackGeometry&);
+    void buildChimeHead();
+    void buildChimeFlow();
+    void chimePointer (LineArt&, const Control&, float value) const;
+    // the Glass head (AmpArtGlass.cpp)
+    static std::vector<Control> glassLayout (const StackGeometry&);
+    void buildGlassHead();
+    void buildGlassFlow();
+    void glassPointer (LineArt&, const Control&, float value) const;
     void buildCab();
     void buildCable();
     void buildMic (int side);

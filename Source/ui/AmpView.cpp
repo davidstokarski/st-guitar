@@ -7,18 +7,6 @@ namespace
 {
     using namespace art;
 
-    bool same (const AmpParams& a, const AmpParams& b) noexcept
-    {
-        return a.model == b.model && a.power == b.power && a.standby == b.standby && a.input == b.input && a.bright == b.bright
-            && a.crunch == b.crunch && juce::approximatelyEqual (a.gain, b.gain) && juce::approximatelyEqual (a.low, b.low)
-            && juce::approximatelyEqual (a.mid, b.mid) && juce::approximatelyEqual (a.high, b.high)
-            && juce::approximatelyEqual (a.presence, b.presence) && juce::approximatelyEqual (a.resonance, b.resonance)
-            && juce::approximatelyEqual (a.master, b.master) && juce::approximatelyEqual (a.reaper.drive, b.reaper.drive)
-            && juce::approximatelyEqual (a.reaper.low, b.reaper.low) && juce::approximatelyEqual (a.reaper.mid, b.reaper.mid)
-            && juce::approximatelyEqual (a.reaper.high, b.reaper.high) && juce::approximatelyEqual (a.reaper.presence, b.reaper.presence)
-            && juce::approximatelyEqual (a.reaper.volume, b.reaper.volume);
-    }
-
     /** What an amp is for, under its name in the row. */
     const char* voiceOf (AmpModel m)
     {
@@ -26,6 +14,8 @@ namespace
         {
             case AmpModel::tight: return "Rhythm";
             case AmpModel::reaper: return "Modern";
+            case AmpModel::chime: return "Jangle";
+            case AmpModel::glass: return "Clean";
             case AmpModel::count: break;
         }
         return "";
@@ -33,6 +23,20 @@ namespace
 
     juce::String tipFor (const AmpArt::Control& c)
     {
+        if (c.paramId == ids::chimeNormal) return "Normal: the volume of the fuller, darker channel; it plays together with Brilliant";
+        if (c.paramId == ids::chimeBrilliant) return "Brilliant: the volume of the bright channel, and how hard it drives the amp";
+        if (c.paramId == ids::chimeLow) return "Low: the Brilliant channel's bass";
+        if (c.paramId == ids::chimeHigh) return "High: the Brilliant channel's treble";
+        if (c.paramId == ids::chimeCut) return "Cut: takes the top off both channels in the power amp; 0 is open";
+        if (c.paramId == ids::chimeVolume || c.paramId == ids::glassVolume) return "Volume: how loud the amp leaves, 6 dB a step; the sound stays the same";
+        if (c.paramId == ids::glassGain) return "Gain: clean up to about the middle, breaking up from there";
+        if (c.paramId == ids::glassBright) return "Bright: more top end, most at low gain";
+        if (c.paramId == ids::glassLow) return "Low: the tone network's bass";
+        if (c.paramId == ids::glassMid) return "Mid: scooped to the left, full to the right";
+        if (c.paramId == ids::glassHigh) return "High: the tone network's treble";
+        if (c.paramId == ids::glassReverb) return "Reverb: how much comes back from the amp's springs";
+        if (c.paramId == ids::glassSpeed) return "Speed: how fast the tremolo turns";
+        if (c.paramId == ids::glassDepth) return "Depth: how deep the tremolo goes; 0 is off";
         if (c.paramId == ids::reaperDrive) return "Drive: how hard the amp is driven; the loudness stays about the same";
         if (c.paramId == ids::reaperLow) return "Low: 12 dB either way around 50 Hz, 5 is flat";
         if (c.paramId == ids::reaperMid) return "Mid: 12 dB either way around 670 Hz, 5 is flat";
@@ -206,7 +210,7 @@ void AmpView::buildRow()
         m.clear();
         m.setColour (ink);
         constexpr float w = 96.0f, h = 40.0f, x = 0.0f, y = rowY - 6.0f;
-        const bool reaper = a.model == AmpModel::reaper;
+        const bool reaper = a.model == AmpModel::reaper, chime = a.model == AmpModel::chime, glass = a.model == AmpModel::glass;
         const auto outline = reaper ? cutCorners ({ x - w / 2, y, w, h }, 7.0f) : rr (x - w / 2, y, w, h, 6.0f);
         m.fill (outline, style::ampFace (a.model));
         m.line (outline, 1.0f);
@@ -227,6 +231,38 @@ void AmpView::buildRow()
             m.line (blade, 0.9f);
             m.line (segment (x + 22.0f, y + 6.5f, x + 28.0f, y + 23.0f), 0.6f);
         }
+        else if (chime)
+        {
+            // the lattice, and the bell in the middle of it
+            const juce::Rectangle<float> win (x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, 18.0f);
+            m.line (art::roundedBox (win, 3.0f), 0.5f);
+            for (int side = -1; side <= 1; side += 2)
+                for (int j = 0; j < 14; ++j)
+                {
+                    const float x0 = win.getX() + 4.0f + (float) j * 6.5f, x1 = x0 + (float) side * 9.0f;
+                    if (juce::jmin (x0, x1) < win.getX() + 1.0f || juce::jmax (x0, x1) > win.getRight() - 1.0f || std::abs (0.5f * (x0 + x1) - x) < 14.0f) continue;
+                    m.line (segment (x0, win.getY() + 1.5f, x1, win.getBottom() - 1.5f), 0.4f);
+                }
+            juce::Path bell;
+            bell.startNewSubPath (x - 7.0f, y + 19.5f);
+            bell.cubicTo (x - 4.0f, y + 17.0f, x - 5.5f, y + 8.0f, x, y + 8.0f);
+            bell.cubicTo (x + 5.5f, y + 8.0f, x + 4.0f, y + 17.0f, x + 7.0f, y + 19.5f);
+            bell.closeSubPath();
+            m.line (bell, 0.95f);
+        }
+        else if (glass)
+        {
+            // cut glass: facets from edge to edge
+            const juce::Rectangle<float> win (x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, 18.0f);
+            m.line (art::roundedBox (win, 2.0f), 0.6f);
+            const std::array<float, 9> up { 0.0f, 0.10f, 0.24f, 0.37f, 0.49f, 0.62f, 0.75f, 0.88f, 1.0f }, down { 0.05f, 0.17f, 0.30f, 0.44f, 0.56f, 0.68f, 0.82f, 0.95f, 1.0f };
+            for (size_t j = 0; j + 1 < up.size(); ++j)
+            {
+                const float a0 = win.getX() + win.getWidth() * up[j], b0 = win.getX() + win.getWidth() * down[j], a1 = win.getX() + win.getWidth() * up[j + 1];
+                m.line (segment (a0, win.getY(), b0, win.getBottom()), j % 3 == 1 ? 0.8f : 0.45f);
+                m.line (segment (b0, win.getBottom(), a1, win.getY()), j % 3 == 2 ? 0.8f : 0.45f);
+            }
+        }
         else
         {
             m.line (rr (x - w / 2 + 5.0f, y + 5.0f, w - 10.0f, h - 10.0f, 3.0f), 0.5f);
@@ -240,7 +276,7 @@ void AmpView::buildRow()
                 m.line (q, 0.45f);
             }
         }
-        for (float dx = -30.0f; dx <= 30.0f; dx += 12.0f) m.line (circle (x + dx, y + h - (reaper ? 8.5f : 9.5f), 2.2f), 1.0f);
+        for (float dx = -30.0f; dx <= 30.0f; dx += 12.0f) m.line (circle (x + dx, y + h - (a.model == AmpModel::tight ? 9.5f : 8.5f), 2.2f), 1.0f);
         m.text (a.name, x, rowY + 62.0f, font (14.5f), sel ? style::text() : style::textFooter(), juce::Justification::horizontallyCentred);
         m.text (a.voice, x, rowY + 81.0f, font (12.0f, st::fonts::Weight::medium), sel ? style::textDim() : style::textFaint(), juce::Justification::horizontallyCentred);
         // the chosen one glows
@@ -323,7 +359,7 @@ void AmpView::paintRow (juce::Graphics& g)
 void AmpView::tick (double dt)
 {
     const auto a = proc.readSettings().amp;
-    if (! same (a, shownAmp))
+    if (! (a == shownAmp))
     {
         const bool model = a.model != shownAmp.model;
         shownAmp = a;

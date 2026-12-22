@@ -63,6 +63,29 @@ private:
     void follow (float blockPeak, double seconds, double amountNow) noexcept;
 };
 
+/** Squeeze: a very fast compressor of the kind that turns itself down by what leaves it. Its threshold stands still: Input
+    drives the guitar into it, Output brings the level back, Ratio (4:1 .. 20:1) is how firmly it holds. Attack is in
+    millionths of a second, so even the pick is caught; Release lets go in two steps, quickly after a pick and more slowly
+    after a held chord. The harder it works, the more of its own colour it adds. Dry mixes the guitar as it came in under it. */
+class Squeeze
+{
+public:
+    void prepare (double sampleRate, int maxBlock);
+    void reset() noexcept;
+    void process (float* const* x, int n, const SqueezeParams&) noexcept;
+
+    /** How far it turns down now, in dB (0 .. ; for the pedal's lights and tests). Any thread. */
+    float getGainReductionDb() const noexcept { return shown.load (std::memory_order_relaxed); }
+
+private:
+    std::array<circuit::OnePole, 2> dc;
+    double fs = 96000.0, gDc = 0.0, ease = 0.0;
+    circuit::Eased input, output, dry, ratio;           // input and output in dB
+    double down = 0.0, held = 0.0, gain = 1.0;          // the gain reduction (dB), what of it has lasted
+    bool fresh = true;
+    std::atomic<float> shown { 0.0f };
+};
+
 /** Transpose: the whole guitar up or down by semitones. 0 passes it bit for bit. */
 class Transpose
 {

@@ -275,7 +275,7 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     Window w (View::amp);
     auto& amp = w.amp();
     const auto& art = amp.getArt();
-    for (auto [model, wanted] : { std::pair { AmpModel::reaper, 6 }, std::pair { AmpModel::tight, 7 } })
+    for (auto [model, wanted] : { std::pair { AmpModel::reaper, 6 }, std::pair { AmpModel::chime, 6 }, std::pair { AmpModel::glass, 8 }, std::pair { AmpModel::tight, 7 } })
     {
         test::set (*w.p, ids::ampModel, (float) (int) model);
         w.frames (2);
@@ -326,6 +326,12 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     press (ids::ampPower);
     test::check (test::get (*w.p, ids::ampPower) < 0.5f, "Power off");
     press (ids::ampPower);
+    test::set (*w.p, ids::ampModel, (float) (int) AmpModel::glass);
+    w.frames (2);
+    press (ids::glassBright);
+    test::check (test::get (*w.p, ids::glassBright) > 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "Glass's own Bright on");
+    press (ids::glassBright);
+    test::check (test::get (*w.p, ids::glassBright) < 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "and off, Tight's as it was");
     test::check (amp.getNumAmps() == (int) AmpModel::count, "the row shows the amps there are");
     amp.scrollRow (1);
     w.frames (60);
@@ -370,7 +376,8 @@ static test::Suite cached ("amp and cab art: built once, not per frame", []
 
 static test::Suite frameTime ("amp and cab views: a frame of the window at 2x under 10 ms", []
 {
-    for (auto [v, model] : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper } })
+    for (auto [v, model] : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper },
+                              std::pair { View::amp, AmpModel::chime }, std::pair { View::amp, AmpModel::glass }, std::pair { View::cab, AmpModel::glass } })
     {
         Window w (v);
         test::set (*w.p, ids::ampModel, (float) (int) model);

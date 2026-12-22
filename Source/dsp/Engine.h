@@ -2,7 +2,7 @@
 #include "Gate.h"
 #include "Drive.h"
 #include "Pedals.h"
-#include "Reaper.h"
+#include "Amps.h"
 #include "Cab.h"
 #include "Room.h"
 #include "Eq.h"
@@ -85,6 +85,7 @@ public:
     Drive drive;
     Growl growl;
     Chug chug;
+    Squeeze squeeze;
     Transpose transpose;
     Thicken thicken;
     Bend bend;

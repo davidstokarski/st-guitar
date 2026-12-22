@@ -216,29 +216,89 @@ test::Suite sGrowl ("pedals: Growl grinds the lows and keeps the guitar's level"
     check (partial (dirty, fs, 240.0, 0.4, 0.95) > partial (dirty, fs, 80.0, 0.4, 0.95) - 20.0, "no third harmonic: " + num (partial (dirty, fs, 240.0, 0.4, 0.95)) + " dB");
 });
 
+test::Suite sSqueeze ("pedals: Squeeze holds what is loud, grabs in under a millisecond, lets go slowly", []
+{
+    const double rate = 96000.0;                                    // the engine's at 2x
+    auto run = [&] (const Buf& in, SqueezeParams p) { Squeeze q; q.prepare (rate, kMaxChunk); return through (in, [&] (float** x, int n, int) { q.process (x, n, p); }); };
+    const auto steady = [&] (double db, SqueezeParams p, double hz = 1000.0)
+    {
+        return partial (run (sine (rate, 1.0, 1000.0, (float) std::pow (10.0, db / 20.0)), p), rate, hz, 0.5, 0.95);
+    };
+    SqueezeParams p;
+    // quiet notes pass by, louder all the same; loud ones are held at the ratio
+    const double makeup = steady (-50.0, p) + 50.0;
+    check (makeup > 4.0 && makeup < 7.0 && std::abs (steady (-40.0, p) + 40.0 - makeup) < 0.1, "below the threshold nothing is squeezed: " + num (makeup) + " dB louder");
+    for (auto [ratio, most] : { std::pair { 4.0f, 0.32 }, std::pair { 8.0f, 0.20 }, std::pair { 20.0f, 0.13 } })
+    {
+        p.ratio = ratio;
+        const double slope = (steady (-7.0, p) - steady (-13.0, p)) / 6.0;
+        check (slope > 0.6 / ratio && slope < most, "ratio " + num (ratio, 0) + ": 6 dB more in, " + num (6.0 * slope, 2) + " dB more out");
+    }
+    // its lights say what it does
+    p = {};
+    Squeeze lit;
+    lit.prepare (rate, kMaxChunk);
+    through (sine (rate, 1.0, 1000.0, 0.5f), [&] (float** x, int n, int) { lit.process (x, n, p); });
+    const double down = makeup - 6.02 - steady (-6.02, p);
+    check (std::abs (lit.getGainReductionDb() - down) < 1.0, "the lights show " + num (lit.getGainReductionDb()) + " dB, it takes " + num (down) + " dB");
+    // its colour grows with what it does
+    check (steady (-6.0, p, 2000.0) > steady (-6.0, p) - 60.0 && steady (-30.0, p, 2000.0) < steady (-30.0, p) - 80.0, "the second harmonic comes with the squeeze");
+
+    // a burst: how long the loud start gets through, and how long the quiet after it stays down
+    auto burst = [&] (float attackMs, float releaseMs)
+    {
+        SqueezeParams q;
+        q.attackMs = attackMs;
+        q.releaseMs = releaseMs;
+        auto in = sine (rate, 6.0, 4000.0, 0.5f);
+        for (int i = 0; i < in.getNumSamples(); ++i) if (i < (int) rate || i >= (int) (2.0 * rate)) for (int c = 0; c < 2; ++c) in.setSample (c, i, 0.01f * in.getSample (c, i));
+        const auto out = run (in, q);
+        const auto level = [&] (double at, double width) { return levelDb (out, rate, at, at + width); };
+        const double held = level (1.9, 0.05), free = level (0.9, 0.05);
+        double grab = 0.0, back = 0.0;
+        while (grab < 0.05 && level (1.0 + grab, 0.0005) > held + 3.0) grab += 0.00025;
+        while (back < 3.9 && level (2.001 + back, 0.005) < free - 3.0) back += 0.005;
+        return std::pair { 1000.0 * grab, 1000.0 * back };
+    };
+    const auto [fastGrab, fastBack] = burst (0.02f, 50.0f);
+    const auto [slowGrab, slowBack] = burst (0.8f, 1100.0f);
+    check (fastGrab < 1.0 && slowGrab > fastGrab && slowGrab < 6.0, "it grabs within " + num (fastGrab, 2) + " .. " + num (slowGrab, 2) + " ms");
+    check (fastBack > 80.0 && fastBack < 900.0 && slowBack > 2.0 * fastBack, "it has let go after " + num (fastBack, 0) + " .. " + num (slowBack, 0) + " ms");
+
+    // Dry puts the guitar back under it; a guitar comes out about as loud as it went in, more even
+    const auto guitar = plucked (rate, 4.0, { 110.0, 164.8 }, 0.5, 0.25, 0.4f);
+    const auto out = run (guitar, {});
+    const double change = levelDb (out, rate, 0.5, 4.0) - levelDb (guitar, rate, 0.5, 4.0);
+    const double before = levelDb (guitar, rate, 1.0, 1.05) - levelDb (guitar, rate, 1.4, 1.45), after = levelDb (out, rate, 1.0, 1.05) - levelDb (out, rate, 1.4, 1.45);
+    check (std::abs (change) < 4.0 && after < before - 3.0, "a guitar: " + num (change) + " dB louder, from pick to ring " + num (before) + " -> " + num (after) + " dB");
+    p.dry = 10.0f;
+    check (steady (-6.0, p) > steady (-6.0, {}) + 4.0, "Dry adds the guitar as it came in");
+});
+
 //==============================================================================
 struct All
 {
-    Growl growl; Chug chug; Transpose transpose; Thicken thicken; Bend bend;
-    GrowlParams g; ChugParams c; TransposeParams t; ThickenParams k; BendParams b;
-    void prepare (double rate) { growl.prepare (rate, kMaxChunk); chug.prepare (rate, kMaxChunk); transpose.prepare (rate, kMaxChunk); thicken.prepare (rate, kMaxChunk); bend.prepare (rate, kMaxChunk); g.on = c.on = t.on = k.on = b.on = true; }
+    Growl growl; Chug chug; Transpose transpose; Thicken thicken; Bend bend; Squeeze squeeze;
+    GrowlParams g; ChugParams c; TransposeParams t; ThickenParams k; BendParams b; SqueezeParams s;
+    void prepare (double rate) { growl.prepare (rate, kMaxChunk); chug.prepare (rate, kMaxChunk); transpose.prepare (rate, kMaxChunk); thicken.prepare (rate, kMaxChunk); bend.prepare (rate, kMaxChunk); squeeze.prepare (rate, kMaxChunk); g.on = c.on = t.on = k.on = b.on = s.on = true; }
     void process (int which, float* const* x, int n)
     {
         if (which == 0) growl.process (x, n, g);
         else if (which == 1) chug.process (x, n, c);
         else if (which == 2) transpose.process (x, n, t);
         else if (which == 3) thicken.process (x, n, k);
-        else bend.process (x, n, b);
+        else if (which == 4) bend.process (x, n, b);
+        else squeeze.process (x, n, s);
     }
 };
-const char* pedalNames[] = { "Growl", "Chug", "Transpose", "Thicken", "Bend" };
+const char* pedalNames[] = { "Growl", "Chug", "Transpose", "Thicken", "Bend", "Squeeze" };
 
 test::Suite sAbuse ("pedals: knobs thrown around, noise, silence: nothing breaks, two equal channels stay equal", []
 {
     juce::Random r (11);
     juce::ScopedNoDenormals quick;
     for (double rate : { 44100.0, 96000.0, 192000.0 })
-        for (int which = 0; which < 5; ++which)
+        for (int which = 0; which < 6; ++which)
         {
             auto a = std::make_unique<All>();
             a->prepare (rate);
@@ -253,6 +313,8 @@ test::Suite sAbuse ("pedals: knobs thrown around, noise, silence: nothing breaks
                     a->c.amount = r.nextFloat() * 10.0f; a->c.frequency = 20.0f * std::pow (125.0f, r.nextFloat());
                     a->t.semitones = (float) (r.nextInt (49) - 24);
                     a->k.amount = r.nextFloat() * 10.0f; a->k.highCut = 20.0f * std::pow (1000.0f, r.nextFloat());
+                    a->s.input = r.nextFloat() * 10.0f; a->s.output = r.nextFloat() * 6.0f; a->s.ratio = 4.0f + 16.0f * r.nextFloat(); a->s.dry = r.nextFloat() * 10.0f;
+                    a->s.attackMs = 0.02f + 0.78f * r.nextFloat(); a->s.releaseMs = 50.0f + 1050.0f * r.nextFloat();
                     a->b.range = (float) (r.nextInt (49) - 24); a->b.position = r.nextFloat();
                 }
                 a->process (which, x, n);
@@ -270,7 +332,7 @@ test::Suite sCost ("pedals: what each costs", []
 {
     juce::ScopedNoDenormals quick;
     double total = 0.0;
-    for (int which = 0; which < 5; ++which)
+    for (int which = 0; which < 6; ++which)
     {
         auto a = std::make_unique<All>();
         a->prepare (96000.0);                                               // the engine's rate at 2x
@@ -288,17 +350,17 @@ test::Suite sCost ("pedals: what each costs", []
         total += best;
     }
    #if ! JUCE_DEBUG
-    check (total < 60.0, "the five together: " + num (total) + " ms per second of sound");
+    check (total < 60.0, "the six together: " + num (total) + " ms per second of sound");
    #endif
 });
 
 test::Suite sBoard ("pedals: on the board, in the plug-in", []
 {
     auto p = test::prepared();
-    p->setBoard (boardFromText ("transpose,bend,thicken,chug,growl,drive"));
+    p->setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive"));
     check (p->getBoard().pack() == boardFromText (toText (p->getBoard())).pack(), "the board as text and back");
     const int latency = p->getLatencySamples();
-    const juce::String switches[] = { ids::transposeOn, ids::bendOn, ids::thickenOn, ids::chugOn, ids::growlOn, ids::driveOn };
+    const juce::String switches[] = { ids::transposeOn, ids::bendOn, ids::thickenOn, ids::squeezeOn, ids::chugOn, ids::growlOn, ids::driveOn };
     juce::MidiBuffer midi;
     const auto play = [&] (int blocks)
     {
@@ -315,7 +377,7 @@ test::Suite sBoard ("pedals: on the board, in the plug-in", []
     for (auto& id : switches) test::set (*p, id, 1.0f);
     test::set (*p, ids::transposeSemitones, -2.0f);
     test::set (*p, ids::bendPosition, 50.0f);
-    check (finite (play (120), 8.0f), "all six at once");
+    check (finite (play (120), 8.0f), "all of them at once");
     check (p->getLatencySamples() == latency, "the pedals add latency");
     // each one in and out while a chord rings: audible, and no broken samples
     for (auto& id : switches)

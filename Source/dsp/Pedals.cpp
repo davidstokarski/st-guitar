@@ -89,6 +89,85 @@ void Growl::process (float* const* x, int n, const GrowlParams& p) noexcept
 }
 
 //==============================================================================
+// Squeeze
+//==============================================================================
+namespace
+{
+    constexpr double kSqueezeThreshold = -20.0;         // dBFS at 4:1; the firmer ratios start a little higher
+    constexpr double kSqueezeKnee = 4.8;                // dB coming in, whatever the ratio
+    constexpr double kSqueezeStep = 4.0;                // dB per step of Input and Output
+    constexpr double kSqueezeLinger = 0.3;              // seconds more to let go after a long squeeze
+    constexpr double kSqueezeMakeup = 5.6;              // so that the defaults leave the guitar about as loud as it came in
+    constexpr double kNeper = 8.685889638065035;        // dB
+}
+
+void Squeeze::prepare (double sampleRate, int)
+{
+    fs = sampleRate > 0.0 ? sampleRate : 96000.0;
+    gDc = onePole (8.0, fs);
+    ease = easeFor (fs);
+    reset();
+}
+
+void Squeeze::reset() noexcept
+{
+    dc = {};
+    down = held = 0.0;
+    gain = 1.0;
+    fresh = true;
+    shown.store (0.0f, std::memory_order_relaxed);
+}
+
+void Squeeze::process (float* const* x, int n, const SqueezeParams& p) noexcept
+{
+    input.target = kSqueezeStep * (juce::jlimit (0.0, 10.0, (double) p.input) - 5.0);
+    output.target = kSqueezeStep * (juce::jlimit (0.0, 10.0, (double) p.output) - 5.0) + kSqueezeMakeup;
+    dry.target = juce::square (juce::jlimit (0.0, 1.0, p.dry * 0.1));
+    ratio.target = juce::jlimit (4.0, 20.0, (double) p.ratio);
+    if (fresh) { fresh = false; for (auto* e : { &input, &output, &dry, &ratio }) e->snap (e->target); }
+    const double dt = 1.0 / fs, attack = juce::jlimit (0.02, 0.8, (double) p.attackMs) * 0.001, release = juce::jlimit (50.0, 1100.0, (double) p.releaseMs) * 0.001;
+    const double hold = 1.0 - std::exp (-dt / 0.45);
+    float most = 0.0f;
+
+    for (int start = 0; start < n; start += kBlock)
+    {
+        const int end = juce::jmin (n, start + kBlock);
+        const double inv = 1.0 / (end - start);
+        double in = std::exp (input.value / kNeper), out = std::exp (output.value / kNeper), d = dry.value;
+        for (auto* e : { &input, &output, &dry, &ratio }) e->step (ease);
+        const double inStep = (std::exp (input.value / kNeper) - in) * inv, outStep = (std::exp (output.value / kNeper) - out) * inv, dStep = (dry.value - d) * inv;
+        const double slope = ratio.value - 1.0, threshold = kSqueezeThreshold + 0.2 * (ratio.value - 4.0);
+        const double knee = kSqueezeKnee / slope;       // what is left of it going out
+        const double catching = 1.0 - std::exp (-dt / (attack * ratio.value));
+        for (int i = start; i < end; ++i)
+        {
+            in += inStep; out += outStep; d += dStep;
+            double loud = 0.0;
+            for (int c = 0; c < 2; ++c)
+            {
+                const double y = gain * in * x[c][i];
+                loud = juce::jmax (loud, std::abs (y));
+                const double coloured = y + 0.09 * (1.0 - gain) * y * y;
+                const double wet = std::tanh (0.7 * coloured) / 0.7;
+                x[c][i] = (float) (d * x[c][i] + out * dc[(size_t) c].hp (wet, gDc));
+            }
+            // what left it, over the threshold, sets how far it goes down
+            const double over = (kNeper * std::log (juce::jmax (1.0e-6, loud)) - threshold) / knee;
+            const double wanted = over < -8.0 ? 0.0 : kSqueezeKnee * circuit::softplus (over);
+            if (wanted > down) down += catching * (wanted - down);
+            else down -= down * dt / (release + kSqueezeLinger * juce::jmin (1.0, held / juce::jmax (1.0, down)));
+            held += hold * (down - held);
+            gain = std::exp (-down / kNeper);
+        }
+        most = juce::jmax (most, (float) down);
+    }
+    if (down < 1.0e-9) down = 0.0;
+    if (held < 1.0e-9) held = 0.0;
+    for (auto& f : dc) f.flush();
+    shown.store (most, std::memory_order_relaxed);
+}
+
+//==============================================================================
 // Chug
 //==============================================================================
 namespace

@@ -1,4 +1,5 @@
 #include "Params.h"
+#include "dsp/Settings.h"
 
 namespace stg
 {
@@ -34,7 +35,7 @@ juce::StringArray cabNames()
 
 const char* ampName (AmpModel m)
 {
-    static const char* names[] = { "Tight", "Reaper" };
+    static const char* names[] = { "Tight", "Reaper", "Chime", "Glass" };
     return names[juce::jlimit (0, (int) AmpModel::count - 1, (int) m)];
 }
 
@@ -77,12 +78,13 @@ namespace
 {
     struct PedalInfo { const char* key; const char* name; const char* purpose; int rank; };
     constexpr PedalInfo pedalInfos[] = {
-        { "drive",     "Drive",     "overdrive",                    5 },
-        { "growl",     "Growl",     "low dirt under the guitar",    4 },
-        { "chug",      "Chug",      "tightens the pick attack",     3 },
+        { "drive",     "Drive",     "overdrive",                    6 },
+        { "growl",     "Growl",     "low dirt under the guitar",    5 },
+        { "chug",      "Chug",      "tightens the pick attack",     4 },
         { "transpose", "Transpose", "the whole guitar up or down",  0 },
         { "thicken",   "Thicken",   "an octave below",              2 },
-        { "bend",      "Bend",      "pitch under your foot",        1 } };
+        { "bend",      "Bend",      "pitch under your foot",        1 },
+        { "squeeze",   "Squeeze",   "evens out the picking",        3 } };
     static_assert (std::size (pedalInfos) == (size_t) PedalId::count);
     const PedalInfo& infoOf (PedalId p) noexcept { return pedalInfos[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
 }
@@ -103,7 +105,7 @@ const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", 
 const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 juce::String pedalSwitch (PedalId p)
 {
-    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn };
+    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn, ids::squeezeOn };
     return all[juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
 }
 
@@ -525,6 +527,43 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (tenth (ids::reaperHigh, "Reaper High", 5.0f));
         g->addChild (tenth (ids::reaperPresence, "Reaper Presence", 5.0f));
         g->addChild (tenth (ids::reaperVolume, "Reaper Volume", 5.0f));
+        layout.add (std::move (g));
+    }
+    {
+        const ChimeParams d;
+        auto g = group ("chime", "Chime");
+        g->addChild (tenth (ids::chimeNormal, "Chime Normal", d.normal));
+        g->addChild (tenth (ids::chimeBrilliant, "Chime Brilliant", d.brilliant));
+        g->addChild (tenth (ids::chimeLow, "Chime Low", d.low));
+        g->addChild (tenth (ids::chimeHigh, "Chime High", d.high));
+        g->addChild (tenth (ids::chimeCut, "Chime Cut", d.cut));
+        g->addChild (tenth (ids::chimeVolume, "Chime Volume", d.volume));
+        layout.add (std::move (g));
+    }
+    {
+        const GlassParams d;
+        auto g = group ("glass", "Glass");
+        g->addChild (tenth (ids::glassGain, "Glass Gain", d.gain));
+        g->addChild (makeBool (ids::glassBright, "Glass Bright", d.bright));
+        g->addChild (tenth (ids::glassLow, "Glass Low", d.low));
+        g->addChild (tenth (ids::glassMid, "Glass Mid", d.mid));
+        g->addChild (tenth (ids::glassHigh, "Glass High", d.high));
+        g->addChild (tenth (ids::glassReverb, "Glass Reverb", d.reverb));
+        g->addChild (tenth (ids::glassSpeed, "Glass Tremolo Speed", d.speed));
+        g->addChild (tenth (ids::glassDepth, "Glass Tremolo Depth", d.depth));
+        g->addChild (tenth (ids::glassVolume, "Glass Volume", d.volume));
+        layout.add (std::move (g));
+    }
+    {
+        const SqueezeParams d;
+        auto g = group ("squeeze", "Squeeze");
+        g->addChild (makeBool (ids::squeezeOn, "Squeeze", true));
+        g->addChild (tenth (ids::squeezeInput, "Squeeze Input", d.input));
+        g->addChild (tenth (ids::squeezeOutput, "Squeeze Output", d.output));
+        g->addChild (makeFloat (ids::squeezeRatio, "Squeeze Ratio", skewed (4.0f, 20.0f, 9.0f, 0.01f), d.ratio, ratio()));
+        g->addChild (makeFloat (ids::squeezeAttack, "Squeeze Attack", skewed (0.02f, 0.8f, 0.2f, 0.001f), d.attackMs, millis()));
+        g->addChild (makeFloat (ids::squeezeRelease, "Squeeze Release", skewed (50.0f, 1100.0f, 250.0f, 0.1f), d.releaseMs, millis()));
+        g->addChild (tenth (ids::squeezeDry, "Squeeze Dry", d.dry));
         layout.add (std::move (g));
     }
     return layout;

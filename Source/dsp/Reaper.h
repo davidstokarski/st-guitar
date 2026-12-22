@@ -1,7 +1,6 @@
 #pragma once
 #include "Settings.h"
 #include "AmpBlocks.h"
-#include "Amp.h"
 
 namespace stg
 {
@@ -121,31 +120,6 @@ private:
     void updateTones() noexcept;
     void level (Channel&) const noexcept;
     double tick (Channel&, double x, const Glide&) const noexcept;
-};
-
-//==============================================================================
-/** The head there is on the cab: every amp model, the chosen one playing. Changing it while it plays crossfades. The engine
-    runs it as one part. */
-class Amps
-{
-public:
-    void prepare (double sampleRate, int maxBlock);
-    void reset() noexcept;
-    void process (float* const* x, int n, const AmpParams&) noexcept;
-    int latencySamples() const noexcept { return 0; }
-    float getLamp() const noexcept { return playing.load (std::memory_order_relaxed) == AmpModel::reaper ? reaper.getLamp() : tight.getLamp(); }
-
-private:
-    Amp tight;
-    Reaper reaper;
-    std::atomic<AmpModel> playing { AmpModel::tight };
-    AmpModel next = AmpModel::tight;                                       // what is fading in (the same as `playing`: nothing)
-    float fade = 0.0f, fadeStep = 0.001f;
-    bool fresh = true;
-    std::array<std::vector<float>, 2> other;
-
-    void run (AmpModel, float* const* x, int n, const AmpParams&) noexcept;
-    void restart (AmpModel) noexcept;
 };
 
 } // namespace stg

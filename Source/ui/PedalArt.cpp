@@ -34,7 +34,14 @@ namespace
                 { &ids::thickenCut, "High cut", "High cut: takes the top off the octave below" } } },
             { "Bend", "Pitch treadle",
               { { &ids::bendRange, "Range", "Range: how far the pitch goes with the toe all the way down (semitones)" },
-                { &ids::bendPosition, "", "Treadle: drag up to press the toe down; automate it or map it to a foot controller in your host" } } } } };
+                { &ids::bendPosition, "", "Treadle: drag up to press the toe down; automate it or map it to a foot controller in your host" } } },
+            { "Squeeze", "Fast compressor",
+              { { &ids::squeezeInput, "Input", "Input: how hard the guitar goes into the compressor (its threshold stands still)" },
+                { &ids::squeezeOutput, "Output", "Output: brings the level back (4 dB a step)" },
+                { &ids::squeezeDry, "Dry", "Dry: the guitar as it came in, mixed under the squeezed one" },
+                { &ids::squeezeAttack, "Attack", "Attack: how fast it grabs; to the left even the pick is caught, to the right the pick gets through" },
+                { &ids::squeezeRatio, "Ratio", "Ratio: how firmly it holds, 4:1 to 20:1" },
+                { &ids::squeezeRelease, "Release", "Release: how fast it lets go" } } } } };
         return all[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
     }
 
@@ -78,7 +85,7 @@ namespace
                 a.line (wave (box, 1.5f), 0.85f);
                 a.line (wave (box.reduced (0.0f, 6.0f), 3.0f), 0.34f);
                 break;
-            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::count: default: break;
+            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::squeeze: case PedalId::count: default: break;
         }
     }
 
@@ -150,11 +157,11 @@ namespace
     }
 }
 
-float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend ? 236.0f : 200.0f; }
+float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend ? 236.0f : p == PedalId::squeeze ? 216.0f : 180.0f; }
 
 juce::Point<float> PedalUnit::lampAt() const noexcept
 {
-    return pedal == PedalId::bend ? juce::Point<float> (width * 0.5f, 74.0f) : juce::Point<float> (width * 0.5f, 238.0f);
+    return pedal == PedalId::bend ? juce::Point<float> (width * 0.5f, 74.0f) : juce::Point<float> (width * 0.5f, pedal == PedalId::squeeze ? 233.0f : 238.0f);
 }
 
 juce::Point<float> PedalUnit::footswitchAt() const noexcept
@@ -259,7 +266,7 @@ void PedalUnit::build()
     // the name in outlined letters as large as the pedal allows (40 at most)
     const auto nameFont = [] (float size) { return art::font (size, st::fonts::Weight::bold, 0.12f); };
     const auto nameText = hw::upper (spec.name);
-    const float nameSize = juce::jmin (40.0f, 40.0f * (w - 40.0f) / juce::GlyphArrangement::getStringWidth (nameFont (40.0f), nameText));
+    const float nameSize = juce::jmin (40.0f, 40.0f * (w - 42.0f) / juce::GlyphArrangement::getStringWidth (nameFont (40.0f), nameText));
     const juce::String switchTip = "Footswitch: turns the " + juce::String (spec.name) + " on or off";
     const auto& knobs = spec.knobs;
 
@@ -305,10 +312,27 @@ void PedalUnit::build()
             engrave (cx, 206.0f, knobs[0].caption, 9.5f);
             feats.push_back (art::Feature::box ({ cx - 48.0f, 160.0f, 96.0f, 50.0f }, 14.0f));
         }
+        else if (pedal == PedalId::squeeze)             // two that set the level, three that set how it squeezes, the dry one between
+        {
+            const std::array<std::array<float, 3>, 6> at { { { -61.0f, 82.0f, 22.5f }, { 61.0f, 82.0f, 22.5f }, { 0.0f, 78.0f, 14.5f },
+                                                             { -63.0f, 165.0f, 16.0f }, { 0.0f, 165.0f, 16.0f }, { 63.0f, 165.0f, 16.0f } } };
+            for (size_t i = 0; i < at.size(); ++i)
+                addKnob (*knobs[i].id, cx + at[i][0], at[i][1], at[i][2], knobs[i].caption, knobs[i].tooltip);
+            for (int i = 0; i < (int) reductionSteps.size(); ++i)
+            {
+                const auto l = reductionLight (i);
+                a.line (art::circle (l.x, l.y, 3.4f), 0.7f);
+                a.line (art::circle (l.x, l.y, 1.7f), 0.3f);
+            }
+            const auto first = reductionLight (0), last = reductionLight ((int) reductionSteps.size() - 1);
+            engrave (first.x - 15.0f, first.y + 2.6f, "1", 7.0f);
+            engrave (last.x + 16.0f, last.y + 2.6f, "20", 7.0f);
+            feats.push_back (art::Feature::box ({ first.x - 24.0f, first.y - 9.0f, last.x - first.x + 48.0f, 18.0f }, 9.0f));
+        }
         else                                            // two knobs, what the pedal does under them
         {
-            addKnob (*knobs[0].id, cx - 47.0f, 98.0f, 26.0f, knobs[0].caption, knobs[0].tooltip);
-            addKnob (*knobs[1].id, cx + 47.0f, 98.0f, 26.0f, knobs[1].caption, knobs[1].tooltip);
+            addKnob (*knobs[0].id, cx - 44.0f, 98.0f, 24.5f, knobs[0].caption, knobs[0].tooltip);
+            addKnob (*knobs[1].id, cx + 44.0f, 98.0f, 24.5f, knobs[1].caption, knobs[1].tooltip);
             const juce::Rectangle<float> picture (cx - 34.0f, 184.0f, 68.0f, 26.0f);
             motif (a, pedal, picture);
             feats.push_back (art::Feature::box (picture.expanded (14.0f, 10.0f), 14.0f));
@@ -332,8 +356,35 @@ void PedalUnit::build()
     finish();
 }
 
+juce::Point<float> PedalUnit::reductionLight (int i) const noexcept
+{
+    return { width * 0.5f + ((float) i - 0.5f * (float) (reductionSteps.size() - 1)) * 15.0f, 261.0f };
+}
+
+void PedalUnit::tick (double dt)
+{
+    Hardware::tick (dt);
+    if (pedal != PedalId::squeeze) return;
+    const float target = switchedOn() ? proc.getEngine().squeeze.getGainReductionDb() : 0.0f;
+    reduction.setTarget (target);
+    reduction.tick (dt, target > reduction.current ? 60.0f : 14.0f);
+    if (std::abs (reduction.current - paintedReduction) < 0.05f) return;
+    paintedReduction = reduction.current;
+    const auto first = reductionLight (0), last = reductionLight ((int) reductionSteps.size() - 1);
+    repaint (juce::Rectangle<float> (first, last).expanded (20.0f).transformedBy (toLocal()).getSmallestIntegerContainer());
+}
+
 void PedalUnit::paintLive (juce::Graphics& g)
 {
+    if (pedal == PedalId::squeeze)
+    {
+        const float k = std::sqrt (std::abs (toLocal().getDeterminant()));
+        for (int i = 0; i < (int) reductionSteps.size(); ++i)
+        {
+            const float from = i == 0 ? 0.0f : reductionSteps[(size_t) i - 1], lit = juce::jlimit (0.0f, 1.0f, (reduction.current - from) / (reductionSteps[(size_t) i] - from));
+            paintLampLight (g, reductionLight (i).transformedBy (toLocal()), 3.4f * k, colour, lit * onAmount.current, glow());
+        }
+    }
     const float u = std::sqrt (std::abs (toLocal().getDeterminant()));
     paintLampLight (g, lampAt().transformedBy (toLocal()), 5.5f * u, colour, onAmount.current, glow());
 }

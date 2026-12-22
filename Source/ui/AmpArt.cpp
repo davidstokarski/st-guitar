@@ -256,6 +256,8 @@ size_t AmpArt::imageBytes() const
 std::vector<AmpArt::Control> AmpArt::layout (AmpModel model, const StackGeometry& s)
 {
     if (model == AmpModel::reaper) return reaperLayout (s);
+    if (model == AmpModel::chime) return chimeLayout (s);
+    if (model == AmpModel::glass) return glassLayout (s);
     std::vector<Control> panel;
     const float ky = s.ky, kr = StackGeometry::knobRadius;
     using K = Control::Kind;
@@ -289,10 +291,19 @@ float AmpArt::knobValue (const AmpParams& a, const juce::String& id) noexcept
         { ids::ampGain, a.gain }, { ids::ampLow, a.low }, { ids::ampMid, a.mid }, { ids::ampHigh, a.high }, { ids::ampPresence, a.presence },
         { ids::ampResonance, a.resonance }, { ids::ampMaster, a.master },
         { ids::reaperDrive, a.reaper.drive }, { ids::reaperLow, a.reaper.low }, { ids::reaperMid, a.reaper.mid }, { ids::reaperHigh, a.reaper.high },
-        { ids::reaperPresence, a.reaper.presence }, { ids::reaperVolume, a.reaper.volume } };
+        { ids::reaperPresence, a.reaper.presence }, { ids::reaperVolume, a.reaper.volume },
+        { ids::chimeNormal, a.chime.normal }, { ids::chimeBrilliant, a.chime.brilliant }, { ids::chimeLow, a.chime.low }, { ids::chimeHigh, a.chime.high },
+        { ids::chimeCut, a.chime.cut }, { ids::chimeVolume, a.chime.volume },
+        { ids::glassGain, a.glass.gain }, { ids::glassLow, a.glass.low }, { ids::glassMid, a.glass.mid }, { ids::glassHigh, a.glass.high },
+        { ids::glassReverb, a.glass.reverb }, { ids::glassSpeed, a.glass.speed }, { ids::glassDepth, a.glass.depth }, { ids::glassVolume, a.glass.volume } };
     for (auto& k : knobs)
         if (k.first == id) return k.second;
     return 0.0f;
+}
+
+bool AmpArt::toggleValue (const AmpParams& a, const juce::String& id) noexcept
+{
+    return id == ids::ampBright ? a.bright : id == ids::ampCrunch ? a.crunch : id == ids::glassBright && a.glass.bright;
 }
 
 /** The controls of the head that is on the cab now; every piece of them is to be drawn again. */
@@ -327,21 +338,15 @@ void AmpArt::build (const Options& o)
 }
 
 //==============================================================================
-void AmpArt::buildHead()
+void AmpArt::buildBody()
 {
-    ++bigBuildCount;
-    head.clear();
-    head.setColour (ampColour);
-    if (amp.model == AmpModel::reaper) { buildReaperHead(); return; }
     const auto& s = geo;
     const float cx = s.cx, hx = s.hx, hy = s.hy, hw = s.hw, hh = s.hh, tH = StackGeometry::topHead, lw = line();
-    const auto ink = style::ink (ampColour, 0.7f);
-
     // the body: its top seen from above, the outline, filled dark, a soft glow round it
     const auto top = topFace (head, hx, hy, hw, tH, tH * 0.22f, lw, 1.0e6f);
     auto outline = top;
     outline.addPath (rr (hx, hy, hw, hh, 11.0f));
-    head.fill (outline, style::hardwareFace());
+    head.fill (outline, style::ampFace (amp.model));
     head.halo (outline, 0.26f, line (5.0f), 8.0f);
 
     // the handle lies on the top: two caps and the strap arching up from them
@@ -368,6 +373,26 @@ void AmpArt::buildHead()
                                  [front] (float x, float y) { return sdRoundRect (x, y, front, 5.0f); }, co))
             head.line (l.path, 0.3f - 0.12f * l.level, lw);
     }
+    for (float x : { hx + hw * 0.07f, hx + hw * 0.87f }) head.line (rr (x, s.hb, hw * 0.06f, 5.0f, 2.0f), 0.6f, lw);
+}
+
+void AmpArt::buildHead()
+{
+    ++bigBuildCount;
+    head.clear();
+    head.setColour (ampColour);
+    switch (amp.model)
+    {
+        case AmpModel::reaper: buildReaperHead(); return;
+        case AmpModel::chime:  buildChimeHead(); return;
+        case AmpModel::glass:  buildGlassHead(); return;
+        case AmpModel::tight: case AmpModel::count: default: break;
+    }
+    const auto& s = geo;
+    const float lw = line();
+    const auto ink = style::ink (ampColour, 0.7f);
+
+    buildBody();
     // the front sits a little in: from above you see the floor of the recess
     head.line (rr (s.fx0, s.gy0, s.fw, s.py1 - s.gy0, 4.0f), 0.9f, lw);
     {
@@ -378,7 +403,6 @@ void AmpArt::buildHead()
         p.lineTo (s.fx0 + s.fw - 0.5f, s.py1 - 0.5f);
         head.line (p, 0.35f, lw);
     }
-    for (float x : { hx + hw * 0.07f, hx + hw * 0.87f }) head.line (rr (x, s.hb, hw * 0.06f, 5.0f, 2.0f), 0.6f, lw);
     // the valves' light behind the front
     const float by = (s.gy0 + s.ky) * 0.5f;
     head.halo (rr (s.fx0 + 40.0f, by - 16.0f, s.fw - 80.0f, 32.0f, 16.0f), 0.13f, 32.0f, 30.0f);
@@ -460,7 +484,13 @@ void AmpArt::buildFlow()
     tube.clear();
     flow.setColour (ampColour);
     tube.setColour (ampColour);
-    if (amp.model == AmpModel::reaper) { buildReaperFlow(); return; }
+    switch (amp.model)
+    {
+        case AmpModel::reaper: buildReaperFlow(); return;
+        case AmpModel::chime:  buildChimeFlow(); return;
+        case AmpModel::glass:  buildGlassFlow(); return;
+        case AmpModel::tight: case AmpModel::count: default: break;
+    }
     const auto& s = geo;
     std::vector<Obstacle> obs;
     for (auto& c : panel)
@@ -680,6 +710,8 @@ bool AmpArt::setAmp (const AmpParams& a)
             piece.art.clear();
             piece.art.setColour (ampColour);
             if (a.model == AmpModel::reaper) reaperPointer (piece.art, c, v);
+            else if (a.model == AmpModel::chime) chimePointer (piece.art, c, v);
+            else if (a.model == AmpModel::glass) glassPointer (piece.art, c, v);
             else
             {
                 const float r0 = StackGeometry::knobRadius, fy = y + 2.8f, an = knobAngle (v);
@@ -690,7 +722,7 @@ bool AmpArt::setAmp (const AmpParams& a)
         else if (c.kind == Control::Kind::toggle && t < 2)
         {
             auto& piece = toggles[(size_t) t++];
-            const bool on = c.paramId == ids::ampBright ? a.bright : a.crunch;
+            const bool on = toggleValue (a, c.paramId);
             if (juce::approximatelyEqual (piece.key, on ? 1.0f : 0.0f)) continue;
             piece.key = on ? 1.0f : 0.0f;
             changed = true;
@@ -892,7 +924,7 @@ void AmpArt::applyMasks()
         fadeAcross (m, toImage, x0, x1);
     });
     const auto centre = P (s.cx, (s.gy0 + s.ky) * 0.5f).transformedBy (toView), edge = P (s.cx + s.fw * 0.5f, (s.gy0 + s.ky) * 0.5f).transformedBy (toView);
-    if (amp.model == AmpModel::reaper) tube.setMask ({});
+    if (amp.model != AmpModel::tight) tube.setMask ({});
     else tube.setMask ([x0, x1, centre, edge] (juce::Image& m, const juce::AffineTransform& toImage)
     {
         {

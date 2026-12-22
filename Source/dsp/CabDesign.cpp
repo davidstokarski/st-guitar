@@ -280,6 +280,10 @@ float CabDesign::headDb (AmpModel head, float hz) noexcept
                  + hump (hz, 3500.0f, 0.35f, 2.5f) - 1.9f;
         case AmpModel::reaper:     // a little of the body the head itself leaves out, and none of the mics' presence on top of its own
             return hump (hz, 86.0f, 0.41f, -3.8f) + hump (hz, 345.0f, 0.76f, 2.9f) + hump (hz, 2250.0f, 0.25f, -5.3f) + hump (hz, 6430.0f, 0.3f, -6.6f) - 1.2f;
+        case AmpModel::chime:      // as if the box were open at the back: hardly any thump, the voice forward, and its own sparkle
+            return hump (hz, 118.0f, 0.65f, -12.5f) + hump (hz, 870.0f, 0.75f, 6.0f) + hump (hz, 3550.0f, 0.48f, 5.5f);
+        case AmpModel::glass:      // open at the back too, and smoother on top
+            return hump (hz, 118.0f, 0.55f, -6.5f) + hump (hz, 620.0f, 0.5f, 3.0f) + hump (hz, 2500.0f, 0.35f, -2.5f) + hump (hz, 5200.0f, 0.4f, -3.0f);
         case AmpModel::count:
         default:
             return 0.0f;

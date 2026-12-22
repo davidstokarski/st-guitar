@@ -67,9 +67,9 @@ public:
     void add (PedalId);
 
     /** The pictures' geometry (their units): the board, the row of pedals and the place after them, the hint. */
-    static constexpr float boardW = 1280.0f, longBoardW = 1504.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
+    static constexpr float boardW = 1280.0f, longBoardW = 1564.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
     static constexpr float pedalTop = 300.0f, placeH = 400.0f, placeDrop = 52.0f, rowCentre = 800.0f, hintY = 902.0f;
-    static constexpr float widestGap = 50.0f, widestPlace = 230.0f, slimPlace = 130.0f, longestRow = 1456.0f;
+    static constexpr float widestGap = 50.0f, widestPlace = 230.0f, slimPlace = 130.0f, longestRow = 1524.0f;
 
 private:
     static constexpr int numPedals = (int) PedalId::count;

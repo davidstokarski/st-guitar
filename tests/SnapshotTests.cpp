@@ -9,6 +9,11 @@ namespace
     test::Shot amp     ("1B_amp",     [] (StGuitarProcessor& p) { test::showView (p, View::amp); });
     test::Shot reaper  ("1H_amp_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 1.0f); test::set (p, ids::reaperDrive, 6.5f); test::set (p, ids::reaperLow, 6.0f); test::set (p, ids::reaperMid, 3.8f); test::set (p, ids::reaperPresence, 5.8f); });
     test::Shot reaperC ("1I_cab_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 1.0f); });
+    test::Shot chime   ("1J_amp_chime", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 2.0f); test::set (p, ids::chimeNormal, 3.5f); test::set (p, ids::chimeBrilliant, 5.8f); });
+    test::Shot chimeC  ("1K_cab_chime", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 2.0f); });
+    test::Shot glass   ("1L_amp_glass", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 3.0f); test::set (p, ids::glassBright, 1.0f); test::set (p, ids::glassDepth, 4.0f); });
+    test::Shot glassC  ("1M_cab_glass", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 3.0f); });
+    test::Shot squeeze ("1N_pedals_squeeze", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("squeeze,drive")); test::set (p, ids::squeezeDry, 3.0f); });
     test::Shot cab     ("1C_cab",     [] (StGuitarProcessor& p) { test::showView (p, View::cab); });
     test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::showView (p, View::eq); });
     test::Shot effects ("1G_effects", [] (StGuitarProcessor& p) { test::showView (p, View::effects); });

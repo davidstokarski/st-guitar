@@ -43,6 +43,14 @@ struct ChugParams
     float frequency = 250.0f;
 };
 
+struct SqueezeParams
+{
+    bool on = true;
+    float input = 5.0f, output = 5.0f, dry = 0.0f;              // 0..10
+    float ratio = 4.0f;                                         // 4..20
+    float attackMs = 0.2f, releaseMs = 160.0f;
+};
+
 struct TransposeParams
 {
     bool on = true;
@@ -67,6 +75,22 @@ struct BendParams
 struct ReaperParams
 {
     float drive = 5.0f, low = 5.0f, mid = 5.0f, high = 5.0f, presence = 5.0f, volume = 5.0f;
+    bool operator== (const ReaperParams&) const = default;
+};
+
+/** The Chime head's knobs, 0..10: Volume is 6 dB a step. */
+struct ChimeParams
+{
+    float normal = 0.0f, brilliant = 5.0f, low = 5.0f, high = 5.0f, cut = 3.0f, volume = 5.0f;
+    bool operator== (const ChimeParams&) const = default;
+};
+
+/** The Glass head's knobs, 0..10: Volume is 6 dB a step. */
+struct GlassParams
+{
+    float gain = 4.0f, low = 4.0f, mid = 5.0f, high = 6.0f, reverb = 2.5f, speed = 4.0f, depth = 0.0f, volume = 5.0f;
+    bool bright = false;
+    bool operator== (const GlassParams&) const = default;
 };
 
 struct AmpParams
@@ -78,6 +102,9 @@ struct AmpParams
     bool bright = false, crunch = false;
     float low = 5.5f, mid = 3.8f, high = 6.4f, presence = 5.8f, resonance = 5.0f, master = 4.5f;
     ReaperParams reaper;                                        // power and standby above are every head's, the other knobs Tight's
+    ChimeParams chime;
+    GlassParams glass;
+    bool operator== (const AmpParams&) const = default;
 };
 
 /** One side of the cab: its cab, and the mic on it. */
@@ -179,6 +206,7 @@ struct EngineSettings
     TransposeParams transpose;
     ThickenParams thicken;
     BendParams bend;
+    SqueezeParams squeeze;
     AmpParams amp;
     CabParams cab;
     EqParams eq;
@@ -191,7 +219,7 @@ struct EngineSettings
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 /** The parts whose output makes the hardware glow (Engine::level). */
-enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, count };
+enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, squeeze, count };
 constexpr int kNumParts = (int) Part::count;
 inline Part cabPart (int side) noexcept { return side == 0 ? Part::cabLeft : Part::cabRight; }
 inline Part rackPart (RackId r) noexcept { return r == RackId::comp ? Part::comp : r == RackId::delay ? Part::delay : Part::reverb; }
@@ -204,6 +232,7 @@ inline Part pedalPart (PedalId p) noexcept
         case PedalId::transpose: return Part::transpose;
         case PedalId::thicken:   return Part::thicken;
         case PedalId::bend:      return Part::bend;
+        case PedalId::squeeze:   return Part::squeeze;
         case PedalId::drive: case PedalId::count: default: return Part::drive;
     }
 }

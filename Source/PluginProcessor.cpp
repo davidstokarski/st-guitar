@@ -30,6 +30,13 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     b (ampMaster, ids::ampMaster);
     b (reaperDrive, ids::reaperDrive); b (reaperLow, ids::reaperLow);    b (reaperMid, ids::reaperMid);     b (reaperHigh, ids::reaperHigh);
     b (reaperPresence, ids::reaperPresence); b (reaperVolume, ids::reaperVolume);
+    b (chimeNormal, ids::chimeNormal); b (chimeBrilliant, ids::chimeBrilliant); b (chimeLow, ids::chimeLow); b (chimeHigh, ids::chimeHigh);
+    b (chimeCut, ids::chimeCut);    b (chimeVolume, ids::chimeVolume);
+    b (glassGain, ids::glassGain);  b (glassBright, ids::glassBright); b (glassLow, ids::glassLow);  b (glassMid, ids::glassMid);
+    b (glassHigh, ids::glassHigh);  b (glassReverb, ids::glassReverb); b (glassSpeed, ids::glassSpeed); b (glassDepth, ids::glassDepth);
+    b (glassVolume, ids::glassVolume);
+    b (sqzOn, ids::squeezeOn);      b (sqzInput, ids::squeezeInput);  b (sqzOutput, ids::squeezeOutput); b (sqzRatio, ids::squeezeRatio);
+    b (sqzAttack, ids::squeezeAttack); b (sqzRelease, ids::squeezeRelease); b (sqzDry, ids::squeezeDry);
     for (int i = 0; i < limits::numSides; ++i)
     {
         auto& m = mics[(size_t) i];
@@ -393,6 +400,13 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.growl.on = refs.grlOn.getBool();
     s.growl.amount = refs.grlAmount.get();
     s.growl.level = refs.grlLevel.get();
+    s.squeeze.on = refs.sqzOn.getBool();
+    s.squeeze.input = refs.sqzInput.get();
+    s.squeeze.output = refs.sqzOutput.get();
+    s.squeeze.dry = refs.sqzDry.get();
+    s.squeeze.ratio = refs.sqzRatio.get();
+    s.squeeze.attackMs = refs.sqzAttack.get();
+    s.squeeze.releaseMs = refs.sqzRelease.get();
     s.chug.on = refs.chgOn.getBool();
     s.chug.amount = refs.chgAmount.get();
     s.chug.frequency = refs.chgFreq.get();
@@ -425,6 +439,9 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.amp.reaper.high = refs.reaperHigh.get();
     s.amp.reaper.presence = refs.reaperPresence.get();
     s.amp.reaper.volume = refs.reaperVolume.get();
+    s.amp.chime = { refs.chimeNormal.get(), refs.chimeBrilliant.get(), refs.chimeLow.get(), refs.chimeHigh.get(), refs.chimeCut.get(), refs.chimeVolume.get() };
+    s.amp.glass = { refs.glassGain.get(), refs.glassLow.get(), refs.glassMid.get(), refs.glassHigh.get(), refs.glassReverb.get(), refs.glassSpeed.get(),
+                    refs.glassDepth.get(), refs.glassVolume.get(), refs.glassBright.getBool() };
 
     for (int side = 0; side < limits::numSides; ++side) s.cab.mics[(size_t) side] = readMic (side);
 

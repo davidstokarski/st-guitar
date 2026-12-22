@@ -10,7 +10,7 @@ namespace stg
     level, a low tint of it while it is off.
 
     The Drive is the big one with three knobs. The others are narrower, so that all of them fit on the board: Growl, Chug and
-    Thicken have two knobs over a small picture of what they do, Transpose one with its semitones in figures under it, Bend a
+    Thicken have two knobs over a small picture of what they do, Squeeze six and a row of lights for its gain reduction, Transpose one with its semitones in figures under it, Bend a
     treadle (drag it up to press the toe down) with its range and switch above it.
 
     Built once (art units: the enclosure's top left at 0, 0; the pictures' numbers), then only composited: the component
@@ -22,7 +22,7 @@ public:
     PedalUnit (StGuitarProcessor&, PedalId);
     PedalId getPedal() const noexcept { return pedal; }
 
-    /** The enclosure (art units): 280 (the Drive), 236 (Bend) or 200 x 470, its front band 18 below. */
+    /** The enclosure (art units): 280 (the Drive), 236 (Bend), 216 (Squeeze) or 180 x 470, its front band 18 below. */
     static float widthOf (PedalId) noexcept;
     float getArtWidth() const noexcept { return width; }
     static constexpr float height = 470.0f, front = 18.0f, radius = 22.0f;
@@ -36,6 +36,7 @@ public:
     void setLifted (bool l) { lifted = l; }
     bool isLifted() const noexcept { return lifted; }
 
+    void tick (double dt) override;
     void paintLive (juce::Graphics&) override;
     bool hitTest (int x, int y) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -46,6 +47,11 @@ private:
     const PedalId pedal;
     const float width;
     bool pressed = false, lifted = false;
+    // Squeeze's lights: how far it turns down (dB), eased for the eye
+    static constexpr std::array<float, 8> reductionSteps { 1.0f, 2.0f, 3.0f, 5.0f, 7.0f, 10.0f, 14.0f, 20.0f };
+    st::Animated reduction;
+    float paintedReduction = 0.0f;
+    juce::Point<float> reductionLight (int) const noexcept;
     void build();
     HardwareControl& addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip);
     void footswitch (float x, float y, const juce::String& tooltip);

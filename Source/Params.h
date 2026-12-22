@@ -41,6 +41,15 @@ namespace ids
     inline const juce::String chugAmount = "chg_amount";
     inline const juce::String chugFreq   = "chg_freq";
 
+    // Squeeze pedal: a fast compressor
+    inline const juce::String squeezeOn      = "sqz_on";
+    inline const juce::String squeezeInput   = "sqz_input";
+    inline const juce::String squeezeOutput  = "sqz_output";
+    inline const juce::String squeezeRatio   = "sqz_ratio";
+    inline const juce::String squeezeAttack  = "sqz_attack";
+    inline const juce::String squeezeRelease = "sqz_release";
+    inline const juce::String squeezeDry     = "sqz_dry";
+
     // Transpose pedal: the whole guitar up or down by semitones
     inline const juce::String transposeOn        = "trn_on";
     inline const juce::String transposeSemitones = "trn_semi";
@@ -76,6 +85,23 @@ namespace ids
     inline const juce::String reaperHigh     = "reaper_high";
     inline const juce::String reaperPresence = "reaper_presence";
     inline const juce::String reaperVolume   = "reaper_volume";
+    // Chime's
+    inline const juce::String chimeNormal    = "chime_normal";      // the volumes of its two channels
+    inline const juce::String chimeBrilliant = "chime_brilliant";
+    inline const juce::String chimeLow       = "chime_low";
+    inline const juce::String chimeHigh      = "chime_high";
+    inline const juce::String chimeCut       = "chime_cut";
+    inline const juce::String chimeVolume    = "chime_volume";
+    // Glass's
+    inline const juce::String glassGain      = "glass_gain";
+    inline const juce::String glassBright    = "glass_bright";
+    inline const juce::String glassLow       = "glass_low";
+    inline const juce::String glassMid       = "glass_mid";
+    inline const juce::String glassHigh      = "glass_high";
+    inline const juce::String glassReverb    = "glass_reverb";
+    inline const juce::String glassSpeed     = "glass_speed";       // the tremolo
+    inline const juce::String glassDepth     = "glass_depth";
+    inline const juce::String glassVolume    = "glass_volume";
 
     /** A mic side: 0 = left ("micl_"), 1 = right ("micr_"). Suffixes: on, model, speaker, pos, dist, level, pan, room, phase. */
     inline juce::String mic (int side, const char* suffix) { return juce::String (side == 0 ? "micl_" : "micr_") + suffix; }
@@ -133,7 +159,7 @@ namespace limits
 // The order of each choice is permanent (it is what a session stores).
 enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, count };
 enum class CabModel   { modern4x12, count };
-enum class AmpModel   { tight, reaper, count };
+enum class AmpModel   { tight, reaper, chime, glass, count };
 enum class AmpInput   { high, low };
 enum class ReverbType { room, hall, plate };
 enum class Placement  { stereo, left, right, mid, side };
@@ -170,7 +196,7 @@ juce::StringArray getNoteValueNames();
 
 //==============================================================================
 /** The pedals there are, and the units of the rack. Their keys are what `apvts.state` stores ("drive", "comp,delay,reverb"). */
-enum class PedalId { drive, growl, chug, transpose, thicken, bend, count };
+enum class PedalId { drive, growl, chug, transpose, thicken, bend, squeeze, count };
 enum class RackId  { comp, delay, reverb, count };
 const char* pedalKey (PedalId);
 const char* pedalName (PedalId);

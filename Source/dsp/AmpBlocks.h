@@ -225,6 +225,35 @@ private:
 };
 
 //==============================================================================
+/** The zero of a falling function between lo and hi (regula falsi, the Illinois way). */
+template <typename Fn>
+double solveFalling (Fn&& fn, double lo, double hi)
+{
+    double a = fn (lo), b = fn (hi);
+    if (a <= 0.0) return lo;
+    if (b >= 0.0) return hi;
+    const double close = 1.0e-15 * (hi - lo);
+    for (int i = 0, side = 0; i < 80 && hi - lo > close; ++i)
+    {
+        const double m = i % 8 == 7 ? 0.5 * (lo + hi) : (lo * b - hi * a) / (b - a), v = fn (m);
+        if (std::abs (v) < 1.0e-18) return m;
+        if (v > 0.0) { lo = m; a = v; if (side == 1) b *= 0.5; side = 1; }
+        else         { hi = m; b = v; if (side == -1) a *= 0.5; side = -1; }
+    }
+    return 0.5 * (lo + hi);
+}
+
+/** The usual fit of a small triode's plate current: the numbers are the tube's. */
+struct TubeFit { double mu = 100.0, power = 1.4, scale = 1060.0, cut = 600.0, knee = 300.0; };
+inline double softplus (double x) noexcept { return x > 30.0 ? x : x < -30.0 ? 0.0 : std::log1p (std::exp (x)); }
+/** Amperes, for the grid's and the plate's voltage against the cathode. */
+inline double plateCurrent (double grid, double plate, const TubeFit& t = {}) noexcept
+{
+    if (plate <= 0.0) return 0.0;
+    const double e = plate / t.cut * softplus (t.cut * (1.0 / t.mu + grid / std::sqrt (t.knee + plate * plate)));
+    return 2.0 * std::pow (e, t.power) / t.scale;
+}
+
 /** The parts around one half of a small dual triode (mu 100) as a gain stage. */
 struct TriodeParts
 {
@@ -314,32 +343,74 @@ private:
     Curve curve;
     double restI = 0.0, restCathode = 0.0, rest = 0.0, offset = 0.0, onset = 0.0, swing = 1.0, gain = 1.0;
 
-    static double softplus (double x) noexcept { return x > 30.0 ? x : x < -30.0 ? 0.0 : std::log1p (std::exp (x)); }
-    /** The usual fit of this tube's plate current (amperes). */
-    static double plateCurrent (double grid, double plate) noexcept
-    {
-        if (plate <= 0.0) return 0.0;
-        const double e = plate / 600.0 * softplus (600.0 * (0.01 + grid / std::sqrt (300.0 + plate * plate)));
-        return 2.0 * std::pow (e, 1.4) / 1060.0;
-    }
     static double gridCurrent (double v) noexcept { return 6.0e-4 * std::pow (0.12 * softplus ((v + 0.1) / 0.12), 1.5); }
-    /** The zero of a falling function between lo and hi (regula falsi, the Illinois way). */
-    template <typename Fn>
-    static double solve (Fn&& fn, double lo, double hi)
+    template <typename Fn> static double solve (Fn&& fn, double lo, double hi) { return solveFalling (fn, lo, hi); }
+};
+
+//==============================================================================
+/** The phase splitter in front of the power tubes: two triodes that share one long resistor under their cathodes. One grid
+    gets the signal, the other the feedback (or nothing); the two plates swing against each other, not quite alike, and round
+    off on their own when they are pushed. */
+class Splitter
+{
+public:
+    struct Parts
     {
-        double a = fn (lo), b = fn (hi);
-        if (a <= 0.0) return lo;
-        if (b >= 0.0) return hi;
-        const double close = 1.0e-15 * (hi - lo);
-        for (int i = 0, side = 0; i < 80 && hi - lo > close; ++i)
+        TubeFit tube;
+        double supply = 300.0, plateA = 100.0e3, plateB = 100.0e3, load = 220.0e3, cathode = 1.2e3, tail = 47.0e3;
+    };
+    void make (const Parts& p)
+    {
+        // the current both draw for the two grids' voltages; the grids sit where the cathode resistor ends
+        auto currents = [&p] (double first, double second, double base)
         {
-            const double m = i % 8 == 7 ? 0.5 * (lo + hi) : (lo * b - hi * a) / (b - a), v = fn (m);
-            if (std::abs (v) < 1.0e-18) return m;
-            if (v > 0.0) { lo = m; a = v; if (side == 1) b *= 0.5; side = 1; }
-            else         { hi = m; b = v; if (side == -1) a *= 0.5; side = -1; }
-        }
-        return 0.5 * (lo + hi);
+            const double k = solveFalling ([&] (double v)
+            {
+                return one (p, p.plateA, base + first - v, v) + one (p, p.plateB, base + second - v, v) - v / (p.cathode + p.tail);
+            }, 0.0, p.supply);
+            return std::array<double, 2> { one (p, p.plateA, base + first - k, k), one (p, p.plateB, base + second - k, k) };
+        };
+        double base = 60.0;
+        for (int i = 0; i < 60; ++i) { const auto q = currents (0.0, 0.0, base); base += 0.5 * ((q[0] + q[1]) * p.tail - base); }
+        const auto rest = currents (0.0, 0.0, base);
+        auto swing = [&p] (double plate) { return plate * p.load / (plate + p.load); };
+        a.make (-14.0, 14.0, [&] (double x) { return (rest[0] - currents (x, 0.0, base)[0]) * swing (p.plateA); });
+        b.make (-14.0, 14.0, [&] (double x) { return (rest[1] - currents (x, 0.0, base)[1]) * swing (p.plateB); });
+        restA = a.value (0.0);
+        restB = b.value (0.0);
     }
+    struct State { Curve::State a, b; };
+    void reset (State& s) const noexcept { a.reset (s.a); b.reset (s.b); }
+    /** The two plates' voltages around their rest: `first` inverts, `second` follows. */
+    void run (double x, State& s, double& first, double& second) const noexcept
+    {
+        first = a.run (x, s.a) - restA;
+        second = b.run (x, s.b) - restB;
+    }
+
+private:
+    Curve a, b;
+    double restA = 0.0, restB = 0.0;
+    /** One half's current with its plate resistor in the way. */
+    static double one (const Parts& p, double plate, double grid, double cathode)
+    {
+        return solveFalling ([&] (double i) { return plateCurrent (juce::jmin (grid, 0.6), p.supply - i * plate - cathode, p.tube) - i; }, 0.0, p.supply / plate);
+    }
+};
+
+/** A volume pot with the next grid's capacitance on its wiper and, where there is one, the cap that keeps it bright when it is
+    turned down: together a single pole with one gain below it and another above. */
+struct Pot
+{
+    double low = 1.0, high = 0.0, g = 0.5;
+    /** `turn`: 0..1 after the taper. */
+    static Pot make (double turn, double ohms, double brightFarads, double gridFarads, double fs) noexcept
+    {
+        turn = juce::jlimit (0.0, 1.0, turn);
+        const double r = juce::jmax (2.0e3, ohms * turn * (1.0 - turn)), c = brightFarads + gridFarads;
+        return { turn, brightFarads / c * juce::jmin (1.0, 500.0 * turn), onePoleGain (1.0 / (2.0 * kPi * r * c), fs) };
+    }
+    double run (double x, OnePole& s) const noexcept { const double l = s.lp (x, g); return low * l + high * (x - l); }
 };
 
 //==============================================================================

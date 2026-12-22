@@ -15,12 +15,15 @@ juce::Colour lines();
 /** The Tight amp, the 4x12 Modern cab, the EQ, the notch and the global controls. */
 juce::Colour red();
 juce::Colour reaperColour();         // the Reaper amp: a dark green
+juce::Colour chimeColour();          // the Chime amp: copper
+juce::Colour glassColour();          // the Glass amp: ice
 juce::Colour driveColour();          // the Drive pedal
 juce::Colour growlColour();
 juce::Colour chugColour();
 juce::Colour transposeColour();
 juce::Colour thickenColour();
 juce::Colour bendColour();
+juce::Colour squeezeColour();
 juce::Colour compColour();           // the Compressor
 juce::Colour delayColour();          // the Delay
 juce::Colour reverbColour();         // the Reverb
