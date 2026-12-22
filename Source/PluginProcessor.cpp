@@ -264,6 +264,7 @@ void StGuitarProcessor::setStateInformation (const void* data, int size)
     if (const auto profile = uiState.getProperty (gateProfile).toString(); profile.isNotEmpty()) engine.gate.setProfile (profile);
     // a host may restore a session and bounce right away, so nothing of this waits for the message loop
     repairParameters();
+    turnOldPhasesBack();
     syncChain();
     syncImpulseResponses();
     if (juce::MessageManager::existsAndIsCurrentThread()) applyPendingChanges();
@@ -272,6 +273,7 @@ void StGuitarProcessor::setStateInformation (const void* data, int size)
 void StGuitarProcessor::stateRestored()
 {
     repairParameters();                            // presets, too, are files that can be broken
+    turnOldPhasesBack();
     syncChain();
     syncImpulseResponses();
     applyPendingChanges();
@@ -281,6 +283,19 @@ void StGuitarProcessor::repairParameters()
 {
     for (auto* p : getParameters())
         if (! std::isfinite (p->getValue())) p->setValueNotifyingHost (p->getDefaultValue());
+}
+
+/** Until the cab lined its mics up, Phase was there (and on in the presets) against the later mic's delay. Without that delay it
+    would take the lows away, so what was saved back then starts with it off; what is saved since keeps it as it is. */
+void StGuitarProcessor::turnOldPhasesBack()
+{
+    static const juce::Identifier type ("MICS"), aligned ("aligned");
+    if (apvts.state.getChildWithName (type).isValid()) return;
+    for (int side = 0; side < limits::numSides; ++side)
+        if (auto& p = param (ids::mic (side, "phase")); p.getValue() > 0.5f) p.setValueNotifyingHost (0.0f);
+    juce::ValueTree mark (type);
+    mark.setProperty (aligned, true, nullptr);
+    apvts.state.appendChild (mark, nullptr);
 }
 
 void StGuitarProcessor::applyPendingChanges()

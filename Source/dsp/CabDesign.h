@@ -23,8 +23,9 @@ struct CabDesignInput
 
 /** Designs the impulse response of one side, on ST AG's MicDesigner approach: a magnitude curve on a log grid (the speaker's
     resonance, cone breakup and roll-off; the mic's response; the cap brighter, the cone edge darker; close = proximity bass
-    for directional mics, far = less bass and more early reflections), made minimum phase, plus the arrival delay by distance
-    (so two mics really comb when mixed, and Phase matters).
+    for directional mics, far = less bass and more early reflections), in phase with every other design: whatever the mic, its
+    place and distance, the direct sound starts at the same moment (`leadSeconds`) and the same way round, and the phase in
+    the mids and highs is one that all share. So two mics add up instead of combing, and the image stays where they are panned.
 
     Every design is scaled to the same loudness (weighted by the spectrum of a guitar amp as the ear hears it, see
     loudnessWeight), so another mic, place or distance changes the tone, not the level (a little softer from afar).
@@ -33,15 +34,15 @@ struct CabDesignInput
 class CabDesign
 {
 public:
-    /** The response in dB at a frequency (without the arrival delay), for displays and tests: the direct sound with its early
+    /** The response in dB at a frequency for displays and tests: the direct sound with its early
         reflections and the loudness scaling. Any thread, no allocation. */
     static float magnitudeDb (const CabDesignInput&, float hz) noexcept;
     /** How a head and the cab meet (dB, part of the design): a head drives a speaker in its own way, and each is balanced with
         this cab and the EQ's defaults as one sound. The mics, the loudness scaling and files know nothing of it. */
     static float headDb (AmpModel, float hz) noexcept;
-    /** Time from the speaker to the mic. */
-    static float arrivalSeconds (float distanceCm) noexcept { return distanceCm * 0.01f / 343.0f; }
-    /** The impulse response at a sample rate, at most maxLength samples, arrival delay included. Allocates. */
+    /** When the direct sound of every design and every aligned file starts: as if all mics were 10 cm from the speaker. */
+    static constexpr float leadSeconds = 0.0003f;
+    /** The impulse response at a sample rate, at most maxLength samples. Allocates. */
     static std::vector<float> design (const CabDesignInput&, double sampleRate, int maxLength);
 
     /** How long a designed response is: the reflections are in, the cab has rung out. */
@@ -71,12 +72,18 @@ public:
     /** Scales an impulse response (a file's, already at this rate) to the loudness of the designs. Allocates. */
     void normalise (float* ir, int n) const;
 
+    /** Brings a file's response (already at this rate, n samples in room for `capacity`) in line with the designs: its direct
+        sound starts at leadSeconds and points the same way. Silence in front goes, reversed polarity is turned round; a file
+        that rings before its sound (linear phase) becomes minimum phase, its tone unchanged. Returns the new length. Allocates. */
+    int align (float* ir, int n, int capacity);
+
 private:
+    void minimumPhase();
     using Cpx = std::complex<float>;
     double fs = 48000.0, refRate = 192000.0;
     int length = 0, size = 0, bins = 0, refSize = 0, refBins = 0;
     std::unique_ptr<juce::dsp::FFT> fft, refFft;
-    std::vector<float> work, fadeOut, curve, gridHz, binPart, logMag, phase;
+    std::vector<float> work, fadeOut, curve, gridHz, binPart, logMag, phase, reference, shared, wanted;
     std::vector<int> binAt;
     std::vector<double> refAt;
     std::vector<Cpx> spectrum;

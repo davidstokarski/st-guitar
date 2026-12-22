@@ -93,6 +93,7 @@ private:
     void syncChain();
     void syncImpulseResponses();
     void repairParameters();
+    void turnOldPhasesBack();
     void timerCallback() override { applyPendingChanges(); }
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;

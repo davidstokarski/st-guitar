@@ -32,11 +32,11 @@ namespace
         return { { ids::ampModel, index (AmpModel::reaper) }, { ids::reaperDrive, driveKnob }, { ids::reaperLow, low }, { ids::reaperMid, mid },
                  { ids::reaperHigh, high }, { ids::reaperPresence, presence }, { ids::reaperVolume, volume } };
     }
-    Values mic (int side, MicModel m, int speaker, float pos, float cm, float level, float pan, float room, bool phase = false)
+    Values mic (int side, MicModel m, int speaker, float pos, float cm, float level, float pan, float room)
     {
         return { { ids::mic (side, "model"), index (m) }, { ids::mic (side, "speaker"), (float) speaker }, { ids::mic (side, "pos"), pos },
                  { ids::mic (side, "dist"), cm }, { ids::mic (side, "level"), level }, { ids::mic (side, "pan"), pan },
-                 { ids::mic (side, "room"), room }, { ids::mic (side, "phase"), on (phase) } };
+                 { ids::mic (side, "room"), room } };
     }
     Values comp (bool isOn, float thr, float ratio, float attack, float release, float makeup, float mix = 100.0f)
     {
@@ -73,17 +73,17 @@ namespace
 
 void registerFactoryPresets (st::PresetManager& p)
 {
-    // The defaults, with the right mic's phase turned round and steeper cuts.
+    // The defaults with steeper cuts.
     p.addFactoryPreset ("Heavy Rhythm", "Rhythm",
-        Values { { ids::mic (1, "phase"), 1.0f }, { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } },   // 24 dB/oct
+        Values { { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } },   // 24 dB/oct
         chain ("drive", "comp,delay,reverb"));
 
     // Tighter and doubled: a harder gate, the drive as a clean boost, the second take wide.
     p.addFactoryPreset ("Tight Doubled", "Rhythm",
         Values { { ids::gateThreshold, -56.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 12.0f } }
         + drive (true, 1.2f, 6.8f, 8.2f) + amp (6.6f, 5.0f, 4.4f, 6.2f, 6.0f, 5.6f, 4.2f)
-        + mic (0, MicModel::dynamic57, 0, 0.18f, 1.0f, 0.0f, -100.0f, limits::roomOffDb)
-        + mic (1, MicModel::dynamic421, 1, 0.34f, 3.0f, -2.0f, 100.0f, limits::roomOffDb)
+        + mic (0, MicModel::dynamic57, 0, 0.18f, 1.0f, 0.0f, -35.0f, limits::roomOffDb)
+        + mic (1, MicModel::dynamic421, 1, 0.34f, 3.0f, 0.0f, 35.0f, limits::roomOffDb)
         + delay (false, "1/8 dotted", 30.0f, 5.0f, 15.0f) + reverb (true, ReverbType::room, 8.0f, 3.5f, 0.9f, 5.0f, 10.0f),
         chain ("drive", "comp,delay,reverb"));
 
@@ -91,8 +91,8 @@ void registerFactoryPresets (st::PresetManager& p)
     p.addFactoryPreset ("Crunch Room", "Rhythm",
         Values { { ids::gateThreshold, -70.0f } }
         + drive (false, 3.8f, 6.2f, 7.4f) + amp (6.2f, 4.8f, 5.6f, 7.0f, 6.4f, 4.6f, 7.0f, true, true)
-        + mic (0, MicModel::dynamic57, 0, 0.2f, 4.0f, 0.0f, -45.0f, -10.0f)
-        + mic (1, MicModel::large87, 2, 0.34f, 25.0f, -5.0f, 45.0f, -4.0f)
+        + mic (0, MicModel::dynamic57, 0, 0.2f, 4.0f, 0.0f, -35.0f, -10.0f)
+        + mic (1, MicModel::large87, 2, 0.34f, 25.0f, 0.0f, 35.0f, -4.0f)
         + reverb (true, ReverbType::room, 12.0f, 4.5f, 1.4f, 5.5f, 16.0f),
         chain ("drive", "comp,delay,reverb"));
 
@@ -100,8 +100,8 @@ void registerFactoryPresets (st::PresetManager& p)
     p.addFactoryPreset ("Clean Space", "Clean",
         Values { { ids::gateOn, 0.0f }, { ids::eqOn, 1.0f } }
         + drive (false, 3.8f, 6.2f, 7.4f) + amp (2.6f, 4.6f, 5.4f, 7.6f, 6.6f, 4.0f, 9.0f, true)
-        + mic (0, MicModel::small84, 0, 0.26f, 12.0f, 0.0f, -70.0f, -8.0f)
-        + mic (1, MicModel::ribbon121, 3, 0.4f, 18.0f, 1.0f, 70.0f, -8.0f)
+        + mic (0, MicModel::small84, 0, 0.26f, 12.0f, 0.0f, -35.0f, -8.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.4f, 18.0f, 0.0f, 35.0f, -8.0f)
         + comp (true, -26.0f, 3.0f, 18.0f, 180.0f, 3.0f)
         + delay (true, "1/4 dotted", 34.0f, 4.5f, 22.0f, true)
         + reverb (true, ReverbType::plate, 24.0f, 7.0f, 3.2f, 3.6f, 26.0f)
@@ -113,7 +113,7 @@ void registerFactoryPresets (st::PresetManager& p)
         Values { { ids::gateThreshold, -66.0f } }
         + drive (true, 2.6f, 6.0f, 8.6f) + amp (8.0f, 5.0f, 6.2f, 6.0f, 6.4f, 5.4f, 5.0f)
         + mic (0, MicModel::dynamic57, 0, 0.26f, 2.0f, 0.0f, -20.0f, -12.0f)
-        + mic (1, MicModel::ribbon121, 3, 0.48f, 15.0f, -4.0f, 20.0f, limits::roomOffDb, true)
+        + mic (1, MicModel::ribbon121, 3, 0.48f, 15.0f, 0.0f, 20.0f, limits::roomOffDb)
         + delay (true, "1/4", 42.0f, 5.0f, 28.0f, true)
         + reverb (true, ReverbType::hall, 30.0f, 7.5f, 3.6f, 4.8f, 24.0f)
         + band (2, Shape::bell, 400.0f, 6.0f, 0.7f) + band (3, Shape::bell, 1800.0f, 2.8f, 0.8f, -2.0f),
@@ -122,8 +122,8 @@ void registerFactoryPresets (st::PresetManager& p)
     // Bright and close: the ribbon on the edge of the cone, the drive on top of a cleaner amp.
     p.addFactoryPreset ("Ribbon Edge", "Rhythm",
         drive (true, 5.2f, 5.6f, 6.4f) + amp (5.4f, 4.4f, 5.0f, 6.6f, 6.4f, 5.0f, 6.4f, false, true)
-        + mic (0, MicModel::ribbon121, 1, 0.52f, 6.0f, 0.0f, -35.0f, -14.0f)
-        + mic (1, MicModel::dynamic57, 2, 0.12f, 1.0f, -3.0f, 35.0f, limits::roomOffDb)
+        + mic (0, MicModel::ribbon121, 1, 0.52f, 6.0f, 0.0f, -30.0f, -14.0f)
+        + mic (1, MicModel::dynamic57, 2, 0.12f, 1.0f, 0.0f, 30.0f, limits::roomOffDb)
         + reverb (true, ReverbType::room, 10.0f, 4.0f, 1.1f, 5.0f, 12.0f),
         chain ("drive", "comp,delay,reverb"));
 
@@ -153,7 +153,7 @@ void registerFactoryPresets (st::PresetManager& p)
         chain ("bend,drive", "comp,delay,reverb"));
 
     // The green head: it is tight by itself, so the pedal waits; the EQ as in Heavy Rhythm.
-    const Values steep { { ids::mic (1, "phase"), 1.0f }, { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } };
+    const Values steep { { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } };
     p.addFactoryPreset ("Reaper Rhythm", "Rhythm",
         steep + drive (false, 1.2f, 6.2f, 7.4f) + reaper (5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f),
         chain ("drive", "comp,delay,reverb"));

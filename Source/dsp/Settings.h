@@ -90,7 +90,7 @@ struct MicParams
     float position = 0.22f;                                     // 0 = cap centre .. 1 = cone edge
     float distanceCm = 2.0f;
     float levelDb = 0.0f;
-    float pan = -0.6f;                                          // -1..1
+    float pan = -0.3f;                                          // -1..1
     float roomDb = -6.0f;                                       // room send
     bool roomOn = true;                                         // false at the send's minimum ("Off")
     bool phase = false;                                         // polarity inverted

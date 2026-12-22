@@ -353,8 +353,7 @@ namespace
         r.speaker = 3;
         r.position = 0.48f;
         r.distanceCm = 15.0f;
-        r.levelDb = -3.0f;
-        r.pan = 0.6f;
+        r.pan = 0.3f;
         r.roomOn = false;
         r.roomDb = limits::roomOffDb;
         return p;
@@ -417,7 +416,7 @@ struct Cab::Impl : private juce::Thread
         const int partition = 64 * factor, big = 1024 * factor;
         designLength = (int) std::ceil (CabDesign::responseSeconds * fs);
         designer.prepare (fs, designLength);
-        const int longest = (int) std::ceil (limits::maxIrSeconds * fs) + 1;
+        const int longest = (int) std::ceil ((limits::maxIrSeconds + CabDesign::leadSeconds) * fs) + 1;
         for (auto& s : sides)
         {
             s.convolution.prepare (partition, big, juce::jmax (longest, designLength), (int) (fs * 0.025));
@@ -491,7 +490,7 @@ struct Cab::Impl : private juce::Thread
         {
             if (s.made != Made::file || s.madeFile != file)
             {
-                const int n = resample (*file, fs, ir.data(), (int) ir.size());
+                const int n = designer.align (ir.data(), resample (*file, fs, ir.data(), (int) ir.size()), (int) ir.size());
                 std::fill (ir.begin() + n, ir.end(), 0.0f);
                 designer.normalise (ir.data(), n);
                 s.convolution.write (ir.data(), juce::jmax (1, n));

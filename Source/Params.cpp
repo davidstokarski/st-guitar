@@ -439,8 +439,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                     .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s) - 1.0f; })));
         g->addChild (makeFloat (ids::mic (side, "pos"), n + "Position", linear (0.0f, 1.0f, 0.001f), l ? 0.22f : 0.48f, position()));
         g->addChild (makeFloat (ids::mic (side, "dist"), n + "Distance", linear (0.0f, limits::maxMicDistanceCm, 0.1f), l ? 2.0f : 15.0f, centimetres()));
-        g->addChild (makeFloat (ids::mic (side, "level"), n + "Level", linear (-24.0f, 12.0f, 0.01f), l ? 0.0f : -3.0f, decibels (1)));
-        g->addChild (makeFloat (ids::mic (side, "pan"), n + "Pan", linear (-100.0f, 100.0f, 1.0f), l ? -60.0f : 60.0f, pan()));
+        g->addChild (makeFloat (ids::mic (side, "level"), n + "Level", linear (-24.0f, 12.0f, 0.01f), 0.0f, decibels (1)));
+        g->addChild (makeFloat (ids::mic (side, "pan"), n + "Pan", linear (-100.0f, 100.0f, 1.0f), l ? -30.0f : 30.0f, pan()));
         g->addChild (makeFloat (ids::mic (side, "room"), n + "Room Send", linear (limits::roomOffDb, 0.0f, 0.1f), l ? -6.0f : limits::roomOffDb, roomSend()));
         g->addChild (makeBool (ids::mic (side, "phase"), n + "Phase", false));
         layout.add (std::move (g));

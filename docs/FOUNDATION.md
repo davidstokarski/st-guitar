@@ -56,7 +56,7 @@ Every part follows the same contract, and the header of each one says what its `
 | `dsp/Pedals.h`, `dsp/Shifter.h` | main | Growl, Chug, Transpose, Bend, Thicken at the oversampled rate; the shared pitch shifter. |
 | `dsp/Drive.h` | build/amp | The green Drive pedal at the oversampled rate: mid hump into soft clipping, tone, level. `latencySamples()` stays 0 or is reported. |
 | `dsp/Amp.h` | build/amp | Tight, the red head, at the oversampled rate: High / Low input, cascaded stages, Bright, Crunch, tone stack, presence, resonance, master, power amp sag. The stub already fades to silence in standby; keep `getLamp()`. |
-| `dsp/CabDesign.h` | build/cab | `magnitudeDb` (speaker, mic model, position, distance) for displays and tests, `design()` the impulse response. The stub designs an impulse at the arrival time. |
+| `dsp/CabDesign.h` | build/cab | `magnitudeDb` (speaker, mic model, position, distance) for displays and tests, `design()` the impulse response. The stub designs an impulse. |
 | `dsp/Cab.h` | build/cab | Two sides, each designed on a worker thread from its `MicParams` (or the file's impulse response from `setImpulseResponse`), zero-latency convolution, level, phase, constant-power pan, room sends; `sideRms` for the glow. |
 | `dsp/Room.h` | build/cab | The shell's reverb as a small room, fed by the sends, added into the output. |
 | `dsp/Eq.h` | build/fx | ST AG's port of ST EQ: eight bands, dynamics, spectral stage (then `latencySamples()` > 0; the engine re-times the chain when `setSpectral` is called). `bandDb` already works (the display can draw curves now). |
@@ -200,7 +200,7 @@ namespace { test::Shot lit ("3A_drive_lit", [] (StGuitarProcessor& p) { test::sh
 
 ## What the foundation leaves as stubs
 
-Gate, Drive, Amp (only standby), CabDesign (impulse at the arrival), Cab (mono sum, level, phase, pan, sends, no convolution),
+Gate, Drive, Amp (only standby), CabDesign (an impulse), Cab (mono sum, level, phase, pan, sends, no convolution),
 Room, Eq (pass-through; `bandDb` works), Doubler, Compressor, Delay, Reverb, Tuner (reads nothing), the five views
 (placeholders), AmpArt, PedalArt, RackArt (outlines), MicPanel (outline and the mic's name). The tuner in the footer only
 opens and mutes until the tuner's view exists.

@@ -182,14 +182,20 @@ namespace
 
     float clampedCm (const CabDesignInput& in) noexcept { return juce::jlimit (0.0f, limits::maxMicDistanceCm, in.distanceCm); }
 
-    /** The direct sound (dB, before the loudness scaling). */
-    float directDb (const CabDesignInput& in, float hz) noexcept
+    /** What the mic and its place make of the cab's sound, without the cone's fine grain (dB). */
+    float voicingDb (const CabDesignInput& in, float hz) noexcept
     {
         const float cm = clampedCm (in), pos = juce::jlimit (0.0f, 1.0f, in.position), near = nearness (cm);
         const auto mic = micOf (in.mic);
         const float g = gradientOf (mic);
-        float v = cabDb (in.cab, speakerOf (in.speaker), hz, topAt (pos, near)) + modesDb (in.speaker, pos, near, hz) + placeDb (pos, near, hz) + micDb (mic, hz)
-                + proximityDb (g, cm, hz) - proximityDb (g, 100.0f, hz) + distanceBassDb (cm, hz);
+        return cabDb (in.cab, speakerOf (in.speaker), hz, topAt (pos, near)) + placeDb (pos, near, hz) + micDb (mic, hz)
+             + proximityDb (g, cm, hz) - proximityDb (g, 100.0f, hz) + distanceBassDb (cm, hz);
+    }
+
+    /** The direct sound (dB, before the loudness scaling). */
+    float directDb (const CabDesignInput& in, float hz) noexcept
+    {
+        float v = voicingDb (in, hz) + modesDb (in.speaker, juce::jlimit (0.0f, 1.0f, in.position), nearness (clampedCm (in)), hz);
         if (hz > 20000.0f) v -= 24.0f * std::log2 (hz / 20000.0f);                            // nothing up there, at any rate
         return juce::jmax (-80.0f, v);
     }
@@ -247,6 +253,9 @@ namespace
         return h | 1u;
     }
 
+    /** The setting whose phase all designs share. */
+    constexpr CabDesignInput middle { CabModel::modern4x12, 0, MicModel::dynamic421, 0.3f, 6.0f };
+
     // the curves live on a grid of even steps in log frequency, the same at every sample rate
     constexpr int perOctave = 96, octaves = 14, gridSize = perOctave * octaves;
     constexpr float gridLowest = 10.0f;
@@ -264,12 +273,13 @@ float CabDesign::loudnessWeight (float hz) noexcept
 
 float CabDesign::headDb (AmpModel head, float hz) noexcept
 {
-    switch (head)
+    switch (head)                  // (the numbers at the end: as loud as the cab by itself in the whole plug-in)
     {
         case AmpModel::tight:      // less of the closed box's thump, more of the mids that carry the note
-            return hump (hz, 85.0f, 0.42f, -5.0f) + hump (hz, 325.0f, 0.35f, 2.5f) + hump (hz, 830.0f, 0.5f, 4.5f) + hump (hz, 7000.0f, 0.5f, -2.2f);
-        case AmpModel::reaper:     // the body the head itself leaves out, and none of the mics' presence on top of its own
-            return hump (hz, 275.0f, 0.85f, 6.5f) + hump (hz, 6440.0f, 0.3f, -7.3f);
+            return hump (hz, 80.0f, 0.35f, -6.5f) + hump (hz, 330.0f, 0.3f, 2.5f) + hump (hz, 860.0f, 0.6f, 6.5f) + hump (hz, 2400.0f, 0.3f, -1.5f)
+                 + hump (hz, 3500.0f, 0.35f, 2.5f) - 1.9f;
+        case AmpModel::reaper:     // a little of the body the head itself leaves out, and none of the mics' presence on top of its own
+            return hump (hz, 86.0f, 0.41f, -3.8f) + hump (hz, 345.0f, 0.76f, 2.9f) + hump (hz, 2250.0f, 0.25f, -5.3f) + hump (hz, 6430.0f, 0.3f, -6.6f) - 1.2f;
         case AmpModel::count:
         default:
             return 0.0f;
@@ -357,6 +367,13 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     refAt.resize ((size_t) bins);
     for (int k = 0; k < bins; ++k) refAt[(size_t) k] = juce::jlimit (0.0, refBins - 1.001, (double) k * (fs / size) / (refRate / refSize));
 
+    // the phase all mics share is that of a mic with little character of its own, a hand's breadth away
+    reference.resize ((size_t) gridSize);
+    for (int i = 0; i < gridSize; ++i) reference[(size_t) i] = juce::jmax (-80.0f, voicingDb (middle, gridHz[(size_t) i]));
+    shared.resize ((size_t) refBins);
+    wanted.resize ((size_t) refBins);
+    for (int k = 0; k < refBins; ++k) shared[(size_t) k] = 0.4f + 0.6f * smoothstep (-1.0f, 1.0f, octavesFrom ((float) (k * refRate / refSize), 500.0f));
+
     // the end fades out (by then the cab has rung out and the reflections are in)
     fadeOut.assign ((size_t) length, 1.0f);
     const int fade = length * 3 / 10;
@@ -368,7 +385,84 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     jassert (fft != nullptr);
     for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]) + CabDesign::headDb (in.head, gridHz[(size_t) i]);
 
-    // curve (dB over the grid) -> log magnitude per bin -> cepstrum, folded onto the causal side -> magnitude and phase
+    minimumPhase();
+    auto* w = work.data();
+    for (int k = 0; k < refBins; ++k) { logMag[(size_t) k] = w[2 * k]; phase[(size_t) k] = w[2 * k + 1]; }   // the phase comes unwrapped
+
+    // One phase for all: what the mic and its place do to the phase is measured against one reference and taken out again,
+    // all of it in the mids and highs, a part of it in the lows (more would cost tone). `leadSeconds` is the room this
+    // needs in front: what would sound before the sound itself fits in there, or is too little to matter.
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i])) - reference[(size_t) i];
+    minimumPhase();
+    for (int k = 0; k < refBins; ++k) phase[(size_t) k] -= shared[(size_t) k] * w[2 * k + 1] + twoPi * (float) (k * refRate / refSize) * CabDesign::leadSeconds;
+
+    // What still falls in front of the start is cut off; the curve makes up for what that takes, so each mic keeps its tone.
+    wanted = logMag;
+    const float rise = 0.7f * CabDesign::leadSeconds * (float) refRate;
+    for (int round = 0; round < 2; ++round)
+    {
+        for (int k = 0; k < refBins; ++k)
+        {
+            const auto v = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]);
+            w[2 * k] = v.real();
+            w[2 * k + 1] = v.imag();
+        }
+        w[1] = w[refSize + 1] = 0.0f;
+        for (int k = 1; k < refSize / 2; ++k) { w[2 * (refSize - k)] = w[2 * k]; w[2 * (refSize - k) + 1] = -w[2 * k + 1]; }
+        refFft->performRealOnlyInverseTransform (w);
+        for (int i = 0; (float) i < rise; ++i) w[i] *= 0.5f - 0.5f * std::cos (pi * (float) i / rise);
+        std::fill (w + refSize / 2, w + 2 * refSize, 0.0f);
+        refFft->performRealOnlyForwardTransform (w, true);
+        for (int k = 0; k < refBins; ++k)
+        {
+            const float hz = (float) (k * refRate / refSize), part = smoothstep (25.0f, 45.0f, hz) * (1.0f - smoothstep (7000.0f, 11000.0f, hz));
+            const float got = std::log (juce::jmax (1.0e-9f, std::hypot (w[2 * k], w[2 * k + 1])));
+            logMag[(size_t) k] += part * juce::jlimit (-0.35f, 0.35f, 0.7f * (wanted[(size_t) k] - got));
+        }
+    }
+
+    // ... read at this rate's bins
+    for (int k = 0; k < bins; ++k)
+    {
+        const double at = refAt[(size_t) k];
+        const auto i = (size_t) at;
+        const float t = (float) (at - (double) i);
+        spectrum[(size_t) k] = std::polar (std::exp (logMag[i] + t * (logMag[i + 1] - logMag[i])), phase[i] + t * (phase[i + 1] - phase[i]));
+    }
+
+    // the direct sound, and the reflections behind it
+    Echo e[maxEchoes];
+    const int n = echoes (in, e);
+    const float gain = st::dsp::dbToGain (CabDesign::levelDb (in));
+    const double binHz = fs / size;
+    using Phasor = std::complex<double>;
+    std::array<Phasor, maxEchoes> late, lateTurn;
+    for (int r = 0; r < n; ++r)
+    {
+        late[(size_t) r] = Phasor (1.0, 0.0);
+        lateTurn[(size_t) r] = std::polar (1.0, -st::dsp::kTwoPi * binHz * (double) e[r].seconds);
+    }
+    for (int k = 0; k < bins; ++k)
+    {
+        const float hz = (float) (k * binHz);
+        Cpx sum (1.0f, 0.0f);
+        for (int r = 0; r < n; ++r) sum += echoAt (e[r], hz) * Cpx ((float) late[(size_t) r].real(), (float) late[(size_t) r].imag());
+        spectrum[(size_t) k] *= gain * sum;
+        for (int r = 0; r < n; ++r) late[(size_t) r] *= lateTurn[(size_t) r];
+    }
+
+    for (int k = 0; k < bins; ++k) { w[2 * k] = spectrum[(size_t) k].real(); w[2 * k + 1] = spectrum[(size_t) k].imag(); }
+    w[1] = w[size + 1] = 0.0f;
+    for (int k = 1; k < size / 2; ++k) { w[2 * (size - k)] = w[2 * k]; w[2 * (size - k) + 1] = -w[2 * k + 1]; }
+    fft->performRealOnlyInverseTransform (w);
+    for (int i = 0; i < length; ++i) ir[i] = w[i] * fadeOut[(size_t) i];
+    const float soft = 0.7f * CabDesign::leadSeconds * (float) fs;                                     // what is left in front begins softly
+    for (int i = 0; i < length && (float) i < soft; ++i) ir[i] *= 0.5f - 0.5f * std::cos (pi * (float) i / soft);
+}
+
+/** `curve` (dB over the grid) -> log magnitude per bin -> cepstrum, folded onto the causal side -> log magnitude and phase in `work`. */
+void CabDesigner::minimumPhase()
+{
     constexpr float toLog = 0.11512925464970228f;                                             // ln (10) / 20
     auto* w = work.data();
     for (int k = 0; k < refBins; ++k)
@@ -382,46 +476,6 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     for (int i = 1; i < refSize / 2; ++i) w[i] *= 2.0f;
     std::fill (w + refSize / 2 + 1, w + 2 * refSize, 0.0f);
     refFft->performRealOnlyForwardTransform (w, true);
-    for (int k = 0; k < refBins; ++k) { logMag[(size_t) k] = w[2 * k]; phase[(size_t) k] = w[2 * k + 1]; }   // the phase comes unwrapped
-
-    // ... read at this rate's bins
-    for (int k = 0; k < bins; ++k)
-    {
-        const double at = refAt[(size_t) k];
-        const auto i = (size_t) at;
-        const float t = (float) (at - (double) i);
-        spectrum[(size_t) k] = std::polar (std::exp (logMag[i] + t * (logMag[i + 1] - logMag[i])), phase[i] + t * (phase[i + 1] - phase[i]));
-    }
-
-    // the way through the air, and the reflections behind it
-    Echo e[maxEchoes];
-    const int n = echoes (in, e);
-    const float gain = st::dsp::dbToGain (CabDesign::levelDb (in));
-    const double binHz = fs / size, arrival = (double) CabDesign::arrivalSeconds (clampedCm (in));
-    using Phasor = std::complex<double>;
-    Phasor direct (1.0, 0.0);
-    const Phasor directTurn = std::polar (1.0, -st::dsp::kTwoPi * binHz * arrival);
-    std::array<Phasor, maxEchoes> late, lateTurn;
-    for (int r = 0; r < n; ++r)
-    {
-        late[(size_t) r] = Phasor (1.0, 0.0);
-        lateTurn[(size_t) r] = std::polar (1.0, -st::dsp::kTwoPi * binHz * (arrival + (double) e[r].seconds));
-    }
-    for (int k = 0; k < bins; ++k)
-    {
-        const float hz = (float) (k * binHz);
-        Cpx sum ((float) direct.real(), (float) direct.imag());
-        for (int r = 0; r < n; ++r) sum += echoAt (e[r], hz) * Cpx ((float) late[(size_t) r].real(), (float) late[(size_t) r].imag());
-        spectrum[(size_t) k] *= gain * sum;
-        direct *= directTurn;
-        for (int r = 0; r < n; ++r) late[(size_t) r] *= lateTurn[(size_t) r];
-    }
-
-    for (int k = 0; k < bins; ++k) { w[2 * k] = spectrum[(size_t) k].real(); w[2 * k + 1] = spectrum[(size_t) k].imag(); }
-    w[1] = w[size + 1] = 0.0f;
-    for (int k = 1; k < size / 2; ++k) { w[2 * (size - k)] = w[2 * k]; w[2 * (size - k) + 1] = -w[2 * k + 1]; }
-    fft->performRealOnlyInverseTransform (w);
-    for (int i = 0; i < length; ++i) ir[i] = w[i] * fadeOut[(size_t) i];
 }
 
 void CabDesigner::normalise (float* ir, int n) const
@@ -447,6 +501,102 @@ void CabDesigner::normalise (float* ir, int n) const
     if (! (power > 1.0e-20) || weights <= 0.0) return;
     const float scale = (float) (1.0 / std::sqrt (power / weights));
     for (int i = 0; i < n; ++i) ir[i] *= scale;
+}
+
+int CabDesigner::align (float* ir, int n, int capacity)
+{
+    n = juce::jmin (n, capacity);
+    if (n <= 0) return 0;
+    const int order = juce::jmax (12, (int) std::ceil (std::log2 ((double) n)) + 2), count = 1 << order;
+    juce::dsp::FFT f (order);
+    std::vector<float> w ((size_t) count * 2, 0.0f);
+    std::copy_n (ir, n, w.begin());
+    f.performRealOnlyForwardTransform (w.data(), true);
+    std::vector<Cpx> file ((size_t) count / 2 + 1), least (file.size());
+    float most = 0.0f;
+    for (size_t k = 0; k < file.size(); ++k) { file[k] = { w[2 * k], w[2 * k + 1] }; most = juce::jmax (most, std::abs (file[k])); }
+    if (! (most > 1.0e-12f)) return n;
+
+    // the same response with nothing before or beside its direct sound: minimum phase
+    std::fill (w.begin(), w.end(), 0.0f);
+    auto spread = [&w, count] (int k, Cpx v) { w[(size_t) (2 * k)] = v.real(); w[(size_t) (2 * k + 1)] = v.imag(); if (k > 0 && k < count / 2) { w[(size_t) (2 * (count - k))] = v.real(); w[(size_t) (2 * (count - k) + 1)] = -v.imag(); } };
+    for (int k = 0; k <= count / 2; ++k) spread (k, std::log (juce::jmax (1.0e-5f * most, std::abs (file[(size_t) k]))));
+    f.performRealOnlyInverseTransform (w.data());
+    for (int i = 1; i < count / 2; ++i) w[(size_t) i] *= 2.0f;
+    std::fill (w.begin() + count / 2 + 1, w.end(), 0.0f);
+    f.performRealOnlyForwardTransform (w.data(), true);
+    for (size_t k = 0; k < least.size(); ++k) least[k] = std::polar (std::exp (w[2 * k]), w[2 * k + 1]);
+
+    // where, and which way round, the file is most like it: there its direct sound starts (weighted as the ear hears it)
+    double power = 0.0;
+    std::fill (w.begin(), w.end(), 0.0f);
+    for (int k = 1; k <= count / 2; ++k)
+    {
+        const float hz = (float) (k * fs / count);
+        if (hz < 40.0f || hz > 8000.0f) continue;
+        const float weight = CabDesign::loudnessWeight (hz) / hz;
+        spread (k, weight * file[(size_t) k] * std::conj (least[(size_t) k]));
+        power += 2.0 * (double) weight * std::norm (file[(size_t) k]) / count;
+    }
+    f.performRealOnlyInverseTransform (w.data());
+    auto strongest = [&w, count] (int from, int to)
+    {
+        int at = from;
+        for (int i = from; i < to; ++i) if (std::abs (w[(size_t) (i & (count - 1))]) > std::abs (w[(size_t) (at & (count - 1))])) at = i;
+        return at;
+    };
+    int start = strongest (0, n);
+    if (std::abs (w[(size_t) start]) < 0.5 * power)
+    {
+        // more room than direct sound: look only where it begins
+        float peak = 0.0f;
+        for (int i = 0; i < n; ++i) peak = juce::jmax (peak, std::abs (ir[i]));
+        int onset = 0;
+        while (std::abs (ir[onset]) < 0.1f * peak) ++onset;
+        start = strongest (juce::jmax (0, onset - juce::roundToInt (0.001 * fs)), juce::jmin (n, onset + juce::roundToInt (0.002 * fs)));
+    }
+    const float sign = w[(size_t) start] < 0.0f ? -1.0f : 1.0f;
+
+    // that moment goes to `leadSeconds`, as in every design; exactly where, and between the samples, the reference of all
+    // designs says (a pair of mics notices half a sample in its top octave)
+    std::vector<float> middleIr ((size_t) length);
+    design (middle, middleIr.data());
+    std::fill (w.begin(), w.end(), 0.0f);
+    std::copy_n (middleIr.begin(), juce::jmin (length, count), w.begin());
+    f.performRealOnlyForwardTransform (w.data(), true);
+    std::vector<Cpx> ours (file.size());
+    for (size_t k = 0; k < ours.size(); ++k) ours[k] = { w[2 * k], w[2 * k + 1] };
+    std::fill (w.begin(), w.end(), 0.0f);
+    for (int k = 1; k <= count / 2; ++k)
+    {
+        const float hz = (float) (k * fs / count);
+        if (hz < 200.0f || hz > 8000.0f) continue;
+        spread (k, sign * CabDesign::loudnessWeight (hz) / hz * file[(size_t) k] * std::conj (ours[(size_t) k]));
+    }
+    f.performRealOnlyInverseTransform (w.data());
+    auto alike = [&w, count] (int i) { return (double) w[(size_t) (i & (count - 1))]; };
+    const double coarse = start - (double) CabDesign::leadSeconds * fs;
+    const int reach = juce::jmax (1, juce::roundToInt (0.00015 * fs));
+    int best = (int) std::lround (coarse);
+    for (int i = (int) std::lround (coarse) - reach; i <= (int) std::lround (coarse) + reach; ++i) if (alike (i) > alike (best)) best = i;
+    const double left = alike (best - 1), right = alike (best + 1), bend = left - 2.0 * alike (best) + right;
+    const double cut = best + (bend < 0.0 ? juce::jlimit (-0.5, 0.5, 0.5 * (left - right) / bend) : 0.0);
+    const int now = juce::jlimit (1, capacity, (int) std::ceil (n - cut) + 1);
+    double before = 0.0, whole = 0.0;
+    for (int i = 0; i < n; ++i) { const double e = (double) ir[i] * ir[i]; whole += e; if (i < cut) before += e; }
+    // a file that rings before its sound (linear phase) can't start on time as it is: its minimum phase, the same tone
+    const bool rings = before > 1.0e-3 * whole;
+    const double shift = (rings ? cut - start : cut) * st::dsp::kTwoPi / count;
+    std::fill (w.begin(), w.end(), 0.0f);
+    for (int k = 0; k <= count / 2; ++k)
+    {
+        const auto v = (rings ? least[(size_t) k] : sign * file[(size_t) k]) * Cpx (std::polar (1.0, shift * k));
+        spread (k, k == count / 2 ? Cpx (v.real(), 0.0f) : v);
+    }
+    f.performRealOnlyInverseTransform (w.data());
+    const std::vector<float> out (w.begin(), w.begin() + now);
+    std::copy (out.begin(), out.end(), ir);
+    return now;
 }
 
 } // namespace stg

@@ -7,7 +7,7 @@ static test::Suite load ("presets: the factory presets load", []
 {
     auto p = test::prepared();
     test::check (p->presets.getCurrentName() == "Heavy Rhythm", "a new instance plays Heavy Rhythm: " + p->presets.getCurrentName());
-    test::check (test::get (*p, ids::mic (1, "phase")) > 0.5f, "Heavy Rhythm turns the right mic's phase");
+    test::check (test::get (*p, ids::mic (1, "phase")) < 0.5f, "with both mics the same way round");
     juce::StringArray found;
     for (auto& preset : p->presets.getPresets()) found.add (preset.name);
     for (auto& n : factoryPresetNames) test::check (found.contains (n), "factory preset " + n);

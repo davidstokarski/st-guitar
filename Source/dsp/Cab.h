@@ -14,7 +14,7 @@ struct ImpulseResponse
 
 /** The cab with its two mics. Each side designs one impulse response (CabDesign) on a worker thread from its cab, speaker,
     mic, position and distance, or uses the impulse response of a file instead; zero-latency convolution, crossfaded when a
-    design changes. Each side: level, pan, phase, and a send to the room.
+    design changes. Both sides are always in phase, whatever their mics and distances. Each side: level, pan, phase, and a send to the room.
 
     The input is the amp's output (both channels; the cab hears their sum, like a mono amp). The output is the two mics,
     panned. A side that is off is silent and costs nothing. Owner: `build/cab`.
@@ -22,7 +22,8 @@ struct ImpulseResponse
     Inside: per side a convolution with no latency (the first samples of the response as a plain filter, the rest in FFT
     partitions, small ones first and larger ones for the long tail of a file), fed new responses by the worker without locks
     and fading each one in over the last (both hear the same past, so nothing drops out). Files are resampled to the
-    session's rate and brought to the loudness of the designs on the worker. Level, pan, phase, on/off and the sends glide. */
+    session's rate, lined up with the designs (CabDesigner::align) and brought to their loudness on the worker, so both sides
+    always sound at the same time; only Phase turns one round. Level, pan, phase, on/off and the sends glide. */
 class Cab
 {
 public:

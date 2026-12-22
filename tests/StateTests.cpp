@@ -99,3 +99,32 @@ static test::Suite files ("state: impulse responses from files", []
     test::check (! p.loadImpulseResponse (0, dir.getChildFile ("missing.wav")), "a missing file is refused");
     dir.deleteRecursively();
 });
+
+static test::Suite oldPhases ("state: Phase from before the mics were lined up starts off, and is kept from then on", []
+{
+    auto a = test::prepared();
+    test::set (*a, ids::mic (1, "phase"), 1.0f);
+    test::set (*a, ids::mic (1, "dist"), 15.0f);
+    juce::MemoryBlock now;
+    a->getStateInformation (now);
+    auto b = test::prepared();
+    b->setStateInformation (now.getData(), (int) now.getSize());
+    test::check (test::get (*b, ids::mic (1, "phase")) > 0.5f, "a session of today keeps Phase on");
+
+    // the same as an older version saved it: without the mark
+    auto xml = juce::AudioProcessor::getXmlFromBinary (now.getData(), (int) now.getSize());
+    auto* params = xml->getChildByName (a->apvts.state.getType());
+    params->removeChildElement (params->getChildByName ("MICS"), true);
+    juce::MemoryBlock old;
+    juce::AudioProcessor::copyXmlToBinary (*xml, old);
+    auto c = test::prepared();
+    c->setStateInformation (old.getData(), (int) old.getSize());
+    test::check (test::get (*c, ids::mic (1, "phase")) < 0.5f, "an older one starts with Phase off");
+    test::check (std::abs (test::get (*c, ids::mic (1, "dist")) - 15.0f) < 0.01f, "and keeps the rest");
+    test::set (*c, ids::mic (1, "phase"), 1.0f);
+    juce::MemoryBlock again;
+    c->getStateInformation (again);
+    auto d = test::prepared();
+    d->setStateInformation (again.getData(), (int) again.getSize());
+    test::check (test::get (*d, ids::mic (1, "phase")) > 0.5f, "turned on by hand and saved again, it stays on");
+});

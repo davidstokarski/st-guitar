@@ -66,7 +66,9 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::ampGain, 7.2f);         near (ids::ampMid, 3.8f);           near (ids::ampMaster, 4.5f);     near (ids::ampPower, 1.0f);
     near (ids::mic (0, "model"), (float) MicModel::dynamic57);             near (ids::mic (1, "model"), (float) MicModel::ribbon121);
     near (ids::mic (0, "room"), -6.0f);                                    near (ids::mic (1, "room"), limits::roomOffDb);
-    near (ids::mic (0, "pan"), -60.0f);                                    near (ids::mic (1, "pan"), 60.0f);
+    near (ids::mic (0, "pan"), -30.0f);                                    near (ids::mic (1, "pan"), 30.0f);
+    near (ids::mic (0, "level"), 0.0f);                                    near (ids::mic (1, "level"), 0.0f);
+    near (ids::mic (0, "phase"), 0.0f);                                    near (ids::mic (1, "phase"), 0.0f);
     near (ids::compRatio, 4.0f);       near (ids::delayTime, 380.0f);      near (ids::reverbDecay, 2.4f);   near (ids::reverbType, (float) ReverbType::hall);
     near (ids::delayNote, (float) getNoteValueNames().indexOf ("1/8 dotted"));
 

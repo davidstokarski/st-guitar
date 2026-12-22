@@ -96,15 +96,12 @@ static test::Suite latency ("engine: the latency is what it says", []
     for (int os = 0; os <= kMaxOversamplingIndex; ++os)
     {
         auto p = test::prepared();
-        p->presets.loadPreset (0);                     // Init: no phase turned, nothing in the rack that would move the peak
+        p->presets.loadPreset (0);                     // Init: nothing in the rack that would move the peak
         test::set (*p, ids::driveOn, 0.0f);            // the pedal and the amp move an impulse's peak (filters, clipping):
         test::set (*p, ids::ampPower, 0.0f);           // without them this measures the plumbing (the oversampler stays in)
         test::set (*p, ids::oversampling, (float) os);
         p->applyPendingChanges();
-        // the mics hear the speaker a little later (the air between them) and a cab has a peak of its own: a plain impulse
-        // as the cab of both sides keeps the timing of the rest in view
-        for (int side = 0; side < limits::numSides; ++side) p->setImpulseResponse (side, "Impulse", 48000.0, { 1.0f });
-        p->getEngine().cab.waitForDesigns (5000);
+        test::set (*p, ids::cabOn, 0.0f);              // the sound needs a moment (0.3 ms) to reach the mics, and a cab has a peak of its own
         const int reported = p->getLatencySamples();
         if (os == 0) test::check (reported == 0, "1x adds no latency: " + juce::String (reported));
         else test::check (reported > 0, oversamplingNames[os] + " reports some latency");
