@@ -3,44 +3,6 @@
 namespace stg::eqdsp
 {
 
-namespace
-{
-    /** Both poles inside the unit circle (the triangle of stable second-order sections), with a hair to spare. */
-    bool isStable (const BiquadCoeffs& c) noexcept
-    {
-        constexpr double margin = 1.0e-12;
-        return std::isfinite (c.a1 + c.a2 + c.b0 + c.b1 + c.b2) && c.a2 < 1.0 - margin && std::abs (c.a1) < 1.0 + c.a2 - margin;
-    }
-
-    /** An analog section by the bilinear transform, prewarped at its pole: always stable, and exact enough where the shell's
-        matched design can fail (sections far below Nyquist). */
-    BiquadCoeffs bilinear (const st::dsp::AnalogSection& s, double fs) noexcept
-    {
-        BiquadCoeffs c;
-        const double T = 1.0 / fs;
-        if (s.firstOrder)
-        {
-            const double p = juce::jmax (1.0e-9, s.d0);
-            const double K = p * T < 0.95 * st::dsp::kPi ? p / std::tan (0.5 * p * T) : 2.0 * fs, a0 = K + s.d0;
-            c.b0 = (s.n1 * K + s.n0) / a0;
-            c.b1 = (s.n0 - s.n1 * K) / a0;
-            c.b2 = 0.0;
-            c.a1 = (s.d0 - K) / a0;
-            c.a2 = 0.0;
-            return c;
-        }
-        const double wp = std::sqrt (juce::jmax (1.0e-18, s.d0));
-        const double K = wp * T < 0.95 * st::dsp::kPi ? wp / std::tan (0.5 * wp * T) : 2.0 * fs, K2 = K * K;
-        const double a0 = K2 + s.d1 * K + s.d0;
-        c.b0 = (s.n2 * K2 + s.n1 * K + s.n0) / a0;
-        c.b1 = 2.0 * (s.n0 - s.n2 * K2) / a0;
-        c.b2 = (s.n2 * K2 - s.n1 * K + s.n0) / a0;
-        c.a1 = 2.0 * (s.d0 - K2) / a0;
-        c.a2 = (K2 - s.d1 * K + s.d0) / a0;
-        return c;
-    }
-}
-
 Design Design::make (Shape shape, int order, double hz, double q, double gainDb, double sampleRate) noexcept
 {
     st::dsp::EqBandSpec s;
@@ -49,18 +11,7 @@ Design Design::make (Shape shape, int order, double hz, double q, double gainDb,
     s.q = q;
     s.gainDb = st::dsp::eq::hasGain (shape) ? gainDb : 0.0;
     s.order = order;
-    const auto analog = st::dsp::eq::designAnalog (s);
-    auto d = st::dsp::eq::designDigital (analog, sampleRate);
-    // The shell's matched design can leave a pole of a very sharp, very low section outside the unit circle (a steep shelf
-    // with a lot of resonance far below the sample rate: it holds one coefficient of an inverted section back, not the
-    // other). Such a section is made by the bilinear transform instead. What is drawn is this design too.
-    for (int i = 0; i < d.numSections && i < analog.numSections; ++i)
-        if (! isStable (d.sections[(size_t) i]))
-        {
-            auto& c = d.sections[(size_t) i];
-            c = bilinear (analog.sections[(size_t) i], sampleRate);
-            if (i == 0) { c.b0 *= analog.gain; c.b1 *= analog.gain; c.b2 *= analog.gain; }
-        }
+    const auto d = st::dsp::eq::designDigital (s, sampleRate);
     Design out;
     out.count = juce::jmin (d.numSections, kMaxSections);
     std::copy_n (d.sections.begin(), out.count, out.sections.begin());
