@@ -19,6 +19,7 @@ public:
     AmpView (StGuitarProcessor&, ViewState&);
     ~AmpView() override;
     void tick (double dt) override;
+    void shown (bool now) override { if (! now) dock.close(); }
     void paint (juce::Graphics&) override;
     void resized() override;
 

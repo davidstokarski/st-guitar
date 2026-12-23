@@ -22,9 +22,9 @@ struct DockPicture
 };
 
 /** The dock at the foot of the Amp and the Cab view: a slim strip with a small picture of everything there is to choose from.
-    With the pointer on it, it grows, the names come up under the pictures, and those near the pointer swell, the one under it
-    the most, while the row makes room to both sides so that what is under the pointer stays there. It shrinks again a moment
-    after the pointer has gone.
+    With the pointer on it, it opens to a larger one with the names under the pictures; the picture under the pointer lights up,
+    and nothing moves while the pointer goes along it. It stays open while the pointer is on it, on a narrow margin round it, or
+    in a menu opened from it, and closes `linger` after the pointer has gone; coming back before that keeps it open.
 
     A click picks. What is picked is lit over a dot in its colour, or over a mark of its own (the Cab view's L and R while its
     sides have different cabs). A child of its view, over everything else there; what lies beside the strip stays clickable. */
@@ -52,8 +52,10 @@ public:
     int size() const noexcept { return (int) items.size(); }
     HotSpot& getSpot (int i) const noexcept { return *items[(size_t) i].spot; }
     const Item& getItem (int i) const noexcept { return items[(size_t) i]; }
+    /** Closed at once: its view is no longer shown. */
+    void close();
     /** How far it is open (0..1, eased), and where things are now (this component's coordinates). */
-    float getOpen() const noexcept { return open.current; }
+    float getOpen() const noexcept;
     juce::Rectangle<float> getStrip() const { return now.strip.transformedBy (toLocal); }
     juce::Rectangle<float> getPictureBounds (int item) const;
     /** The item at a point, or -1. */
@@ -71,24 +73,31 @@ public:
 
     /** The strip's foot and its height at rest (pictures' units), for the views to keep clear. */
     static constexpr float foot = 963.0f, restHeight = 50.0f;
+    /** Seconds: on it before it opens (so that crossing it doesn't), opening, gone before it closes, closing. */
+    static constexpr double intent = 0.05, opening = 0.24, linger = 0.65, closing = 0.32;
 
 private:
-    struct Placed { float x = 0.0f, width = 0.0f, scale = 1.0f; };
+    struct Placed { float x = 0.0f, width = 0.0f; };
     struct Arrangement
     {
         juce::Rectangle<float> strip;                           // pictures' units, as everything here
-        float ground = 0.0f;                                    // what the pictures stand on
+        float ground = 0.0f, scale = 1.0f;                      // what the pictures stand on, and their size
         std::vector<Placed> items;
     };
     std::vector<Item> items;
     Arrangement now;
     juce::AffineTransform toLocal;
-    st::Animated open, near;                                    // the strip's growth, and how much the pointer swells what it is near
-    juce::Point<float> pointer;                                 // this component's coordinates
-    bool inside = false;
-    double away = 1.0;                                          // seconds since the pointer left
+    std::vector<st::Animated> lit;                              // each picture under the pointer
+    float phase = 0.0f;                                         // 0 closed .. 1 open, steady in time (getOpen eases it)
+    bool wanted = false, inside = false;
+    double since = 0.0;                                         // seconds the pointer has been on it, or gone
+    juce::Point<float> pointer, entered;                        // this component's coordinates
+    int aimedAt = -1;                                           // what the pointer came in on
+    double still = 0.0;                                         // seconds the pointer has rested
 
-    Arrangement arrange() const;
+    Arrangement arrange (float open) const;
+    juce::Rectangle<float> zone() const;
+    int itemToPick (juce::Point<float>) const;
     void update();
     float tallest() const noexcept;
 };

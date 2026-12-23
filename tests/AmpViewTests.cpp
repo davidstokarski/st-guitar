@@ -423,67 +423,137 @@ namespace
     }
 }
 
-static test::Suite docks ("dock: grows under the pointer, and picks", []
+namespace
+{
+    /** A pointer that finds what it is on the way a real one does: through the window, by everyone's hitTest, again on every frame. */
+    struct Pointer
+    {
+        Window& w;
+        juce::Point<float> at;
+        juce::Component::SafePointer<juce::Component> on {};
+        void route (bool moved)
+        {
+            auto* now = w.e->getComponentAt (at);
+            const bool changed = now != on.getComponent();
+            if (changed)
+            {
+                if (on != nullptr) on->mouseExit (hover (*on, on->getLocalPoint (w.e, at)));
+                on = now;
+                if (on != nullptr) on->mouseEnter (hover (*on, on->getLocalPoint (w.e, at)));
+            }
+            if (on != nullptr && (moved || changed)) on->mouseMove (hover (*on, on->getLocalPoint (w.e, at)));
+        }
+        void frames (int n) { for (int i = 0; i < n; ++i) { w.frames (1); route (false); } }
+        void to (juce::Point<float> p) { at = p; route (true); }
+        /** There in small steps, a frame each; returns the least `watch` said on the way. */
+        float glide (juce::Point<float> p, int steps, const std::function<float()>& watch)
+        {
+            const auto from = at;
+            float least = 1.0e9f;
+            for (int i = 1; i <= steps; ++i)
+            {
+                to (from + (p - from) * ((float) i / (float) steps));
+                w.frames (1);
+                least = juce::jmin (least, watch());
+            }
+            return least;
+        }
+        void press() { if (on != nullptr) on->mouseDown (mouse (*on, on->getLocalPoint (w.e, at))); }
+    };
+}
+
+static test::Suite docks ("dock: opens under the pointer, stays while it is there, and picks", []
 {
     for (auto v : { View::amp, View::cab })
     {
         Window w (v);
         auto& d = v == View::amp ? w.amp().getDock() : w.cab().getDock();
         const juce::String n = juce::String (viewName (v)) + ": ";
+        auto inEditor = [&] (juce::Point<float> p) { return w.e->getLocalPoint (&d, p); };
+        auto open = [&] { return d.getOpen(); };
         const auto rest = d.getStrip();
-        const float small = d.getPictureBounds (0).getHeight();
-        auto inWindow = [&] (juce::Rectangle<float> r) { return d.getLocalBounds().toFloat().expanded (0.5f).contains (r); };
+        const auto away = inEditor (rest.getCentre()) - juce::Point<float> (0.0f, 260.0f);
+        w.e->setVisible (true);
+        Pointer mouse { w, away };
+        mouse.to (inEditor (rest.getCentre()));
+        test::check (mouse.on == &d, n + "the pointer finds the dock, not something in it");
+        mouse.to (away);
         test::check (d.getOpen() == 0.0f && rest.getHeight() < 36.0f && d.size() == 4, n + "a slim strip at rest");
         test::check (! d.hitTest (4, d.getHeight() - 10) && ! d.hitTest (d.getWidth() / 2, 4), n + "what lies beside it and over it stays clickable");
-        // across the whole row: what is under the pointer is the largest, everything stays inside
-        d.mouseEnter (hover (d, d.getPictureBounds (0).getCentre()));
-        w.frames (40);
-        test::check (d.getOpen() > 0.99f && d.getStrip().getHeight() > 2.0f * rest.getHeight() && d.getStrip().getWidth() > 1.5f * rest.getWidth(), n + "with the pointer on it, it grows");
+        // it opens, and stays as long as the pointer is on it: resting on a picture, between two, sweeping over all of them
+        mouse.to (inEditor (d.getPictureBounds (1).getCentre()));
+        mouse.frames (40);
+        test::check (d.getOpen() > 0.99f && d.getStrip().getHeight() > 2.0f * rest.getHeight() && d.getStrip().getWidth() > 1.5f * rest.getWidth(), n + "with the pointer on it, it opens");
+        test::check (d.getLocalBounds().toFloat().expanded (0.5f).contains (d.getStrip()) && d.getStrip().contains (rest), n + "to all sides of where it was");
         for (int i = 0; i < d.size(); ++i)
         {
-            for (int k = 0; k < 6; ++k) { d.mouseMove (hover (d, d.getPictureBounds (i).getCentre())); w.frames (2); }
-            const auto p = d.getPictureBounds (i);
-            bool largest = true, apart = true;
-            for (int j = 0; j < d.size(); ++j)
-            {
-                if (j != i) largest = largest && d.getPictureBounds (j).getHeight() < p.getHeight() - 1.0f;
-                if (j > 0) apart = apart && d.getPictureBounds (j).getX() > d.getPictureBounds (j - 1).getRight();
-                apart = apart && inWindow (d.getPictureBounds (j));
-            }
-            test::check (largest && p.getHeight() > 2.0f * small, n + d.getItem (i).name + " swells the most under the pointer");
-            test::check (apart && inWindow (d.getStrip()), n + "the others make room, all of it inside");
-            test::check (d.itemAt (p.getCentre()) == i && d.getTooltip().contains (d.getItem (i).name), n + "and it is what the pointer is on");
+            mouse.to (inEditor (d.getPictureBounds (i).getCentre()));
+            mouse.frames (150);
+            test::check (d.getOpen() > 0.99f && mouse.on == &d, n + d.getItem (i).name + ": still open after resting on it");
         }
-        // sweeping slowly, nothing jumps
-        const float y = d.getStrip().getBottom() - 30.0f;
-        float jump = 0.0f, last = d.getPictureBounds (1).getCentreX();
+        std::vector<juce::Rectangle<float>> places;
+        for (int i = 0; i < d.size(); ++i) places.push_back (d.getPictureBounds (i));
         const auto wide = d.getStrip();
-        d.mouseMove (hover (d, { wide.getX() + 4.0f, y }));
-        w.frames (1);
-        last = d.getPictureBounds (1).getCentreX();
-        for (float x = wide.getX() + 5.0f; x < wide.getRight() - 4.0f; x += 1.0f)
+        bool still = true;
+        auto watch = [&]
         {
-            d.mouseMove (hover (d, { x, y }));
-            const float c = d.getPictureBounds (1).getCentreX();
-            jump = juce::jmax (jump, std::abs (c - last));
-            last = c;
+            for (int i = 0; i < d.size(); ++i) still = still && d.getPictureBounds (i) == places[(size_t) i];
+            return d.getOpen();
+        };
+        float least = 1.0f;
+        for (float y : { 4.0f, 0.5f * wide.getHeight(), wide.getHeight() - 3.0f })
+        {
+            least = juce::jmin (least, mouse.glide (inEditor ({ wide.getX() + 3.0f, wide.getY() + y }), 40, watch));
+            least = juce::jmin (least, mouse.glide (inEditor ({ wide.getRight() - 3.0f, wide.getY() + y }), 60, watch));
         }
-        test::check (jump < 2.0f, n + "a pixel of the pointer moves the row " + juce::String (jump, 2) + " px at most");
+        test::check (least > 0.99f, n + "sweeping over all of it, it stays open (" + juce::String (least, 2) + ")");
+        test::check (still, n + "and the pictures keep their size and place");
         // a click picks what is under the pointer
         for (int i : { 2, 3, 1, 0 })
         {
-            const auto at = d.getPictureBounds (i).getCentre();
-            d.mouseMove (hover (d, at));
-            d.mouseDown (mouse (d, d.getPictureBounds (i).getCentre()));
-            w.frames (2);
+            mouse.to (inEditor (d.getPictureBounds (i).getCentre()));
+            mouse.press();
+            mouse.frames (30);
             const bool ok = v == View::amp ? (int) w.p->readSettings().amp.model == i : (int) w.p->readMic (0).cab == i && (int) w.p->readMic (1).cab == i;
             test::check (ok && d.getItem (i).chosen && d.getItem (i).mark.isEmpty() && ! d.getItem ((i + 1) % 4).chosen, n + d.getItem (i).name + " picked, and only that is lit");
+            test::check (d.getOpen() > 0.99f, n + "a click leaves it open");
         }
-        d.mouseExit (hover (d, {}));
-        w.frames (4);
-        test::check (d.getOpen() > 0.9f, n + "it waits a moment");
-        w.frames (90);
-        test::check (d.getOpen() < 0.001f && std::abs (d.getStrip().getHeight() - rest.getHeight()) < 0.01f, n + "and shrinks again");
+        // leaving: it waits, a return in time keeps it, then it closes
+        mouse.to (away);
+        mouse.frames (30);
+        test::check (d.getOpen() > 0.99f, n + "still open half a second after the pointer has gone");
+        mouse.to (inEditor (d.getPictureBounds (2).getCentre()));
+        mouse.frames (60);
+        test::check (d.getOpen() > 0.99f, n + "back in time: as if nothing had been");
+        mouse.to (away);
+        mouse.frames (100);
+        test::check (open() == 0.0f && d.getStrip() == rest, n + "gone for good: closed after a moment");
+        // just outside the open strip still counts as on it
+        mouse.to (inEditor (d.getPictureBounds (0).getCentre()));
+        mouse.frames (40);
+        mouse.to (inEditor (d.getStrip().getTopLeft() + juce::Point<float> (40.0f, -6.0f)));
+        mouse.frames (120);
+        test::check (d.getOpen() > 0.99f, n + "a little over its edge: still open");
+        mouse.to (away);
+        mouse.frames (100);
+        // crossing it quickly leaves it closed; a quick click is for the picture it was aimed at, though that moves while it opens
+        mouse.to (inEditor (d.getPictureBounds (3).getCentre()));
+        mouse.frames (2);
+        mouse.to (away);
+        mouse.frames (10);
+        test::check (d.getOpen() == 0.0f, n + "crossing it quickly doesn't open it");
+        mouse.to (inEditor (d.getPictureBounds (3).getCentre()));
+        mouse.frames (14);
+        test::check (d.getOpen() > 0.3f && d.getOpen() < 1.0f, n + "opening");
+        mouse.press();
+        mouse.frames (2);
+        test::check (d.getItem (3).chosen, n + "a click while it opens picks what the pointer came in on");
+        // another view: closed when this one comes back
+        mouse.frames (40);
+        w.e->getViewState().setView (View::eq);
+        mouse.to (away);
+        mouse.frames (60);
+        test::check (d.getOpen() == 0.0f, n + "closed with its view");
     }
 });
 

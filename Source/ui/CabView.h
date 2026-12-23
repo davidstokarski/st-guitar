@@ -25,6 +25,7 @@ public:
     CabView (StGuitarProcessor&, ViewState&);
     ~CabView() override;
     void tick (double dt) override;
+    void shown (bool now) override { if (! now) dock.close(); }
     void paint (juce::Graphics&) override;
     void resized() override;
 

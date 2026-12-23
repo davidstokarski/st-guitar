@@ -155,8 +155,9 @@ and sixteen more of our own.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
   Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). At the foot, the **dock**
   (`Dock`, not in the pictures): a slim strip with small drawings of the amps, the one that plays lit over a dot. With the pointer on
-  it, it grows over what is behind it, the names come up, and the pictures near the pointer swell while the row makes room; it shrinks
-  again 0.2 s after the pointer has gone. On the cab's front, under the head, the **link button**: while it is lit ("Cab linked"),
+  it, it opens over what is behind it, larger and with the names; the picture under the pointer lights up, and nothing moves while the
+  pointer goes along it. It stays open while the pointer is on it or on a narrow margin round it, and closes 0.65 s after the
+  pointer has gone (`Dock::linger`). On the cab's front, under the head, the **link button**: while it is lit ("Cab linked"),
   an amp picked in the dock brings its own cab, in one undo step. A click opens it, and a cab chosen by hand opens it too, so that
   cab stays; clicking it again brings the amp's cab. Automating the amp moves no cab. The button's state is the session's
   (`uiState`, `cabLink`), on by default. Each head has

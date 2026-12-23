@@ -38,6 +38,9 @@ void HotSpot::setHitBox (juce::Rectangle<float> r)
 
 bool HotSpot::hitTest (int x, int y)
 {
+    bool clicks = true, childClicks = true;
+    getInterceptsMouseClicks (clicks, childClicks);
+    if (! clicks) return false;
     if (valueEntry.isOpen()) return true;
     const juce::Point<float> p ((float) x + 0.5f, (float) y + 0.5f);
     switch (hit)
