@@ -9,12 +9,13 @@ namespace stg
     under it, the footswitch, and lines from the edge in to the controls; all drawn in the pedal's colour, glowing with its
     level, a low tint of it while it is off.
 
-    The Drive is the big one with three knobs. The others are narrower, so that all of them fit on the board: Growl, Chug and
+    The Drive is the big one with three knobs. The others are narrower, so that more of them show at once: Growl, Chug and
     Thicken have two knobs over a small picture of what they do, Squeeze six and a row of lights for its gain reduction, Transpose one with its semitones in figures under it, Bend a
     treadle (drag it up to press the toe down) with its range and switch above it.
 
     Built once (art units: the enclosure's top left at 0, 0; the pictures' numbers), then only composited: the component
-    moves on the board without drawing again. Its footswitch turns it on and off; drag the enclosure to move it along the
+    moves on the board without drawing again. Its footswitch or a double-click beside its
+    controls turns it on and off; drag the enclosure to move it along the
     board, right-click it for its menu (the view does both: onLift / onDrag / onDrop, onMenu). */
 class PedalUnit : public Hardware
 {

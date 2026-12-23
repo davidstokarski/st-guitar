@@ -347,7 +347,7 @@ bool RackUnit::isOnEar (juce::Point<float> local) const
 juce::String RackUnit::getTooltip()
 {
     const auto at = getMouseXYRelative().toFloat();
-    if (isOnEar (at)) return juce::String (rackName (unit)) + ": drag it by its ears to change the order; right-click to take it out of the rack";
+    if (isOnEar (at)) return juce::String (rackName (unit)) + ": drag it by its ears to change the order; double-click to turn it on or off; right-click to take it out of the rack";
     if (window().contains (at.transformedBy (toLocal().inverted())))
     {
         if (unit == RackId::comp) return "Gain reduction: how much the compressor takes away right now";

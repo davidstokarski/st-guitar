@@ -9,10 +9,17 @@ namespace
 }
 
 EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
-    : ViewBase (p, v, View::effects), addPlace ("Add effect", "Add an effect to the rack", true),
+    : ViewBase (p, v, View::effects),
+      shelf (shelfLayout(), [this] (juce::Graphics& g)
+      {
+          style::paintBackdrop (g, { 0.0f, (float) -top, 1100.0f, 700.0f });
+          rails.paint (g, 0.0f);
+      }),
+      addPlace ("Add effect", "Add an effect to the rack", true),
       picker ({ 1, 0.74f, 530, 102, 400, "Every effect is in the rack" })
 {
     buildRails();
+    addAndMakeVisible (shelf);
     for (int i = 0; i < numUnits; ++i)
     {
         const auto id = (RackId) i;
@@ -22,17 +29,25 @@ EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
         unit->onDrag = [this] (float y) { dragTo (y); };
         unit->onDrop = [this] { drop(); };
         unit->onMenu = [this, id] { st::showMenu (menuFor (id), units[(size_t) id].get(), {}, true); };
-        addChildComponent (*unit);
+        shelf.addChildComponent (*unit);
         lastTop[(size_t) i] = firstTop + (float) i * pitch;
     }
     addPlace.onClick = [this] { picker.open (choices(), addPlace.getBounds()); };
-    addAndMakeVisible (addPlace);
-    addChildComponent (shadow);
+    shelf.addAndMakeVisible (addPlace);
+    shelf.addChildComponent (shadow);
     addChildComponent (picker);
     arrange (proc.getRack(), false);
 }
 
 EffectsView::~EffectsView() = default;
+
+Shelf::Layout EffectsView::shelfLayout()
+{
+    auto x = [] (float v) { return juce::roundToInt (v * u); };
+    auto y = [] (float v) { return juce::roundToInt (v * u) - top; };
+    return { Shelf::Axis::down, { y (railTop), y (railBottom) }, { x (rackX - 40.0f), x (rackX + rackW + 8.0f) },
+             { x (rackX + rackW + 24.0f), y (railTop + 20.0f), 12, x (railBottom - railTop - 40.0f) } };
+}
 
 void EffectsView::buildRails()
 {
@@ -76,14 +91,20 @@ void EffectsView::arrange (const RackOrder& o, bool animate)
         units[(size_t) i]->setInterceptsMouseClicks (is, is);
     }
     order = o;
+    shelf.setReach ((placeTop (o) + placeH + 16.0f - railBottom) * u);
     if (animate) { placeGlide.current = placeBefore - placeTop (o); placeGlide.setTarget (0.0f); }
-    else placeGlide.snap (0.0f);
+    else
+    {
+        placeGlide.snap (0.0f);
+        shelf.goTo (shelf.getPosition(), false);
+    }
     layoutUnits();
 }
 
 void EffectsView::layoutUnits()
 {
     const auto y = tops (order);
+    const auto toShelf = fromMockup().translated (0.0f, -shelf.getPosition());
     for (int i = 0; i < numUnits; ++i)
     {
         const auto id = (RackId) i;
@@ -96,15 +117,16 @@ void EffectsView::layoutUnits()
         if (order.contains (id) || id == lifted) lastTop[(size_t) i] = top;
         // a lifted unit stands a little out of the rack
         const float out = id == lifted ? 4.0f : 0.0f;
-        const auto origin = juce::Point<float> (rackX - out, top).transformedBy (fromMockup()) - unit.originInLocal();
+        const auto origin = juce::Point<float> (rackX - out, top).transformedBy (toShelf) - unit.originInLocal();
         unit.setTopLeftPosition (juce::roundToInt (origin.x), juce::roundToInt (origin.y));
         shadow.follow (unit, { 0.0f, 0.0f, RackUnit::width, RackUnit::height }, id == lifted);
     }
-    addPlace.place ({ rackX, placeTop (order) + placeGlide.current, rackW, placeH }, fromMockup());
+    addPlace.place ({ rackX, placeTop (order) + placeGlide.current, rackW, placeH }, toShelf);
 }
 
 void EffectsView::resized()
 {
+    shelf.setBounds (getLocalBounds());
     picker.setBounds (getLocalBounds());
     layoutUnits();
 }
@@ -122,7 +144,8 @@ void EffectsView::lift (RackId id, float y)
     if (! order.contains (id)) return;
     lifted = id;
     liftY = tops (order)[(size_t) id] + glide[(size_t) id].current;
-    liftGrab = (y + (float) top) / u - liftY;
+    liftGrab = (y + (float) top + shelf.getPosition()) / u - liftY;
+    pointer = y;
     units[(size_t) id]->setLifted (true);
     units[(size_t) id]->toFront (false);
     layoutUnits();
@@ -131,7 +154,8 @@ void EffectsView::lift (RackId id, float y)
 void EffectsView::dragTo (float y)
 {
     if (lifted == RackId::count) return;
-    liftY = juce::jlimit (railTop - 30.0f, railBottom - RackUnit::height + 30.0f, (y + (float) top) / u - liftGrab);
+    pointer = y;
+    liftY = juce::jlimit (railTop - 30.0f, railBottom - RackUnit::height + 30.0f, (y + (float) top) / u - liftGrab) + shelf.getPosition() / u;
     int best = order.placeOf (lifted);
     float nearest = 1.0e9f;
     for (int place = 0; place < order.size; ++place)
@@ -228,13 +252,23 @@ void EffectsView::tick (double dt)
     if (lifted != RackId::count)
     {
         if (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)) cancelDrag();
+        else shelf.pull (pointer, dt);
     }
     else if (const auto now = proc.getRack(); ! (now == order))
     {
         // a unit comes into the rack where it will sit
+        const auto there = tops (now);
+        auto added = RackId::count;
+        int count = 0;
         for (int i = 0; i < now.size; ++i)
-            if (const auto id = now.slots[(size_t) i]; ! order.contains (id)) lastTop[(size_t) id] = tops (now)[(size_t) id];
+            if (const auto id = now.slots[(size_t) i]; ! order.contains (id)) { lastTop[(size_t) id] = there[(size_t) id]; added = id; ++count; }
         arrange (now, placed);
+        if (count == 1)
+        {
+            if (now.slots[(size_t) now.size - 1] == added) shelf.goTo (shelf.getReach(), true);
+            else shelf.reveal (there[(size_t) added] * u - (float) top, (there[(size_t) added] + RackUnit::height) * u - (float) top);
+        }
+        else if (count > 1) shelf.goTo (0.0f, true);
         moves = true;
         if (picker.isOpen()) picker.setChoices (choices());     // undo or a preset, behind it
     }
@@ -244,6 +278,11 @@ void EffectsView::tick (double dt)
     for (auto& g : glide)
         if (! juce::exactlyEqual (g.current, g.target)) { g.tick (dt, 14.0f); if (std::abs (g.current) < 0.2f) g.snap (0.0f); moves = true; }
     if (! juce::exactlyEqual (placeGlide.current, placeGlide.target)) { placeGlide.tick (dt, 14.0f); if (std::abs (placeGlide.current) < 0.2f) placeGlide.snap (0.0f); moves = true; }
+    if (shelf.tick (dt))
+    {
+        moves = true;
+        if (lifted != RackId::count) dragTo (pointer);
+    }
     if (moves) layoutUnits();
     for (auto& unit : units)
         if (unit->isVisible()) unit->tick (dt);
@@ -257,7 +296,7 @@ void EffectsView::paint (juce::Graphics& g)
     rails.paint (g, 0.0f);
     const auto at = juce::Point<float> (800.0f, hintY).transformedBy (fromMockup());
     g.setColour (style::textFaint());
-    art::drawText (g, "Drag a unit by its ears to change the order.", at.x, at.y, art::font (13.0f * u, st::fonts::Weight::medium), juce::Justification::horizontallyCentred);
+    art::drawText (g, "Drag a unit by its ears to change the order. Double-click it to turn it on or off.", at.x, at.y, art::font (13.0f * u, st::fonts::Weight::medium), juce::Justification::horizontallyCentred);
 }
 
 } // namespace stg

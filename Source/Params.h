@@ -277,8 +277,6 @@ using RackOrder  = ChainOrder<RackId, limits::maxRackUnits>;
 juce::String toText (const BoardOrder&);
 juce::String toText (const RackOrder&);
 BoardOrder boardFromText (const juce::String&);
-/** Puts a pedal on the board where it belongs: before the first one that comes later in the signal. */
-void addWhereItBelongs (BoardOrder&, PedalId) noexcept;
 RackOrder rackFromText (const juce::String&);
 inline const juce::String defaultBoard = "drive";
 inline const juce::String defaultRack = "comp,delay,reverb";

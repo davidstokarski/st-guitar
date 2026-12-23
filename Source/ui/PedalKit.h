@@ -1,5 +1,6 @@
 #pragma once
 #include "ViewBase.h"
+#include "Shelf.h"
 
 /** What the pedals and the rack units share: the hardware's own knob and lettering (`hwKit` in
     docs/design/mockup/gtr/hw.mjs), pictures that are drawn once and then only composited at any opacity (lettering whose ink
@@ -126,6 +127,8 @@ public:
     /** Draw again with a new mapping (the hardware was built for another scale). */
     void place();
     void rebuild();
+    /** A switch: turns it over. */
+    void flip() { setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f); }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -185,6 +188,9 @@ public:
     /** Its switch (its on/off parameter). */
     void setSwitch (const juce::String& paramId);
     bool switchedOn() const;
+    /** Turns it over, as its switch does (one undo step). A double-click beside its controls does this. */
+    void flipSwitch();
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
     void paint (juce::Graphics&) override;
     /** A picture of it, switched on and glowing at `level`, whatever it is doing now (`scale`: pixels per unit of its size). */
@@ -199,6 +205,7 @@ protected:
     std::vector<std::unique_ptr<HardwareControl>> controls;
     juce::AffineTransform mapping;
     juce::Rectangle<float> artBounds;
+    juce::String switchId;
     std::atomic<float>* switchValue = nullptr;
     float level = 0.0f, paintedGlow = -1.0f, paintedOn = -1.0f, compositeLit = -1.0f;
     st::Animated onAmount;

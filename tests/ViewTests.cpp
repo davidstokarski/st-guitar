@@ -254,7 +254,7 @@ static test::Suite rackDrag ("views: dragging a unit by its ears reorders the ra
     // a lifted unit casts a shadow, which goes when it is let go
     auto findShadow = [&fx]() -> LiftShadow*
     {
-        for (auto* c : fx.getChildren()) if (auto* sh = dynamic_cast<LiftShadow*> (c)) return sh;
+        for (auto* c : fx.getShelf().getChildren()) if (auto* sh = dynamic_cast<LiftShadow*> (c)) return sh;
         return nullptr;
     };
     {
@@ -262,7 +262,7 @@ static test::Suite rackDrag ("views: dragging a unit by its ears reorders the ra
         const float y0 = (float) fx.getUnit (RackId::delay).getBounds().getCentreY();
         fx.lift (RackId::delay, y0);
         w.frames (30);
-        const auto& kids = fx.getChildren();
+        const auto& kids = fx.getShelf().getChildren();
         test::check (sh != nullptr && sh->isVisible() && sh->isFor (&fx.getUnit (RackId::delay))
                      && kids.indexOf (sh) == kids.indexOf (&fx.getUnit (RackId::delay)) - 1, "a lifted unit casts a shadow, just behind it");
         fx.cancelDrag();
@@ -343,25 +343,191 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         w.frames (60);
         test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
 
-        // the others go where they belong in the signal, whatever the order they are added in
+        // each goes to the end of the chain
         for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::squeeze, PedalId::bend, PedalId::thicken }) board.add (id);
         w.frames (90);
-        test::check (toText (p.getBoard()) == "transpose,bend,thicken,squeeze,chug,growl,drive", "each where it belongs: " + toText (p.getBoard()));
-        const auto window = board.getLocalBounds();
-        int right = 0;
-        for (int i = 0; i < p.getBoard().size; ++i)
-        {
-            const auto& pedal = board.getPedal (p.getBoard().slots[(size_t) i]);
-            const auto body = juce::Rectangle<float> (0.0f, 0.0f, pedal.getArtWidth(), PedalUnit::height).transformedBy (pedal.toLocal())
-                                  .translated ((float) pedal.getX(), (float) pedal.getY()).toNearestInt();
-            test::check (pedal.isVisible() && window.contains (body) && body.getX() >= right, juce::String (pedalName (pedal.getPedal())) + " stands free, inside the window");
-            right = body.getRight() + 1;
-        }
+        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,bend,thicken", "each at the end: " + toText (p.getBoard()));
         test::check (! board.getAddPlace().isVisible() && board.missing().empty(), "nothing left to add: no place for it");
         p.undoManager.undo();
         w.frames (60);
-        test::check (toText (p.getBoard()) == "transpose,bend,squeeze,chug,growl,drive" && board.getAddPlace().isVisible(), "adding is one undo step");
+        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,bend" && board.getAddPlace().isVisible(), "adding is one undo step");
     }
+});
+
+//==============================================================================
+namespace
+{
+    /** A pedal's body where it shows (the view's coordinates). */
+    juce::Rectangle<float> bodyOf (PedalUnit& p)
+    {
+        return juce::Rectangle<float> (0.0f, 0.0f, p.getArtWidth(), PedalUnit::height).transformedBy (p.toLocal()).translated ((float) p.getX(), (float) p.getY());
+    }
+    void doubleClick (Hardware& h, juce::Point<float> art)
+    {
+        const auto at = art.transformedBy (h.toLocal());
+        test::check (h.getComponentAt (at) == &h, "it is beside its controls");
+        for (int i = 0; i < 2; ++i) click (h, at);
+        h.mouseDoubleClick (mouse (h, at));
+    }
+    juce::MouseWheelDetails swipe (float dx, float dy, bool smooth = true)
+    {
+        juce::MouseWheelDetails d {};
+        d.deltaX = dx;
+        d.deltaY = dy;
+        d.isSmooth = smooth;
+        return d;
+    }
+}
+
+static test::Suite doubleClicks ("views: a double-click turns a pedal or a unit on and off", []
+{
+    {
+        Window w (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive")); });
+        auto& p = *w.p;
+        for (int i = 0; i < (int) PedalId::count; ++i)
+        {
+            const auto id = (PedalId) i;
+            const auto on = pedalSwitch (id);
+            const bool was = norm (p, on) >= 0.5f;
+            auto& pedal = w.pedals().getPedal (id);
+            const juce::Point<float> at (pedal.getArtWidth() * 0.5f, id == PedalId::bend ? 452.0f : 318.0f);
+            doubleClick (pedal, at);
+            test::check ((norm (p, on) >= 0.5f) != was, juce::String (pedalName (id)) + ": a double-click turns it over");
+            doubleClick (pedal, at);
+            test::check ((norm (p, on) >= 0.5f) == was, juce::String (pedalName (id)) + ": and back");
+        }
+        test::check (! w.pedals().isDragging() && toText (p.getBoard()) == "transpose,bend,thicken,squeeze,chug,growl,drive", "and moves nothing");
+    }
+    {
+        Window w (View::effects);
+        auto& p = *w.p;
+        for (int i = 0; i < (int) RackId::count; ++i)
+        {
+            const auto id = (RackId) i;
+            const auto on = rackSwitch (id);
+            const bool was = norm (p, on) >= 0.5f;
+            auto& unit = w.effects().getUnit (id);
+            for (const auto at : { juce::Point<float> (RackUnit::ear * 0.5f, 60.0f), juce::Point<float> (560.0f, 16.0f) })
+            {
+                doubleClick (unit, at);
+                test::check ((norm (p, on) >= 0.5f) != was, juce::String (rackName (id)) + ": a double-click turns it over");
+                doubleClick (unit, at);
+                test::check ((norm (p, on) >= 0.5f) == was, juce::String (rackName (id)) + ": and back");
+            }
+        }
+    }
+});
+
+static test::Suite boardScrolls ("views: the board keeps its size and spacing, and scrolls side to side", []
+{
+    Window w (View::pedals);
+    auto& p = *w.p;
+    auto& board = w.pedals();
+    auto& shelf = board.getShelf();
+    constexpr float u = art::kMockupUnit;
+    const juce::Range<float> onBoard ((PedalsView::rowCentre - 0.5f * PedalsView::boardW) * u, (PedalsView::rowCentre + 0.5f * PedalsView::boardW) * u);
+    test::check (shelf.getReach() <= 0.0f, "one pedal fits: nothing to scroll");
+    auto spaced = [&] (const juce::String& what)
+    {
+        const auto& o = board.getShownOrder();
+        for (int i = 1; i < o.size; ++i)
+        {
+            const float gap = bodyOf (board.getPedal (o.slots[(size_t) i])).getX() - bodyOf (board.getPedal (o.slots[(size_t) i - 1])).getRight();
+            test::check (std::abs (gap - PedalsView::gap * u) < 1.6f, what + ": the same space between the pedals (" + juce::String (gap) + ")");
+        }
+    };
+    for (auto id : { PedalId::growl, PedalId::squeeze, PedalId::bend, PedalId::chug, PedalId::transpose, PedalId::thicken })
+    {
+        board.add (id);
+        w.frames (90);
+        spaced (juce::String (p.getBoard().size) + " pedals");
+        const auto body = bodyOf (board.getPedal (id));
+        test::check (onBoard.contains ({ body.getX(), body.getRight() }), "the one just added shows");
+        if (board.getAddPlace().isVisible())
+            test::check ((float) board.getAddPlace().getRight() <= onBoard.getEnd() + 1.0f, "and so does the place after it");
+    }
+    test::check (shelf.getReach() > 100.0f && std::abs (shelf.getPosition() - shelf.getReach()) < 0.5f, "all of them are longer than the board: it is at the end");
+    auto& first = board.getPedal (PedalId::drive);
+    test::check (bodyOf (first).getX() < onBoard.getStart(), "the first one has gone off the left end");
+    const auto hidden = juce::Point<float> (onBoard.getStart() - 20.0f, bodyOf (first).getCentreY()).roundToInt();
+    test::check (shelf.getComponentAt (hidden) == nullptr, "what is beyond the board takes no clicks");
+
+    // the wheel and the trackpad
+    const float end = shelf.getPosition();
+    shelf.mouseWheelMove (mouse (shelf, { 500.0f, 300.0f }, {}), swipe (0.1f, 0.0f));
+    w.frames (1);
+    test::check (shelf.getPosition() < end - 10.0f, "a swipe to the side moves it");
+    for (int i = 0; i < 40; ++i) shelf.mouseWheelMove (mouse (shelf, { 500.0f, 300.0f }, {}), swipe (0.0f, 0.2f, false));
+    w.frames (90);
+    test::check (shelf.getPosition() <= 0.0f && onBoard.contains ({ bodyOf (first).getX(), bodyOf (first).getRight() }), "the wheel does too, back to the first");
+    spaced ("scrolled");
+
+    // over a knob: along the board scrolls, up and down turns the knob, unless a scroll is still going on
+    auto* knob = first.findControl (ids::driveDrive);
+    const float value = norm (p, ids::driveDrive);
+    w.frames (60);
+    knob->mouseWheelMove (mouse (*knob, { 10.0f, 10.0f }, {}), swipe (-0.2f, 0.02f));
+    w.frames (1);
+    const float moved = shelf.getPosition();
+    test::check (moved > 10.0f && juce::exactlyEqual (norm (p, ids::driveDrive), value), "a swipe to the side over a knob scrolls and leaves the knob");
+    knob->mouseWheelMove (mouse (*knob, { 10.0f, 10.0f }, {}), swipe (0.0f, -0.05f));
+    test::check (juce::exactlyEqual (norm (p, ids::driveDrive), value), "a scroll going on over a knob leaves it, too");
+    w.frames (60);
+    knob->mouseWheelMove (mouse (*knob, { 10.0f, 10.0f }, {}), swipe (0.0f, 0.05f));
+    test::check (norm (p, ids::driveDrive) > value, "up and down turns the knob");
+
+    // a pedal held at the end takes the row along
+    shelf.goTo (0.0f, false);
+    w.frames (2);
+    const float x = bodyOf (first).getCentreX();
+    board.lift (PedalId::drive, x);
+    board.dragTo (onBoard.getEnd() - 10.0f);
+    w.frames (150);
+    test::check (std::abs (shelf.getPosition() - shelf.getReach()) < 1.0f, "held at the right end, the row scrolls on");
+    board.drop();
+    w.frames (90);
+    test::check (p.getBoard().slots[(size_t) p.getBoard().size - 1] == PedalId::drive, "and it can be put last: " + toText (p.getBoard()));
+
+    // fewer pedals: back to where everything fits
+    p.setBoard (boardFromText ("drive"));
+    w.frames (120);
+    test::check (shelf.getReach() <= 0.0f && shelf.getPosition() <= 0.0f && std::abs (bodyOf (first).getX() - (PedalsView::rowCentre - 280.0f) * u) < 1.5f, "one pedal again: as at first");
+});
+
+static test::Suite shelfDown ("views: the rack keeps its size and scrolls up and down", []
+{
+    // the effects there are fit in the rack
+    {
+        Window w (View::effects);
+        test::check (w.effects().getShelf().getReach() <= 0.0f, "three units and the place fit");
+    }
+    // a longer row of them, on the same kind of shelf
+    Shelf shelf ({ Shelf::Axis::down, { 100, 500 }, { 100, 900 }, { 910, 100, 12, 400 } }, [] (juce::Graphics& g) { g.fillAll (juce::Colours::red); });
+    juce::Component unit;
+    shelf.setBounds (0, 0, 1000, 600);
+    shelf.setVisible (true);
+    shelf.addAndMakeVisible (unit);
+    shelf.setReach (300.0f);
+    unit.setBounds (100, 20, 800, 100);
+    test::check (shelf.getComponentAt (400, 60) == nullptr && shelf.getComponentAt (400, 110) == &unit, "what is above the rack takes no clicks");
+    shelf.scrollBy (swipe (0.0f, -0.5f));
+    test::check (shelf.tick (0.02) && std::abs (shelf.getPosition() - 112.0f) < 0.5f, "the wheel moves it down");
+    test::check (! shelf.takesWheel (swipe (0.5f, 0.0f)) || shelf.getPosition() <= 300.0f, "never past its end");
+    shelf.reveal (700.0f, 790.0f);
+    for (int i = 0; i < 90; ++i) shelf.tick (1.0 / 60.0);
+    test::check (shelf.getPosition() > 290.0f && shelf.getPosition() <= 300.0f, "it goes to what is asked for");
+    juce::Image img (juce::Image::ARGB, 1000, 600, true, juce::SoftwareImageType());
+    shelf.goTo (150.0f, false);
+    shelf.tick (0.02);
+    {
+        juce::Graphics g (img);
+        shelf.paintEntireComponent (g, true);
+    }
+    test::check (img.getPixelAt (500, 50).getAlpha() == 255 && img.getPixelAt (500, 300).getAlpha() == 0 && img.getPixelAt (500, 550).getAlpha() == 255
+                 && img.getPixelAt (500, 117).getAlpha() > 60 && img.getPixelAt (500, 117).getAlpha() < 200, "what goes beyond it fades into what is behind");
+    shelf.setReach (0.0f);
+    for (int i = 0; i < 90; ++i) shelf.tick (1.0 / 60.0);
+    test::check (shelf.getPosition() <= 0.0f && shelf.getComponentAt (400, 60) == &unit, "fewer units: back to the top");
 });
 
 //==============================================================================
@@ -410,7 +576,7 @@ static test::Suite addPicker ("views: the places to add open pictures of what ca
         // a click beside the panel, then one on a picture
         picker.mouseDown (mouse (picker, { 5.0f, 300.0f }));
         paint (w, 40);
-        test::check (! picker.isVisible() && toText (p.getBoard()) == "growl,drive", "a click beside it closes it and adds nothing");
+        test::check (! picker.isVisible() && toText (p.getBoard()) == "drive,growl", "a click beside it closes it and adds nothing");
         click (board.getAddPlace(), middle (board.getAddPlace()));
         paint (w, 20);
         test::check (scroller.getViewPositionY() == 0, "it opens at its top");
@@ -664,6 +830,10 @@ namespace
         test::set (p, ids::transposeSemitones, -5.0f);
     }
     test::Shot sixPedals ("3K_pedals_all", everyPedal);
+    test::Shot scrolled ("3R_pedals_all_scrolled", everyPedal, [] (StGuitarEditor& e)
+    {
+        dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals)).getShelf().goTo (190.0f, false);
+    });
     test::Shot threePedals ("3L_pedals_three", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("transpose,growl,drive")); });
     test::Shot toeDown ("3M_pedals_toe_down", [] (StGuitarProcessor& p) { everyPedal (p); test::set (p, ids::bendPosition, 100.0f); test::set (p, ids::chugOn, 0.0f); });
     // the pictures of what can be added, the pointer on one of them

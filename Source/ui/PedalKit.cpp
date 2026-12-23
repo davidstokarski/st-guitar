@@ -283,7 +283,7 @@ void HardwareControl::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
     switch (kind)
     {
-        case Kind::toggle: setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f); break;
+        case Kind::toggle: flip(); break;
         case Kind::choice:
             if (choiceAt != nullptr)
                 if (const int i = choiceAt (toArt (e.position)); i >= 0) setNormalisedAsGesture (param.convertTo0to1 ((float) i));
@@ -324,6 +324,7 @@ void HardwareControl::mouseDoubleClick (const juce::MouseEvent& e)
 
 void HardwareControl::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (auto* shelf = findParentComponentOfClass<Shelf>(); shelf != nullptr && shelf->takesWheel (w)) return;
     const float dy = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
     if (juce::exactlyEqual (dy, 0.0f)) return;
     const float sign = (dy > 0.0f ? 1.0f : -1.0f) * (w.isReversed ? -1.0f : 1.0f);
@@ -361,11 +362,22 @@ Hardware::~Hardware() = default;
 
 void Hardware::setSwitch (const juce::String& id)
 {
+    switchId = id;
     switchValue = proc.apvts.getRawParameterValue (id);
     onAmount.snap (switchedOn() ? 1.0f : 0.0f);
 }
 
 bool Hardware::switchedOn() const { return switchValue == nullptr || switchValue->load (std::memory_order_relaxed) >= 0.5f; }
+
+void Hardware::flipSwitch()
+{
+    if (auto* c = findControl (switchId)) c->flip();
+}
+
+void Hardware::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu()) flipSwitch();
+}
 
 HardwareControl& Hardware::addControl (const juce::String& id, HardwareControl::Kind k, juce::Rectangle<float> area, const juce::String& tip)
 {

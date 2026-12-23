@@ -13,7 +13,8 @@ namespace stg
         Reverb (purple)      Room / Hall / Plate lamps to click
 
     Built once (art units: the unit's top left at 0, 0; 1000 x 158, the pictures' numbers), then only composited: the
-    component moves in the rack without drawing again. Drag it by its ears to move it, right-click it for its menu (the view
+    component moves in the rack without drawing again. Drag it by its ears to move it, double-click it to turn it
+    on or off, right-click it for its menu (the view
     does both: onLift / onDrag / onDrop, onMenu). */
 class RackUnit : public Hardware
 {

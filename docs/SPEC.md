@@ -14,8 +14,8 @@ Only these, even where a picture shows more:
 - Pedals: the green **Drive** (a mid-hump overdrive), **Growl** (low dirt under the guitar), **Chug** (takes the boom out of each
   pick), **Transpose** (the whole guitar up or down), **Thicken** (the octave below), **Bend** (a pitch treadle) and **Squeeze**
   (a fast compressor). The Add pedal
-  place offers the ones not on the board, in the order they belong in, and puts each where it belongs: the pitch pedals first,
-  then Squeeze, the dirt last.
+  place offers the ones not on the board (the pitch pedals first, then Squeeze, the dirt last) and puts the chosen one at the end
+  of the chain.
 - Amps: **Tight**, a red high-gain head, **Reaper**, a dark green modern one, **Chime**, a copper one that rings and breaks up early,
   and **Glass**, an ice-blue clean one with springs and a tremolo. The row of amps in 1B shows the amps that exist: four today, centred, no arrows while they all fit.
 - Cab: **4x12 Modern**, a red closed-back straight 4x12, and per side an impulse response from a file instead.
@@ -145,7 +145,9 @@ and sixteen more of our own.
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one:
   it opens pictures of the pedals that are not on the board (`AddPicker`), two in a row, scrolling, without names; the one under
   the pointer glows, a click adds it, Esc or a click beside them closes them.
-  Seven fit side by side; the board grows with them. Bend's treadle is dragged up to press the toe down.
+  A double-click on a pedal, beside its controls, turns it on and off, too. The board keeps its size and the pedals their spacing:
+  what doesn't fit is reached by scrolling side to side (`Shelf`: trackpad, wheel, the bar under the board, or a pedal held at an
+  end) and fades out at the board's ends. Over a knob, up and down turns the knob. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
   Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click. Each head has
   its own front (`AmpArt::layout`): Reaper's (`AmpArtReaper.cpp`) has cut corners, a window hung with a cloak's folds and a
@@ -163,7 +165,8 @@ and sixteen more of our own.
 - **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures.
-- **Effects** (1G): the units on grey rails; drag a unit by its ears; right-click to take it off; the dashed place below adds a
+- **Effects** (1G): the units on grey rails; drag a unit by its ears; double-click to turn it on or off; right-click to take it off; the rack
+  keeps its size and scrolls up and down once more units are in it than fit (the three there are fit); the dashed place below adds a
   missing one from pictures like the board's, one in a row. Compressor: gain reduction needle; Delay: the time and its note in the window, Sync and Ping-pong switches;
   Reverb: Room / Hall / Plate lamps to click.
 
@@ -190,7 +193,7 @@ After it, each branch owns its own files and touches the others' only through th
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
 | `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpArtChime.cpp`, `ui/AmpArtGlass.cpp`, `ui/AmpArtKit.h`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
-| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/AddPicker.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
+| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/AddPicker.*`, `ui/Shelf.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
 | `build/eq-view` | `ui/EqView.*` (+ its parts, `ui/Eq*.*`), `tests/EqViewTests.cpp` |
 
 ## Verify

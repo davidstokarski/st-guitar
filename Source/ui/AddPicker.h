@@ -50,6 +50,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { close(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}      // not what is behind it
 
 private:
     class Item;
@@ -70,7 +71,7 @@ private:
         void visibleAreaChanged (const juce::Rectangle<int>&) override { if (onScroll) onScroll(); }
     };
 
-    static constexpr int margin = 26, pad = 14, bar = 6;        // room for the shadow; inside the box; the scroll bar
+    static constexpr int margin = 26, pad = 14, bar = 9;        // room for the shadow; inside the box; the scroll bar
     const Layout layout;
     Panel panel { *this };
     Scroller scroller;

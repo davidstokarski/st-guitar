@@ -9,7 +9,8 @@ namespace stg
     top to bottom in the order they play (`rack` in the state), each in its colour and glowing with its level; the dashed
     place under the last one opens pictures of the units that are not in the rack, to add one, the hint under it says what to do.
 
-    Drag a unit by its ears to move it (the others make room, everything glides); right-click it to take it out. */
+    Drag a unit by its ears to move it (the others make room, everything glides); double-click it to turn it on or off,
+    right-click it to take it out. The rack keeps its size: units that don't fit are reached by scrolling up and down (Shelf). */
 class EffectsView : public ViewBase
 {
 public:
@@ -19,6 +20,7 @@ public:
     void shown (bool) override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { shelf.scrollBy (w); }
 
     RackUnit& getUnit (RackId r) noexcept { return *units[(size_t) r]; }
     AddPlace& getAddPlace() noexcept { return addPlace; }
@@ -35,6 +37,7 @@ public:
     /** What the dashed place offers: what isn't there yet, in the order it is shown. */
     std::vector<RackId> missing() const;
     AddPicker& getPicker() noexcept { return picker; }
+    Shelf& getShelf() noexcept { return shelf; }
     void takeOut (RackId);
     void add (RackId);
 
@@ -46,6 +49,7 @@ public:
 private:
     static constexpr int numUnits = (int) RackId::count;
     art::LineArt rails;
+    Shelf shelf;                                            // holds the units and the place
     std::array<std::unique_ptr<RackUnit>, (size_t) numUnits> units;
     std::array<st::Animated, (size_t) numUnits> glide, presence;
     std::array<float, (size_t) numUnits> lastTop {};
@@ -56,7 +60,8 @@ private:
     st::Animated placeGlide;
     RackOrder order;
     RackId lifted = RackId::count;
-    float liftY = 0.0f, liftGrab = 0.0f;                    // pictures' units
+    float liftY = 0.0f, liftGrab = 0.0f;                    // pictures' units, down the row (as if it were not scrolled)
+    float pointer = 0.0f;                                   // where it is held (this view's y)
     bool placed = false;
 
     std::array<float, (size_t) numUnits> tops (const RackOrder&) const;
@@ -64,6 +69,7 @@ private:
     void arrange (const RackOrder&, bool animate);
     void layoutUnits();
     void buildRails();
+    static Shelf::Layout shelfLayout();
 };
 
 } // namespace stg

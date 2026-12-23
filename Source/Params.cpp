@@ -94,13 +94,6 @@ const char* pedalName (PedalId p)     { return infoOf (p).name; }
 const char* pedalPurpose (PedalId p)  { return infoOf (p).purpose; }
 int pedalRank (PedalId p) noexcept    { return infoOf (p).rank; }
 
-void addWhereItBelongs (BoardOrder& o, PedalId p) noexcept
-{
-    int place = 0;
-    while (place < o.size && pedalRank (o.slots[(size_t) place]) < pedalRank (p)) ++place;
-    o.add (p, place);
-}
-
 const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", "reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 juce::String pedalSwitch (PedalId p)

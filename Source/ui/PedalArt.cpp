@@ -175,7 +175,7 @@ PedalUnit::PedalUnit (StGuitarProcessor& p, PedalId id)
     setSwitch (pedalSwitch (id));
     build();
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-    setTooltip (juce::String (pedalName (id)) + ": drag it along the board to change the order; right-click to take it off");
+    setTooltip (juce::String (pedalName (id)) + ": drag it along the board to change the order; double-click to turn it on or off; right-click to take it off");
 }
 
 HardwareControl& PedalUnit::addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip)
