@@ -35,6 +35,7 @@ juce::Colour red()          { return juce::Colour (0xfff2605d); }
 juce::Colour reaperColour() { return juce::Colour (0xff1f9a5e); }
 juce::Colour chimeColour()  { return juce::Colour (0xffdc8c5e); }
 juce::Colour glassColour()  { return juce::Colour (0xffa6dcf0); }
+juce::Colour britColour()   { return juce::Colour (0xffc07bff); }
 juce::Colour driveColour()  { return juce::Colour (0xff4fca7f); }
 juce::Colour growlColour()  { return juce::Colour (0xffe9c84a); }
 juce::Colour chugColour()   { return juce::Colour (0xff3fc6c4); }
@@ -49,19 +50,21 @@ juce::Colour grey()         { return juce::Colour (0xff8f8d98); }
 
 juce::Colour ampColour (AmpModel m)
 {
-    return m == AmpModel::reaper ? reaperColour() : m == AmpModel::chime ? chimeColour() : m == AmpModel::glass ? glassColour() : red();
+    return m == AmpModel::reaper ? reaperColour() : m == AmpModel::chime ? chimeColour() : m == AmpModel::glass ? glassColour() : m == AmpModel::brit ? britColour() : red();
 }
 juce::Colour ampFace (AmpModel m)
 {
-    return m == AmpModel::reaper ? juce::Colour (0xff0b1c14) : m == AmpModel::chime ? juce::Colour (0xff1d1310) : m == AmpModel::glass ? juce::Colour (0xff10171c) : hardwareFace();
+    return m == AmpModel::reaper ? juce::Colour (0xff0b1c14) : m == AmpModel::chime ? juce::Colour (0xff1d1310) : m == AmpModel::glass ? juce::Colour (0xff10171c)
+         : m == AmpModel::brit ? juce::Colour (0xff17111f) : hardwareFace();
 }
 juce::Colour cabColour (CabModel c)
 {
-    return c == CabModel::reaper4x12 ? reaperColour() : c == CabModel::chime2x12 ? chimeColour() : c == CabModel::glass2x12 ? glassColour() : red();
+    return c == CabModel::reaper4x12 ? reaperColour() : c == CabModel::chime2x12 ? chimeColour() : c == CabModel::glass2x12 ? glassColour() : c == CabModel::brit4x12 ? britColour() : red();
 }
 juce::Colour cabFace (CabModel c)
 {
-    return c == CabModel::reaper4x12 ? ampFace (AmpModel::reaper) : c == CabModel::chime2x12 ? ampFace (AmpModel::chime) : c == CabModel::glass2x12 ? ampFace (AmpModel::glass) : hardwareFace();
+    return c == CabModel::reaper4x12 ? ampFace (AmpModel::reaper) : c == CabModel::chime2x12 ? ampFace (AmpModel::chime) : c == CabModel::glass2x12 ? ampFace (AmpModel::glass)
+         : c == CabModel::brit4x12 ? ampFace (AmpModel::brit) : hardwareFace();
 }
 juce::Colour pedalColour (PedalId p) { return partColour (pedalPart (p)); }
 juce::Colour rackColour (RackId r)  { return r == RackId::comp ? compColour() : r == RackId::delay ? delayColour() : reverbColour(); }

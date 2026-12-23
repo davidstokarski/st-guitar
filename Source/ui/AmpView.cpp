@@ -16,6 +16,7 @@ namespace
             case AmpModel::reaper: return "Modern";
             case AmpModel::chime: return "Jangle";
             case AmpModel::glass: return "Clean";
+            case AmpModel::brit: return "Crunch";
             case AmpModel::count: break;
         }
         return "";
@@ -37,6 +38,13 @@ namespace
         if (c.paramId == ids::glassReverb) return "Reverb: how much comes back from the amp's springs";
         if (c.paramId == ids::glassSpeed) return "Speed: how fast the tremolo turns";
         if (c.paramId == ids::glassDepth) return "Depth: how deep the tremolo goes; 0 is off";
+        if (c.paramId == ids::britInput) return c.value < 0.5f ? "High input: the guitar into the full gain" : "Low input: one stage less, cleaner and quieter";
+        if (c.paramId == ids::britGain) return "Gain: how hard the preamp is driven; brighter the lower it is";
+        if (c.paramId == ids::britLow) return "Low: the tone network's bass";
+        if (c.paramId == ids::britMid) return "Mid: the tone network's middle, where the bark is";
+        if (c.paramId == ids::britHigh) return "High: the tone network's treble";
+        if (c.paramId == ids::britPresence) return "Presence: the power amp's top end";
+        if (c.paramId == ids::britMaster) return "Master: how loud; above the middle the power tubes give in, too";
         if (c.paramId == ids::reaperDrive) return "Drive: how hard the amp is driven; the loudness stays about the same";
         if (c.paramId == ids::reaperLow) return "Low: 12 dB either way around 50 Hz, 5 is flat";
         if (c.paramId == ids::reaperMid) return "Mid: 12 dB either way around 670 Hz, 5 is flat";

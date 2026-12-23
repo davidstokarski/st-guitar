@@ -3,30 +3,32 @@
 using namespace stg;
 using namespace stg::headrig;
 
-// The Chime and Glass heads: their sound, measured, the springs and the tremolo in Glass, and the change between all heads.
+// The heads made of circuits in volts, Chime, Glass and Storm: their sound, measured, the springs and the tremolo in Glass, and
+// the change between all heads.
 namespace
 {
     struct Which { AmpModel model; const char* name; };
-    constexpr Which both[] { { AmpModel::chime, "Chime" }, { AmpModel::glass, "Glass" } };
+    constexpr Which heads[] { { AmpModel::chime, "Chime" }, { AmpModel::glass, "Glass" }, { AmpModel::brit, "Storm" } };
 
-    /** One of the two by itself, at the host's rate (it oversamples itself). */
+    /** One of them by itself, at the host's rate (it oversamples itself). */
     struct One
     {
         Rig<Chime> chime;
         Rig<Glass> glass;
+        Rig<Brit> brit;
         AmpParams p;
-        bool isChime;
-        One (double fs, AmpModel m) : chime (fs, m), glass (fs, m), isChime (m == AmpModel::chime) { p.model = m; p.glass.reverb = 0.0f; }
+        One (double fs, AmpModel m) : chime (fs, m), glass (fs, m), brit (fs, m) { p.model = m; p.glass.reverb = 0.0f; }
+        template <typename T> T& of (T& c, T& g, T& b) { return p.model == AmpModel::chime ? c : p.model == AmpModel::glass ? g : b; }
         void process (Samples& l, Samples& r)
         {
-            chime.p = glass.p = p;
-            if (isChime) chime.process (l, r); else glass.process (l, r);
+            chime.p = glass.p = brit.p = p;
+            if (p.model == AmpModel::chime) chime.process (l, r); else if (p.model == AmpModel::glass) glass.process (l, r); else brit.process (l, r);
         }
         Samples run (Samples in) { auto r = in; process (in, r); return in; }
-        float lamp() const { return isChime ? chime.head.getLamp() : glass.head.getLamp(); }
+        float lamp() const { return p.model == AmpModel::chime ? chime.head.getLamp() : p.model == AmpModel::glass ? glass.head.getLamp() : brit.head.getLamp(); }
         /** The knob that drives it, and its Volume. */
-        float& drive() { return isChime ? p.chime.brilliant : p.glass.gain; }
-        float& volume() { return isChime ? p.chime.volume : p.glass.volume; }
+        float& drive() { return of (p.chime.brilliant, p.glass.gain, p.brit.gain); }
+        float& volume() { return of (p.chime.volume, p.glass.volume, p.brit.master); }
     };
 
     /** How loud a very quiet tone comes out, against how it went in (dB): the tone controls without the breaking up. */
@@ -42,7 +44,7 @@ namespace
 static test::Suite cleanDrive ("clean amps: clean when they are played softly, breaking up when they are pushed", []
 {
     const double fs = 48000.0;
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         // the harmonics of a note against itself, soft and hard, the driving knob low and high
         auto dirt = [&, m = model] (float knob, float level)
@@ -73,7 +75,11 @@ static test::Suite cleanTone ("clean amps: every knob moves its own part of the 
         { AmpModel::chime, "High", [] (AmpParams& p) -> float& { return p.chime.high; }, 5000.0, 90.0, 6.0f },
         { AmpModel::glass, "Low",  [] (AmpParams& p) -> float& { return p.glass.low; }, 90.0, 5000.0, 6.0f },
         { AmpModel::glass, "Mid",  [] (AmpParams& p) -> float& { return p.glass.mid; }, 500.0, 6000.0, 4.0f },
-        { AmpModel::glass, "High", [] (AmpParams& p) -> float& { return p.glass.high; }, 5000.0, 90.0, 6.0f } };
+        { AmpModel::glass, "High", [] (AmpParams& p) -> float& { return p.glass.high; }, 5000.0, 90.0, 6.0f },
+        { AmpModel::brit, "Low",  [] (AmpParams& p) -> float& { return p.brit.low; }, 90.0, 5000.0, 4.0f },
+        { AmpModel::brit, "Mid",  [] (AmpParams& p) -> float& { return p.brit.mid; }, 500.0, 8000.0, 3.0f },
+        { AmpModel::brit, "High", [] (AmpParams& p) -> float& { return p.brit.high; }, 5000.0, 90.0, 4.0f },
+        { AmpModel::brit, "Presence", [] (AmpParams& p) -> float& { return p.brit.presence; }, 4000.0, 90.0, 2.0f } };
     for (auto& k : knobs)
     {
         auto change = [&k] (double hz)
@@ -95,8 +101,9 @@ static test::Suite cleanTone ("clean amps: every knob moves its own part of the 
 
     const double fs = 48000.0;
     const auto x = guitar (fs, 1.5);
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
+        if (model == AmpModel::brit) continue;                  // (its Master is a part of the circuit)
         Samples level;
         for (float v : { 4.0f, 5.0f, 6.0f, 0.0f })
         {
@@ -172,7 +179,7 @@ static test::Suite cleanRates ("clean amps: the same sound at 44.1 to 384 kHz", 
         }
         return v;
     };
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         auto lines = [&chord, m = model] (double fs)
         {
@@ -196,13 +203,14 @@ static test::Suite cleanRates ("clean amps: the same sound at 44.1 to 384 kHz", 
 
 static test::Suite cleanExtremes ("clean amps: never NaN, inf or denormal, no DC, silence after it", []
 {
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
         for (double fs : { 44100.0, 192000.0 })
             for (float k : { 0.0f, 5.0f, 10.0f })
             {
                 One rig (fs, model);
                 rig.p.chime = { k, k, k, k, k, 5.0f };
                 rig.p.glass = { k, k, k, k, k, k, k, 5.0f, k > 5.0f };
+                rig.p.brit = { k > 5.0f ? AmpInput::low : AmpInput::high, k, k, k, k, k, k };
                 const auto what = juce::String (name) + ", all " + str (k, 0) + " at " + str ((float) (fs / 1000.0)) + " kHz: ";
                 auto loud = sine (fs, 82.0, 40.0f, 0.3);
                 for (size_t i = 0; i < loud.size(); i += 97) loud[i] = (i / 97) % 2 == 0 ? 1.0e4f : -1.0e4f;
@@ -218,7 +226,7 @@ static test::Suite cleanExtremes ("clean amps: never NaN, inf or denormal, no DC
 static test::Suite cleanStandby ("clean amps: standby fades to silence and back, the lamp with it; two channels as they would sound alone", []
 {
     const double fs = 48000.0;
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         const auto n = juce::String (name) + ": ";
         One rig (fs, model);
@@ -256,8 +264,9 @@ static test::Suite cleanChange ("amps: from any head to any other while it plays
     rig.p.gain = 3.0f;
     rig.p.reaper.drive = 1.0f;
     rig.p.chime.brilliant = 3.0f;
+    rig.p.brit.gain = 2.0f;
     using M = AmpModel;
-    for (auto m : { M::tight, M::chime, M::glass, M::chime, M::reaper, M::glass, M::tight, M::glass, M::reaper, M::chime, M::tight })
+    for (auto m : { M::tight, M::chime, M::glass, M::chime, M::reaper, M::glass, M::tight, M::glass, M::reaper, M::chime, M::brit, M::tight, M::brit, M::glass, M::brit, M::reaper, M::brit, M::chime, M::tight })
     {
         const auto before = rig.run (x);
         rig.p.model = m;
@@ -282,7 +291,7 @@ static test::Suite cleanSmooth ("clean amps: knobs and the Bright switch move wi
         for (size_t i = 0; i < v.size(); ++i) { const float y = (float) f[1].processSample (0, f[0].processSample (0, v[i])); if (i > 24000) top = juce::jmax (top, std::abs (y)); }
         return top;
     };
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         const auto x = sine (fs, 146.8, 0.006f, 2.0);
         auto play = [&, m = model] (bool moving)
@@ -293,7 +302,7 @@ static test::Suite cleanSmooth ("clean amps: knobs and the Bright switch move wi
             for (size_t at = 0; at + 2400 <= x.size(); at += 2400)
             {
                 const float v = (at / 2400) % 2 == 0 ? 2.0f : 8.0f;
-                if (moving) { rig.p.chime = { v * 0.4f, 3.0f, v, 10.0f - v, v, 5.0f }; rig.p.glass = { 3.0f, v, 10.0f - v, v, 0.0f, v, 0.0f, 5.0f, v > 5.0f }; }
+                if (moving) { rig.p.chime = { v * 0.4f, 3.0f, v, 10.0f - v, v, 5.0f }; rig.p.glass = { 3.0f, v, 10.0f - v, v, 0.0f, v, 0.0f, 5.0f, v > 5.0f }; rig.p.brit = { AmpInput::high, 3.0f, v, 10.0f - v, v, 10.0f - v, 4.0f }; }
                 const auto y = rig.run (Samples (x.begin() + (int) at, x.begin() + (int) at + 2400));
                 out.insert (out.end(), y.begin(), y.end());
             }
@@ -326,7 +335,7 @@ static test::Suite cleanAlias ("clean amps: aliasing at 2x stays well below the 
     tight.p.gain = 8.0f;
     const auto [yardstick, where] = worst (tight);
     std::cout << "    Tight, Gain 8, 3 kHz: strongest alias " + str (yardstick) + " dB against the note, at " + str (where, 0) + " Hz" << std::endl;
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         One rig (fs, model);
         rig.drive() = 8.0f;
@@ -338,11 +347,11 @@ static test::Suite cleanAlias ("clean amps: aliasing at 2x stays well below the 
 static test::Suite cleanCost ("clean amps: what they cost", []
 {
     const double fs = 96000.0;                                  // the engine's rate at 2x
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         for (bool springs : { false, true })
         {
-            if (springs && model == AmpModel::chime) continue;
+            if (springs && model != AmpModel::glass) continue;
             One rig (fs, model);
             rig.p.glass.reverb = springs ? 4.0f : 0.0f;
             auto l = guitar (fs, 4.0), r = l;
@@ -372,7 +381,7 @@ static test::Suite cleanEngine ("clean amps: in the plug-in, about as loud as Ti
         return db (std::sqrt (s / 400.0));
     };
     const float tight = level();
-    for (auto& [model, name] : both)
+    for (auto& [model, name] : heads)
     {
         test::set (*p, ids::ampModel, (float) (int) model);
         const float own = level();
@@ -381,7 +390,7 @@ static test::Suite cleanEngine ("clean amps: in the plug-in, about as loud as Ti
         test::set (*p, ids::ampGain, 0.0f);
         test::set (*p, ids::reaperVolume, 0.0f);
         test::check (std::abs (level() - own) < 0.3f, juce::String (name) + ": the other heads' knobs do nothing to it");
-        test::set (*p, model == AmpModel::chime ? ids::chimeVolume : ids::glassVolume, 0.0f);
+        test::set (*p, model == AmpModel::chime ? ids::chimeVolume : model == AmpModel::glass ? ids::glassVolume : ids::britMaster, 0.0f);
         level();                                                // the room and the reverb ring out
         test::check (level() < -80.0f, juce::String (name) + ": its own Volume does");
     }

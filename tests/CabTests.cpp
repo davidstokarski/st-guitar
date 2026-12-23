@@ -670,18 +670,21 @@ static test::Suite files ("cab: impulse responses from files, at another rate", 
 static test::Suite heads ("cab: each head meets the cab in its own way", []
 {
     const double fs = 48000.0;
-    auto bare = input (MicModel::dynamic57, 0.22f, 2.0f), tight = bare, reaper = bare, chime = bare, glass = bare;
+    auto bare = input (MicModel::dynamic57, 0.22f, 2.0f), tight = bare, reaper = bare, chime = bare, glass = bare, brit = bare;
     tight.head = AmpModel::tight;
     reaper.head = AmpModel::reaper;
     chime.head = AmpModel::chime;
     glass.head = AmpModel::glass;
-    const Spectrum none (designed (bare), fs), t (designed (tight), fs), r (designed (reaper), fs), c (designed (chime), fs), g (designed (glass), fs);
+    brit.head = AmpModel::brit;
+    const Spectrum none (designed (bare), fs), t (designed (tight), fs), r (designed (reaper), fs), c (designed (chime), fs), g (designed (glass), fs), b (designed (brit), fs);
     auto by = [&] (const Spectrum& s, double hz) { return s.at (hz, 1.0 / 6.0) - none.at (hz, 1.0 / 6.0); };
     test::check (by (t, 80.0) - by (t, 200.0) < -4.0f && by (t, 860.0) - by (t, 200.0) > 4.5f, "Tight: less thump, more mids: " + juce::String (by (t, 80.0), 1) + " dB at 80 Hz, " + juce::String (by (t, 860.0), 1) + " dB at 860 Hz");
     test::check (by (r, 345.0) - by (r, 1000.0) > 1.0f && by (r, 2250.0) - by (r, 1000.0) < -3.5f && by (r, 6400.0) - by (r, 1000.0) < -4.5f, "Reaper: more body, less presence: " + juce::String (by (r, 345.0), 1) + " dB at 345 Hz, " + juce::String (by (r, 2250.0), 1) + " dB at 2.25 kHz, " + juce::String (by (r, 6400.0), 1) + " dB at 6.4 kHz");
 
     test::check (by (c, 118.0) - by (c, 400.0) < -10.0f && by (c, 870.0) - by (c, 400.0) > 1.5f, "Chime: as from an open box, the voice forward: " + juce::String (by (c, 118.0), 1) + " dB at 118 Hz, " + juce::String (by (c, 870.0), 1) + " dB at 870 Hz");
     test::check (by (g, 118.0) - by (g, 600.0) < -6.0f && by (g, 5200.0) - by (g, 1200.0) < -1.5f, "Glass: open too, smoother on top: " + juce::String (by (g, 118.0), 1) + " dB at 118 Hz, " + juce::String (by (g, 5200.0), 1) + " dB at 5.2 kHz");
+
+    test::check (by (b, 760.0) - by (b, 200.0) > 2.0f && by (b, 2700.0) - by (b, 760.0) < -3.0f, "Storm: its bark forward, less of the mics' presence: " + juce::String (by (b, 760.0), 1) + " dB at 760 Hz, " + juce::String (by (b, 2700.0), 1) + " dB at 2.7 kHz");
 
     // the plug-in tells the cab which head is on; none when the amp is off
     auto p = test::prepared();
@@ -733,6 +736,8 @@ static test::Suite cabs ("cabs: each has its own sound", []
         }
     float lo = 1.0e9f, hi = -1.0e9f, worst = 0.0f;
     for (int c = 0; c < (int) C::count; ++c)
+    {
+        float least = 1.0e9f, most = -1.0e9f;
         for (auto m : { MicModel::dynamic57, MicModel::ribbon121, MicModel::large87 })
             for (float pos : { 0.0f, 1.0f })
                 for (float cm : { 2.0f, 30.0f })
@@ -740,7 +745,11 @@ static test::Suite cabs ("cabs: each has its own sound", []
                     const float l = Spectrum (designed (on ((C) c, m, pos, cm, 3)), fs).loudness() + 0.05f * cm;
                     lo = juce::jmin (lo, l);
                     hi = juce::jmax (hi, l);
+                    least = juce::jmin (least, l);
+                    most = juce::jmax (most, l);
                 }
+        std::cout << "    " << cabName ((C) c) << ": its designs " << least << " .. " << most << " dB" << std::endl;
+    }
     test::check (hi - lo < 1.2f && std::abs (lo) < 1.0f && std::abs (hi) < 1.0f, "every design on every cab is as loud: " + juce::String (lo, 2) + " .. " + juce::String (hi, 2) + " dB");
 
     // a 2x12 has two speakers: a mic set to an empty place stands at the one in the same column

@@ -276,7 +276,7 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     Window w (View::amp);
     auto& amp = w.amp();
     const auto& art = amp.getArt();
-    for (auto [model, wanted] : { std::pair { AmpModel::reaper, 6 }, std::pair { AmpModel::chime, 6 }, std::pair { AmpModel::glass, 8 }, std::pair { AmpModel::tight, 7 } })
+    for (auto [model, wanted] : { std::pair { AmpModel::reaper, 6 }, std::pair { AmpModel::chime, 6 }, std::pair { AmpModel::glass, 8 }, std::pair { AmpModel::brit, 6 }, std::pair { AmpModel::tight, 7 } })
     {
         test::set (*w.p, ids::ampModel, (float) (int) model);
         w.frames (2);
@@ -333,6 +333,12 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     test::check (test::get (*w.p, ids::glassBright) > 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "Glass's own Bright on");
     press (ids::glassBright);
     test::check (test::get (*w.p, ids::glassBright) < 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "and off, Tight's as it was");
+    test::set (*w.p, ids::ampModel, (float) (int) AmpModel::brit);
+    w.frames (2);
+    press (ids::britInput, 1.0f);
+    test::check (juce::roundToInt (test::get (*w.p, ids::britInput)) == 1 && juce::roundToInt (test::get (*w.p, ids::ampInput)) == 0, "Storm's own Low input, Tight's as it was");
+    press (ids::britInput, 0.0f);
+    test::check (juce::roundToInt (test::get (*w.p, ids::britInput)) == 0, "and its High input");
     test::check (amp.getDock().size() == (int) AmpModel::count, "the dock has the amps there are");
 });
 
@@ -349,7 +355,7 @@ static test::Suite matching ("amp view: picking an amp brings its cab", []
         w.frames (2);
         (void) w.p->apvts.copyState();                              // what the parameters did reaches the undo history
     };
-    for (auto m : { AmpModel::reaper, AmpModel::chime, AmpModel::glass, AmpModel::tight, AmpModel::chime })
+    for (auto m : { AmpModel::reaper, AmpModel::chime, AmpModel::glass, AmpModel::brit, AmpModel::tight, AmpModel::chime })
     {
         pick (m);
         test::check (p.readSettings().amp.model == m && cab (0) == matchingCab (m) && cab (1) == matchingCab (m), juce::String (ampName (m)) + " comes with the " + cabName (matchingCab (m)));
@@ -478,7 +484,7 @@ static test::Suite docks ("dock: opens under the pointer, stays while it is ther
         mouse.to (inEditor (rest.getCentre()));
         test::check (mouse.on == &d, n + "the pointer finds the dock, not something in it");
         mouse.to (away);
-        test::check (d.getOpen() == 0.0f && rest.getHeight() < 36.0f && d.size() == 4, n + "a slim strip at rest");
+        test::check (d.getOpen() == 0.0f && rest.getHeight() < 36.0f && d.size() == (v == View::amp ? (int) AmpModel::count : (int) CabModel::count), n + "a slim strip at rest");
         test::check (! d.hitTest (4, d.getHeight() - 10) && ! d.hitTest (d.getWidth() / 2, 4), n + "what lies beside it and over it stays clickable");
         // it opens, and stays as long as the pointer is on it: resting on a picture, between two, sweeping over all of them
         mouse.to (inEditor (d.getPictureBounds (1).getCentre()));
@@ -626,7 +632,7 @@ static test::Suite otherCabs ("cab view: mics stand only where a cab has a speak
         h.mouseUp (mouse (h, h.getLocalPoint (&cab, to), {}, down, 1, true));
         w.frames (2);
     };
-    for (auto c : { CabModel::chime2x12, CabModel::glass2x12, CabModel::reaper4x12 })
+    for (auto c : { CabModel::chime2x12, CabModel::glass2x12, CabModel::brit4x12, CabModel::reaper4x12 })
     {
         const int builds = cab.getArt().bigBuilds();
         for (int side : { 0, 1 }) test::set (p, ids::cab (side), (float) (int) c);
@@ -766,7 +772,8 @@ static test::Suite cached ("amp and cab art: built once, not per frame", []
 static test::Suite frameTime ("amp and cab views: a frame of the window at 2x under 10 ms", []
 {
     for (auto [v, model] : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper },
-                              std::pair { View::amp, AmpModel::chime }, std::pair { View::amp, AmpModel::glass }, std::pair { View::cab, AmpModel::glass } })
+                              std::pair { View::amp, AmpModel::chime }, std::pair { View::amp, AmpModel::glass }, std::pair { View::cab, AmpModel::glass },
+                              std::pair { View::amp, AmpModel::brit }, std::pair { View::cab, AmpModel::brit } })
     {
         Window w (v);
         test::set (*w.p, ids::ampModel, (float) (int) model);

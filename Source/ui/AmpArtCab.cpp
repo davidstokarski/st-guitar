@@ -5,7 +5,8 @@
     - 4x12 Modern: metal corners, a grille whose lines flow round four speakers;
     - 4x12 Reaper: cut corners, a cloak's folds hanging in front of four speakers with faceted caps;
     - 2x12 Chime: leather corners and a cord, a lattice of cloth that the speakers bend with their rings;
-    - 2x12 Glass: a bright frame, a grille of cut glass whose corners spark. */
+    - 2x12 Glass: a bright frame, a grille of cut glass whose corners spark;
+    - 4x12 Storm: a straight frame with a strip of clouds under its top edge, rain behind lightning, whirls for speakers. */
 namespace stg::art
 {
 
@@ -556,6 +557,142 @@ namespace
             d.screws (c, { 0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 225.0f, 270.0f, 315.0f });
         }
     }
+
+    //==============================================================================
+    void brit (const Drawing& d)
+    {
+        const auto& s = d.s;
+        const float lw = d.lw, tC = StackGeometry::topCab;
+        auto outline = topFace (d.art, s.cx0, s.cy0, s.cw, tC, tC * 0.22f, lw, d.yMax);
+        outline.addPath (cutBelow (roundedBox (d.front(), 8.0f), d.yMax));
+        d.body (outline);
+        d.ln (roundedBox (d.front(), 8.0f), 0.95f);
+        d.ln (roundedBox (d.front().reduced (3.5f), 5.5f), 0.28f);
+        // moulded corners: a quarter round with two ribs
+        for (int i = 0; i < 4; ++i)
+        {
+            const float sx = i % 2 == 0 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f, x = sx > 0 ? s.cx0 : s.cx0 + s.cw, y = sy > 0 ? s.cy0 : s.cy0 + s.ch;
+            for (float k : { 36.0f, 30.0f, 25.0f })
+            {
+                juce::Path p;
+                p.startNewSubPath (x, y + sy * k);
+                p.lineTo (x + sx * k * 0.42f, y + sy * k);
+                p.quadraticTo (x + sx * k, y + sy * k, x + sx * k, y + sy * k * 0.42f);
+                p.lineTo (x + sx * k, y);
+                d.ln (p, k > 35.0f ? 0.8f : 0.35f);
+            }
+            d.ln (circle (x + sx * 11.0f, y + sy * 11.0f, 2.3f), 0.7f);
+        }
+        d.feet();
+
+        const auto g = d.grille();
+        d.art.fill (cutBelow (roundedBox (g, 5.0f), d.yMax), style::hardwareFace());
+        d.ln (roundedBox (g.expanded (3.0f), 7.0f), 0.4f);
+        d.ln (roundedBox (g, 5.0f), 0.9f);
+        const auto w = g.reduced (4.0f);
+        const float R = s.rim(), SR = s.speakerRadius;
+        const auto speakers = d.speakers();
+
+        // clouds along the top
+        constexpr int billows = 15;
+        auto edge = [&] (float x, float size)
+        {
+            float y = -1.0e6f;
+            for (int i = 0; i < billows; ++i)
+            {
+                const float bx = w.getX() + w.getWidth() * ((float) i + 0.5f + 0.6f * (chance (i, 3, 1) - 0.5f)) / (float) billows, r = (17.0f + 13.0f * chance (i, 3, 2)) * size;
+                if (std::abs (x - bx) < r) y = juce::jmax (y, w.getY() - 1.0f + std::sqrt (r * r - (x - bx) * (x - bx)));
+            }
+            return y;
+        };
+        for (int k = 0; k < 5; ++k)
+        {
+            // (piece by piece: no scraps left beside a speaker or in a corner between two billows)
+            std::vector<P> piece;
+            constexpr int steps = 900;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float x = w.getX() + w.getWidth() * (float) i / (float) steps;
+                const P q (x, edge (x, 1.0f - 0.15f * (float) k));
+                const bool shown = w.contains (q) && d.clear (q, 3.0f);
+                if (shown) piece.push_back (q);
+                if (shown && i < steps) continue;
+                if (piece.size() > 1 && piece.back().x - piece.front().x > 14.0f)
+                {
+                    juce::Path p;
+                    p.startNewSubPath (piece.front());
+                    for (size_t n = 1; n < piece.size(); ++n) p.lineTo (piece[n]);
+                    d.ln (p, k == 0 ? 0.8f : 0.42f - 0.06f * (float) k);
+                }
+                piece.clear();
+            }
+        }
+
+        // lightning down between the speakers, a fork of it to either side
+        const P c = g.getCentre();
+        std::vector<std::vector<P>> bolts;
+        auto strike = [&] (P a, P b, int steps, float spread, int seed, float o)
+        {
+            std::vector<P> v { a };
+            for (int i = 1; i < steps; ++i)
+                v.push_back (a + (b - a) * ((float) i / (float) steps) + P ((i % 2 == 0 ? -1.0f : 1.0f) * spread * (0.45f + 0.55f * chance (seed, i, 1)), (chance (seed, i, 2) - 0.5f) * 8.0f));
+            v.push_back (b);
+            juce::Path p;
+            for (size_t i = 0; i + 1 < v.size(); ++i)
+                p.addPath (keptLine (40, [&] (float t) { return v[i] + (v[i + 1] - v[i]) * t; }, [&] (P q) { return w.contains (q) && d.clear (q, 3.0f); }));
+            d.ln (p, o, 1.3f);
+            if (const auto shown = cutBelow (p, d.yMax); ! shown.isEmpty()) d.art.halo (shown, 0.55f * o, 5.0f * lw, 6.0f);
+            bolts.push_back (v);
+            return v;
+        };
+        const float off = 0.25f * g.getWidth();
+        for (float side : { -1.0f, 1.0f })                      // (the middle itself is where two cabs part)
+        {
+            const auto main = strike ({ c.x + side * 17.0f, edge (c.x + side * 17.0f, 1.0f) }, { c.x + side * 13.0f, w.getBottom() }, 14, 9.0f, side > 0.0f ? 71 : 72, 0.95f);
+            strike (main[7], { c.x + side * (off + 6.0f), c.y + 9.0f }, 6, 5.0f, side > 0.0f ? 73 : 74, 0.7f);
+        }
+
+        // the rain
+        auto wet = [&] (P q)
+        {
+            if (! w.contains (q) || q.y < edge (q.x, 1.0f) + 6.0f || ! d.clear (q, 6.0f)) return false;
+            for (auto& v : bolts)
+                for (size_t i = 0; i + 1 < v.size(); ++i)
+                    if (juce::Line<float> (v[i], v[i + 1]).findNearestPointTo (q).getDistanceFrom (q) < 6.0f) return false;
+            return true;
+        };
+        int n = 0;
+        for (float x = w.getX(); x < w.getRight() + 0.34f * w.getHeight(); x += 9.0f, ++n)
+        {
+            float y = w.getY() + 30.0f * chance (n, 7, 1);
+            for (int k = 0; y < w.getBottom(); ++k)
+            {
+                const float len = 12.0f + 26.0f * chance (n, k, 2);
+                const P a (x - 0.34f * (y - w.getY()), y), b (a.x - 0.34f * len, y + len);
+                const auto p = keptLine (30, [a, b] (float t) { return a + (b - a) * t; }, wet);
+                if (p.getBounds().getHeight() > 5.0f) d.ln (p, 0.2f + 0.26f * chance (n, k, 3));
+                y += len + 7.0f + 13.0f * chance (n, k, 4);
+            }
+        }
+
+        // the speakers: whirls, turning in to a small cap
+        for (auto q : speakers)
+        {
+            if (q.y - R > d.yMax) continue;
+            d.ln (circle (q.x, q.y, R), 0.9f);
+            d.ln (circle (q.x, q.y, SR), 0.55f);
+            d.ln (circle (q.x, q.y, SR - 4.0f), 0.3f);
+            constexpr int arms = 14;
+            for (int i = 0; i < arms; ++i)
+            {
+                const float from = 360.0f * (float) i / (float) arms;
+                d.ln (keptLine (60, [&] (float t) { return polar (q.x, q.y, SR * (0.27f + 0.64f * t), from + 150.0f * std::pow (t, 0.75f)); }, [] (P) { return true; }), i % 7 == 0 ? 0.6f : 0.26f);
+            }
+            d.ln (circle (q.x, q.y, SR * 0.24f), 0.75f);
+            d.ln (circle (q.x, q.y, SR * 0.19f), 0.3f);
+            d.screws (q, { 45.0f, 135.0f, 225.0f, 315.0f });
+        }
+    }
 }
 
 AmpArt::CabFace AmpArt::CabFace::of (CabModel m, bool impulseResponse)
@@ -574,6 +711,7 @@ void AmpArt::drawCab (LineArt& a, int side) const
         case CabModel::reaper4x12: reaper (d); break;
         case CabModel::chime2x12:  chime (d); break;
         case CabModel::glass2x12:  glass (d); break;
+        case CabModel::brit4x12:   brit (d); break;
         case CabModel::modern4x12:
         case CabModel::count:
         default:                   modern (d); break;

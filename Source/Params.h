@@ -102,6 +102,14 @@ namespace ids
     inline const juce::String glassSpeed     = "glass_speed";       // the tremolo
     inline const juce::String glassDepth     = "glass_depth";
     inline const juce::String glassVolume    = "glass_volume";
+    // Storm's
+    inline const juce::String britInput      = "brit_input";        // High, Low
+    inline const juce::String britGain       = "brit_gain";
+    inline const juce::String britLow        = "brit_low";
+    inline const juce::String britMid        = "brit_mid";
+    inline const juce::String britHigh       = "brit_high";
+    inline const juce::String britPresence   = "brit_presence";
+    inline const juce::String britMaster     = "brit_master";
 
     /** A mic side: 0 = left ("micl_"), 1 = right ("micr_"). Suffixes: on, model, speaker, pos, dist, level, pan, room, phase. */
     inline juce::String mic (int side, const char* suffix) { return juce::String (side == 0 ? "micl_" : "micr_") + suffix; }
@@ -158,8 +166,8 @@ namespace limits
 
 // The order of each choice is permanent (it is what a session stores).
 enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, count };
-enum class CabModel   { modern4x12, reaper4x12, chime2x12, glass2x12, count };
-enum class AmpModel   { tight, reaper, chime, glass, count };
+enum class CabModel   { modern4x12, reaper4x12, chime2x12, glass2x12, brit4x12, count };
+enum class AmpModel   { tight, reaper, chime, glass, brit, count };
 enum class AmpInput   { high, low };
 enum class ReverbType { room, hall, plate };
 enum class Placement  { stereo, left, right, mid, side };

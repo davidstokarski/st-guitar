@@ -22,7 +22,7 @@ juce::StringArray micNames()
 
 const char* cabName (CabModel c)
 {
-    static const char* names[] = { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass" };
+    static const char* names[] = { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass", "4x12 Storm" };
     return names[juce::jlimit (0, (int) CabModel::count - 1, (int) c)];
 }
 
@@ -48,6 +48,7 @@ CabModel matchingCab (AmpModel m) noexcept
         case AmpModel::reaper: return CabModel::reaper4x12;
         case AmpModel::chime:  return CabModel::chime2x12;
         case AmpModel::glass:  return CabModel::glass2x12;
+        case AmpModel::brit:   return CabModel::brit4x12;
         case AmpModel::tight:
         case AmpModel::count:
         default:               return CabModel::modern4x12;
@@ -56,7 +57,7 @@ CabModel matchingCab (AmpModel m) noexcept
 
 const char* ampName (AmpModel m)
 {
-    static const char* names[] = { "Tight", "Reaper", "Chime", "Glass" };
+    static const char* names[] = { "Tight", "Reaper", "Chime", "Glass", "Storm" };
     return names[juce::jlimit (0, (int) AmpModel::count - 1, (int) m)];
 }
 
@@ -578,6 +579,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeFloat (ids::squeezeAttack, "Squeeze Attack", skewed (0.02f, 0.8f, 0.2f, 0.001f), d.attackMs, millis()));
         g->addChild (makeFloat (ids::squeezeRelease, "Squeeze Release", skewed (50.0f, 1100.0f, 250.0f, 0.1f), d.releaseMs, millis()));
         g->addChild (tenth (ids::squeezeDry, "Squeeze Dry", d.dry));
+        layout.add (std::move (g));
+    }
+    {
+        const BritParams d;
+        auto g = group ("brit", "Storm");
+        g->addChild (makeChoice (ids::britInput, "Storm Input", ampInputNames, (int) d.input));
+        g->addChild (tenth (ids::britGain, "Storm Gain", d.gain));
+        g->addChild (tenth (ids::britLow, "Storm Low", d.low));
+        g->addChild (tenth (ids::britMid, "Storm Mid", d.mid));
+        g->addChild (tenth (ids::britHigh, "Storm High", d.high));
+        g->addChild (tenth (ids::britPresence, "Storm Presence", d.presence));
+        g->addChild (tenth (ids::britMaster, "Storm Master", d.master));
         layout.add (std::move (g));
     }
     return layout;

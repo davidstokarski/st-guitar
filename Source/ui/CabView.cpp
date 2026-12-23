@@ -20,6 +20,7 @@ namespace
             case CabModel::reaper4x12: return "Focused";
             case CabModel::chime2x12: return "Bright";
             case CabModel::glass2x12: return "Smooth";
+            case CabModel::brit4x12: return "Barking";
             case CabModel::count: break;
         }
         return "";

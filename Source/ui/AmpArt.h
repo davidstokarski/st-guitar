@@ -219,6 +219,13 @@ private:
     void buildGlassHead();
     void buildGlassFlow();
     void glassPointer (LineArt&, const Control&, float value) const;
+    // the Storm head (AmpArtBrit.cpp)
+    static std::vector<Control> britLayout (const StackGeometry&);
+    void buildBritHead();
+    void buildBritFlow();
+    void britPointer (LineArt&, const Control&, float value) const;
+    /** Which of its inputs the head on the cab uses (0 where there is only one). */
+    static int inputOf (const AmpParams&) noexcept;
     void buildCab();
     // the cabs (AmpArtCab.cpp)
     void drawCab (LineArt&, int side) const;

@@ -35,6 +35,8 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     b (glassGain, ids::glassGain);  b (glassBright, ids::glassBright); b (glassLow, ids::glassLow);  b (glassMid, ids::glassMid);
     b (glassHigh, ids::glassHigh);  b (glassReverb, ids::glassReverb); b (glassSpeed, ids::glassSpeed); b (glassDepth, ids::glassDepth);
     b (glassVolume, ids::glassVolume);
+    b (britInput, ids::britInput);  b (britGain, ids::britGain);      b (britLow, ids::britLow);         b (britMid, ids::britMid);
+    b (britHigh, ids::britHigh);    b (britPresence, ids::britPresence); b (britMaster, ids::britMaster);
     b (sqzOn, ids::squeezeOn);      b (sqzInput, ids::squeezeInput);  b (sqzOutput, ids::squeezeOutput); b (sqzRatio, ids::squeezeRatio);
     b (sqzAttack, ids::squeezeAttack); b (sqzRelease, ids::squeezeRelease); b (sqzDry, ids::squeezeDry);
     for (int i = 0; i < limits::numSides; ++i)
@@ -442,6 +444,8 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.amp.chime = { refs.chimeNormal.get(), refs.chimeBrilliant.get(), refs.chimeLow.get(), refs.chimeHigh.get(), refs.chimeCut.get(), refs.chimeVolume.get() };
     s.amp.glass = { refs.glassGain.get(), refs.glassLow.get(), refs.glassMid.get(), refs.glassHigh.get(), refs.glassReverb.get(), refs.glassSpeed.get(),
                     refs.glassDepth.get(), refs.glassVolume.get(), refs.glassBright.getBool() };
+    s.amp.brit = { pick<AmpInput> (refs.britInput, 2), refs.britGain.get(), refs.britLow.get(), refs.britMid.get(), refs.britHigh.get(),
+                   refs.britPresence.get(), refs.britMaster.get() };
 
     for (int side = 0; side < limits::numSides; ++side) s.cab.mics[(size_t) side] = readMic (side);
 

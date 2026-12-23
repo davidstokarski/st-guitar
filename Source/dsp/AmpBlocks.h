@@ -337,13 +337,14 @@ public:
     }
     /** Small-signal gain around the rest (negative: it inverts), without the cathode's own feedback in the lows. */
     double smallSignalGain() const noexcept { return gain; }
+    /** Amperes a grid draws for its voltage against the cathode. */
+    static double gridCurrent (double v) noexcept { return 6.0e-4 * std::pow (0.12 * softplus ((v + 0.1) / 0.12), 1.5); }
 
 private:
     TriodeParts parts;
     Curve curve;
     double restI = 0.0, restCathode = 0.0, rest = 0.0, offset = 0.0, onset = 0.0, swing = 1.0, gain = 1.0;
 
-    static double gridCurrent (double v) noexcept { return 6.0e-4 * std::pow (0.12 * softplus ((v + 0.1) / 0.12), 1.5); }
     template <typename Fn> static double solve (Fn&& fn, double lo, double hi) { return solveFalling (fn, lo, hi); }
 };
 

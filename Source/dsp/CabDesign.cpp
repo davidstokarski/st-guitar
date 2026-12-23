@@ -79,7 +79,7 @@ namespace
             return all;
         };
         // (the lighter the cone, the livelier it breaks up)
-        static const std::array<PerSpeaker, (size_t) CabModel::count> modes { make (0x2f6e2b1u, 1.0f), make (0x51c3a97u, 0.85f), make (0x1b87d35u, 1.15f), make (0x6d2f41bu, 0.8f) };
+        static const std::array<PerSpeaker, (size_t) CabModel::count> modes { make (0x2f6e2b1u, 1.0f), make (0x51c3a97u, 0.85f), make (0x1b87d35u, 1.15f), make (0x6d2f41bu, 0.8f), make (0x1d5b9c3u, 1.0f) };
         float v = 0.0f;
         for (auto& m : modes[(size_t) cabOf (cab)][(size_t) indexOf (speaker)])
             v += hump (hz, m.hz, m.width, m.db * (0.55f + 0.45f * std::cos (twoPi * (m.turns * near * pos + m.phase))));
@@ -151,6 +151,21 @@ namespace
         return low + cone + withRattle (edge, hz);
     }
 
+    /** The straight 4x12 for crunch: a closed box of birch, less tall than the oversized one, with four light 25-watt speakers of the old
+        kind. A soft, round thump, warm low mids that stay, a bark around 1.4 kHz, one broad peak at 3 kHz, and a
+        top that leaves gently. */
+    float britDb (const Speaker& s, float hz, float top) noexcept
+    {
+        const float res = 96.0f * s.resonance, b = s.breakup;
+        const float low = lowCut (hz, 0.80f * res, 2) + hump (hz, res, 0.50f, 1.4f) + hump (hz, 210.0f, 0.55f, 1.8f)
+             + hump (hz, 720.0f, 0.45f, 1.4f)
+             - hump (hz, 256.0f, 0.07f, 1.5f) + hump (hz, 290.0f, 0.09f, 1.0f) - hump (hz, 540.0f, 0.06f, 1.2f);
+        const float cone = hump (hz, 1450.0f * b, 0.32f, 3.0f) - hump (hz, 1980.0f * b, 0.13f, 1.6f) + hump (hz, 2950.0f * b, 0.36f, 5.0f)
+             + hump (hz, 4300.0f * b, 0.20f, 2.8f) - hump (hz, 3450.0f * b, 0.09f, 1.4f);
+        const float edge = highCut (hz, 0.97f * top * s.top, 4) - hump (hz, 6600.0f * s.top, 0.11f, 5.0f);
+        return low + cone + withRattle (edge, hz);
+    }
+
     float cabDb (CabModel cab, const Speaker& s, float hz, float top) noexcept
     {
         switch (cab)
@@ -158,6 +173,7 @@ namespace
             case CabModel::reaper4x12: return reaperDb (s, hz, top);
             case CabModel::chime2x12:  return chimeDb (s, hz, top);
             case CabModel::glass2x12:  return glassDb (s, hz, top);
+            case CabModel::brit4x12:   return britDb (s, hz, top);
             case CabModel::modern4x12:
             case CabModel::count:
             default:                   return modernDb (s, hz, top);
@@ -292,8 +308,10 @@ namespace
         };
         const float beside = 0.345f * (1.0f + 0.03f * (speakerOf (in).resonance - 1.0f) / 0.035f), across = 0.49f, rim = 0.23f;
         const bool open = isOpen (cabOf (in.cab));                                            // two speakers: only the one across
-        if (! open) e[n++] = { (std::hypot (d, beside) - d) / speedOfSound, 2.0f * ((1.0f - g) + g * d / std::hypot (d, beside)) / (std::hypot (d, beside) * direct) * 0.75f, 650.0f };
-        e[n++] = { (std::hypot (d, across) - d) / speedOfSound, ((1.0f - g) + g * d / std::hypot (d, across)) / (std::hypot (d, across) * direct) * 0.75f, 550.0f };
+        // (from the Storm's own less: its light cones beam early, and its bark would drown in what they take from a far mic)
+        const float near = cabOf (in.cab) == CabModel::brit4x12 ? 0.5f : 0.75f;
+        if (! open) e[n++] = { (std::hypot (d, beside) - d) / speedOfSound, 2.0f * ((1.0f - g) + g * d / std::hypot (d, beside)) / (std::hypot (d, beside) * direct) * near, 650.0f };
+        e[n++] = { (std::hypot (d, across) - d) / speedOfSound, ((1.0f - g) + g * d / std::hypot (d, across)) / (std::hypot (d, across) * direct) * near, 550.0f };
         e[n++] = { (rim + std::hypot (d, rim) - d) / speedOfSound, -0.5f * ((1.0f - g) + g * d / std::hypot (d, rim)) / ((rim + std::hypot (d, rim)) * direct), 2200.0f };
         add (std::hypot (d, 2.0f * height), std::atan2 (2.0f * height, d), 0.7f, 900.0f);
         add (std::hypot (d, 2.0f * (ceiling - height)), std::atan2 (2.0f * (ceiling - height), d), 0.5f, 900.0f);
@@ -351,12 +369,13 @@ float CabDesign::loudnessWeight (float hz) noexcept
 
 float CabDesign::headDb (AmpModel head, CabModel cab, float hz) noexcept
 {
-    // so that a head is as loud on every cab as on the first, in the whole plug-in (dB; Tight, Reaper, Chime, Glass across)
+    // so that a head is as loud on every cab as on the first, in the whole plug-in (dB; Tight, Reaper, Chime, Glass, Storm across)
     static constexpr float even[(size_t) CabModel::count][(size_t) AmpModel::count] {
-        { -1.9f, -1.2f, 0.0f, 0.0f },                          // 4x12 Modern
-        { -1.7f, -2.9f, 0.3f, 0.1f },                          // 4x12 Reaper
-        { -1.6f, -0.8f, 2.7f, -2.7f },                         // 2x12 Chime
-        { -1.2f, -0.7f, 3.4f, -2.3f } };                       // 2x12 Glass
+        { -1.9f, -1.2f, 0.0f, 0.0f, 0.0f },                     // 4x12 Modern
+        { -1.7f, -2.9f, 0.3f, 0.1f, 0.8f },                     // 4x12 Reaper
+        { -1.6f, -0.8f, 2.7f, -2.7f, -1.1f },                     // 2x12 Chime
+        { -1.2f, -0.7f, 3.4f, -2.3f, -0.7f },                    // 2x12 Glass
+        { -1.8f, -1.8f, 0.1f, 0.1f, 0.3f } };                  // 4x12 Storm
     if ((int) head < 0 || head >= AmpModel::count) return 0.0f;
     cab = cabOf (cab);
     const float level = even[(size_t) cab][(size_t) head];
@@ -377,6 +396,8 @@ float CabDesign::headDb (AmpModel head, CabModel cab, float hz) noexcept
         case AmpModel::glass:      // the same, and smoother on top
             if (open) return level;
             return hump (hz, 118.0f, 0.55f, -6.5f) + hump (hz, 620.0f, 0.5f, 3.0f) + hump (hz, 2500.0f, 0.35f, -2.5f) + hump (hz, 5200.0f, 0.4f, -3.0f) + level;
+        case AmpModel::brit:       // its own top is enough for a mic with a presence peak
+            return hump (hz, 118.0f, 0.5f, open ? 0.0f : -1.5f) + hump (hz, 760.0f, 0.75f, 4.5f) + hump (hz, 2700.0f, 0.4f, -2.0f) + hump (hz, 6200.0f, 0.4f, -2.0f) + level;
         case AmpModel::count:
         default:
             return 0.0f;

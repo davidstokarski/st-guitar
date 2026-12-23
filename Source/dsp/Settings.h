@@ -93,6 +93,14 @@ struct GlassParams
     bool operator== (const GlassParams&) const = default;
 };
 
+/** The Storm head's knobs, 0..10: Master is a part of the circuit, in front of the power amp. */
+struct BritParams
+{
+    AmpInput input = AmpInput::high;
+    float gain = 6.0f, low = 5.0f, mid = 6.0f, high = 6.0f, presence = 5.0f, master = 4.0f;
+    bool operator== (const BritParams&) const = default;
+};
+
 struct AmpParams
 {
     AmpModel model = AmpModel::tight;
@@ -104,6 +112,7 @@ struct AmpParams
     ReaperParams reaper;                                        // power and standby above are every head's, the other knobs Tight's
     ChimeParams chime;
     GlassParams glass;
+    BritParams brit;
     bool operator== (const AmpParams&) const = default;
 };
 

@@ -182,6 +182,7 @@ std::vector<AmpArt::Control> AmpArt::layout (AmpModel model, const StackGeometry
     if (model == AmpModel::reaper) return reaperLayout (s);
     if (model == AmpModel::chime) return chimeLayout (s);
     if (model == AmpModel::glass) return glassLayout (s);
+    if (model == AmpModel::brit) return britLayout (s);
     std::vector<Control> panel;
     const float ky = s.ky, kr = StackGeometry::knobRadius;
     using K = Control::Kind;
@@ -219,7 +220,9 @@ float AmpArt::knobValue (const AmpParams& a, const juce::String& id) noexcept
         { ids::chimeNormal, a.chime.normal }, { ids::chimeBrilliant, a.chime.brilliant }, { ids::chimeLow, a.chime.low }, { ids::chimeHigh, a.chime.high },
         { ids::chimeCut, a.chime.cut }, { ids::chimeVolume, a.chime.volume },
         { ids::glassGain, a.glass.gain }, { ids::glassLow, a.glass.low }, { ids::glassMid, a.glass.mid }, { ids::glassHigh, a.glass.high },
-        { ids::glassReverb, a.glass.reverb }, { ids::glassSpeed, a.glass.speed }, { ids::glassDepth, a.glass.depth }, { ids::glassVolume, a.glass.volume } };
+        { ids::glassReverb, a.glass.reverb }, { ids::glassSpeed, a.glass.speed }, { ids::glassDepth, a.glass.depth }, { ids::glassVolume, a.glass.volume },
+        { ids::britGain, a.brit.gain }, { ids::britLow, a.brit.low }, { ids::britMid, a.brit.mid }, { ids::britHigh, a.brit.high },
+        { ids::britPresence, a.brit.presence }, { ids::britMaster, a.brit.master } };
     for (auto& k : knobs)
         if (k.first == id) return k.second;
     return 0.0f;
@@ -228,6 +231,11 @@ float AmpArt::knobValue (const AmpParams& a, const juce::String& id) noexcept
 bool AmpArt::toggleValue (const AmpParams& a, const juce::String& id) noexcept
 {
     return id == ids::ampBright ? a.bright : id == ids::ampCrunch ? a.crunch : id == ids::glassBright && a.glass.bright;
+}
+
+int AmpArt::inputOf (const AmpParams& a) noexcept
+{
+    return a.model == AmpModel::tight ? (int) a.input : a.model == AmpModel::brit ? (int) a.brit.input : 0;
 }
 
 /** Where the head and both sides' cabs stand. */
@@ -328,6 +336,7 @@ void AmpArt::buildHead()
         case AmpModel::reaper: buildReaperHead(); return;
         case AmpModel::chime:  buildChimeHead(); return;
         case AmpModel::glass:  buildGlassHead(); return;
+        case AmpModel::brit:   buildBritHead(); return;
         case AmpModel::tight: case AmpModel::count: default: break;
     }
     const auto& s = geo;
@@ -431,6 +440,7 @@ void AmpArt::buildFlow()
         case AmpModel::reaper: buildReaperFlow(); return;
         case AmpModel::chime:  buildChimeFlow(); return;
         case AmpModel::glass:  buildGlassFlow(); return;
+        case AmpModel::brit:   buildBritFlow(); return;
         case AmpModel::tight: case AmpModel::count: default: break;
     }
     const auto& s = geo;
@@ -503,7 +513,7 @@ void AmpArt::buildCable()
     const auto& s = geo;
     float jx = s.along (18.0f), ky = s.ky;
     for (auto& c : panel)                                       // into the input chosen, or the only one there is
-        if (c.kind == Control::Kind::jack && (juce::approximatelyEqual (c.value, 0.0f) || (int) amp.input == (int) c.value)) { jx = c.centre.x; ky = c.centre.y; }
+        if (c.kind == Control::Kind::jack && (juce::approximatelyEqual (c.value, 0.0f) || inputOf (amp) == (int) c.value)) { jx = c.centre.x; ky = c.centre.y; }
     juce::Path p;
     p.startNewSubPath (jx, ky + 2.0f);
     P c2 (s.hx - 8.0f, s.hb - 2.0f), at (s.cx0 - 10.0f, s.cy0 + 30.0f);
@@ -554,6 +564,7 @@ bool AmpArt::setAmp (const AmpParams& a)
             if (a.model == AmpModel::reaper) reaperPointer (piece.art, c, v);
             else if (a.model == AmpModel::chime) chimePointer (piece.art, c, v);
             else if (a.model == AmpModel::glass) glassPointer (piece.art, c, v);
+            else if (a.model == AmpModel::brit) britPointer (piece.art, c, v);
             else
             {
                 const float r0 = StackGeometry::knobRadius, fy = y + 2.8f, an = knobAngle (v);
@@ -623,10 +634,10 @@ bool AmpArt::setAmp (const AmpParams& a)
         applyMasks();
     }
     // the cable goes into the input chosen
-    if (! ampBuilt || modelChanged || cableInput != (int) a.input)
+    if (! ampBuilt || modelChanged || cableInput != inputOf (a))
     {
         changed = true;
-        cableInput = (int) a.input;
+        cableInput = inputOf (a);
         buildCable();
         cable.setTransform (toView);
         applyMasks();

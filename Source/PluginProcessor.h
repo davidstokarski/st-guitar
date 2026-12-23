@@ -73,6 +73,7 @@ private:
         Ref reaperDrive, reaperLow, reaperMid, reaperHigh, reaperPresence, reaperVolume;
         Ref chimeNormal, chimeBrilliant, chimeLow, chimeHigh, chimeCut, chimeVolume;
         Ref glassGain, glassBright, glassLow, glassMid, glassHigh, glassReverb, glassSpeed, glassDepth, glassVolume;
+        Ref britInput, britGain, britLow, britMid, britHigh, britPresence, britMaster;
         Ref sqzOn, sqzInput, sqzOutput, sqzRatio, sqzAttack, sqzRelease, sqzDry;
         struct Mic { Ref on, model, cab, speaker, pos, dist, level, pan, room, phase; };
         std::array<Mic, stg::limits::numSides> mics;

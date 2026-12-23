@@ -8,5 +8,5 @@ namespace stg
 void registerFactoryPresets (st::PresetManager&);
 inline const juce::StringArray factoryPresetNames { "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Ribbon Edge",
                                                    "Low Tuned", "Growl Wall", "Octave Below", "Treadle Lead", "Reaper Rhythm", "Reaper Drop",
-                                                   "Chime Jangle", "Chime Pushed", "Glass Clean", "Glass Tremolo", "Glass Edge" };
+                                                   "Chime Jangle", "Chime Pushed", "Glass Clean", "Glass Tremolo", "Glass Edge", "Storm Crunch", "Storm Lead", "Storm Breaks" };
 }

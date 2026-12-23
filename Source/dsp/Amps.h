@@ -3,6 +3,7 @@
 #include "Reaper.h"
 #include "Chime.h"
 #include "Glass.h"
+#include "Brit.h"
 
 namespace stg
 {
@@ -15,6 +16,7 @@ class Amps
     Reaper reaper;
     Chime chime;
     Glass glass;
+    Brit brit;
 
     /** Calls fn with the head of a model. */
     template <typename Self, typename Fn>
@@ -25,6 +27,7 @@ class Amps
             case AmpModel::reaper: return fn (self.reaper);
             case AmpModel::chime:  return fn (self.chime);
             case AmpModel::glass:  return fn (self.glass);
+            case AmpModel::brit:   return fn (self.brit);
             case AmpModel::tight: case AmpModel::count: default: return fn (self.tight);
         }
     }

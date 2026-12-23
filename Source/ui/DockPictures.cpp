@@ -95,6 +95,25 @@ DockPicture DockPicture::of (AmpModel model)
             }
             break;
         }
+        case AmpModel::brit:
+        {
+            // clouds, and a stroke of lightning out of them
+            m.line (roundedBox (win, 3.0f), 0.5f);
+            juce::Path cloud;
+            cloud.startNewSubPath (win.getX() + 1.0f, y + 9.0f);
+            for (auto [x, deep] : { std::pair { -28.0f, 13.0f }, { -15.0f, 11.5f }, { 2.0f, 14.0f }, { 15.0f, 11.5f }, { 28.0f, 13.5f }, { 42.0f, 9.0f } })
+                cloud.quadraticTo (0.5f * (cloud.getCurrentPosition().x + x), y + deep + 4.0f, x, y + 9.0f);
+            m.line (cloud, 0.7f);
+            for (auto [x, big] : { std::pair { -24.0f, 0.0f }, { 1.0f, 1.0f }, { 27.0f, 0.0f } })
+            {
+                juce::Path b;
+                b.startNewSubPath (x + 2.0f, y + 11.0f);
+                for (auto q : { P (-2.0f, 15.5f), P (2.2f, 16.0f), P (-2.0f, 22.0f) }) b.lineTo (x + q.x, y + q.y);
+                m.line (b, big > 0.0f ? 1.0f : 0.7f, big > 0.0f ? 1.4f : 1.0f);
+            }
+            for (float x : { -36.0f, -31.0f, -14.0f, -8.0f, 11.0f, 17.0f, 36.0f }) m.line (segment (x + 1.4f, y + 15.0f, x - 0.6f, y + 20.5f), 0.4f);
+            break;
+        }
         case AmpModel::tight:
         case AmpModel::count:
         default:
@@ -149,6 +168,16 @@ DockPicture DockPicture::of (CabModel model)
         const P a (-24.0f, -52.0f), b (-6.0f, -47.0f), c (-20.0f, -34.0f), d (-1.0f, -29.0f), e (6.0f, -11.0f), f (24.0f, -23.0f), g (17.0f, -5.0f), k (-3.0f, -53.0f), n (3.0f, -5.0f);
         for (auto [p, q] : { std::pair { a, b }, { a, c }, { b, c }, { b, k }, { b, d }, { c, d }, { d, e }, { d, f }, { e, f }, { e, g }, { f, g }, { e, n } })
             m.line (keptLine (40, [from = p, to = q] (float t) { return from + (to - from) * t; }, clear), 0.6f);
+    }
+    else if (model == CabModel::brit4x12)
+    {
+        juce::Path b;                                           // lightning down the middle, rain at the sides, whirls for cones
+        b.startNewSubPath (1.6f, -52.0f);
+        for (auto q : { P (-1.6f, -41.0f), P (1.8f, -36.0f), P (-1.8f, -24.0f), P (1.6f, -18.0f), P (-1.0f, -6.0f) }) b.lineTo (q);
+        m.line (b, 0.9f);
+        for (auto c : speakers)
+            for (int i = 0; i < 5; ++i)
+                m.line (keptLine (12, [&] (float t) { return polar (c.x, c.y, r * (0.4f + 0.5f * t), 72.0f * (float) i + 110.0f * t); }, [] (P) { return true; }), 0.5f);
     }
     return m;
 }

@@ -28,6 +28,7 @@ static test::Suite ids_ ("parameters: every id, once", []
                                  ids::reaperDrive, ids::reaperLow, ids::reaperMid, ids::reaperHigh, ids::reaperPresence, ids::reaperVolume,
                                  ids::chimeNormal, ids::chimeBrilliant, ids::chimeLow, ids::chimeHigh, ids::chimeCut, ids::chimeVolume,
                                  ids::glassGain, ids::glassBright, ids::glassLow, ids::glassMid, ids::glassHigh, ids::glassReverb, ids::glassSpeed, ids::glassDepth, ids::glassVolume,
+                                 ids::britInput, ids::britGain, ids::britLow, ids::britMid, ids::britHigh, ids::britPresence, ids::britMaster,
                                  ids::squeezeOn, ids::squeezeInput, ids::squeezeOutput, ids::squeezeRatio, ids::squeezeAttack, ids::squeezeRelease, ids::squeezeDry,
                                  ids::compOn, ids::compThresh, ids::compRatio, ids::compAttack, ids::compRelease, ids::compMakeup, ids::compMix,
                                  ids::delayOn, ids::delayTime, ids::delaySync, ids::delayNote, ids::delayFeedback, ids::delayTone, ids::delayMix, ids::delayPingPong,
@@ -66,6 +67,7 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::transposeSemitones, 0.0f); near (ids::thickenAmount, 5.0f); near (ids::thickenCut, 200.0f, 0.1f);
     near (ids::chimeNormal, 0.0f);     near (ids::chimeBrilliant, 5.0f);   near (ids::chimeCut, 3.0f);      near (ids::chimeVolume, 5.0f);
     near (ids::glassGain, 4.0f);       near (ids::glassReverb, 2.5f);      near (ids::glassDepth, 0.0f);    near (ids::glassVolume, 5.0f);
+    near (ids::britInput, 0.0f);       near (ids::britGain, 6.0f);         near (ids::britMid, 6.0f);       near (ids::britMaster, 4.0f);
     near (ids::squeezeRatio, 4.0f, 0.01f); near (ids::squeezeAttack, 0.2f, 0.002f); near (ids::squeezeRelease, 160.0f, 0.2f); near (ids::squeezeDry, 0.0f);
     near (ids::bendRange, 12.0f);      near (ids::bendPosition, 0.0f);
     near (ids::driveOn, 1.0f);         near (ids::driveDrive, 3.8f);       near (ids::driveTone, 6.2f);     near (ids::driveLevel, 7.4f);
@@ -119,8 +121,8 @@ static test::Suite choices ("parameters: choices in their order", []
     test::check (names (ids::reverbType) == juce::StringArray { "Room", "Hall", "Plate" }, "reverbs: " + names (ids::reverbType).joinIntoString (", "));
     test::check (names (ids::mic (0, "model")) == micNames() && names (ids::mic (1, "model")) == micNames(), "mics: " + names (ids::mic (0, "model")).joinIntoString (", "));
     test::check (micNames().size() == 5 && micNames()[(int) MicModel::dynamic57] == micName (MicModel::dynamic57), "mic names");
-    test::check (names (ids::cab (0)) == juce::StringArray { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass" } && names (ids::cab (1)) == cabNames() && cabNames().size() == (int) CabModel::count, "the cabs, in the order sessions store");
-    test::check ( names (ids::ampModel) == juce::StringArray { "Tight", "Reaper", "Chime", "Glass" } && ampNames().size() == (int) AmpModel::count, "cabs and amps");
+    test::check (names (ids::cab (0)) == juce::StringArray { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass", "4x12 Storm" } && names (ids::cab (1)) == cabNames() && cabNames().size() == (int) CabModel::count, "the cabs, in the order sessions store");
+    test::check ( names (ids::ampModel) == juce::StringArray { "Tight", "Reaper", "Chime", "Glass", "Storm" } && ampNames().size() == (int) AmpModel::count, "cabs and amps");
     test::check (names (ids::band (0, "shape")).size() == 8 && names (ids::band (0, "slope"))[1] == "12 dB/oct", "band shapes and slopes");
     test::check (getNoteValueNames().size() == 15 && getNoteValueNames()[0] == "1/32 triplet", "note values: " + getNoteValueNames().joinIntoString (", "));
 });

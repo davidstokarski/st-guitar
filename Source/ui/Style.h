@@ -17,6 +17,7 @@ juce::Colour red();
 juce::Colour reaperColour();         // the Reaper amp and cab: a dark green
 juce::Colour chimeColour();          // the Chime amp and cab: copper
 juce::Colour glassColour();          // the Glass amp and cab: ice
+juce::Colour britColour();           // the Storm head and its cab: electric violet
 juce::Colour driveColour();          // the Drive pedal
 juce::Colour growlColour();
 juce::Colour chugColour();

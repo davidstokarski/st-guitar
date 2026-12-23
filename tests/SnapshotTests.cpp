@@ -19,6 +19,10 @@ namespace
     test::Shot fourCabs ("1P_cab_modern_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::cab (1), 1.0f); });
     test::Shot oneOfEach ("1T_cab_glass_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 1.0f); test::set (p, ids::cab (0), 3.0f); test::set (p, ids::cab (1), 1.0f); });
     test::Shot upright ("1U_amp_modern_chime", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::cab (1), 2.0f); });
+    test::Shot storm   ("1V_amp_storm", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 4.0f); test::set (p, ids::cab (0), 4.0f); test::set (p, ids::cab (1), 4.0f); });
+    test::Shot stormC  ("1W_cab_storm", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 4.0f); test::set (p, ids::cab (0), 4.0f); test::set (p, ids::cab (1), 4.0f); });
+    test::Shot stormS  ("1X_cab_storm_modern", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 4.0f); test::set (p, ids::cab (0), 4.0f); });
+    test::Shot stormG  ("1Y_cab_glass_storm", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 4.0f); test::set (p, ids::cab (0), 3.0f); test::set (p, ids::cab (1), 4.0f); });
     // the docks open, the pointer on one of the pictures
     void pointAt (Dock& d, int item)
     {

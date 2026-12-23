@@ -47,6 +47,11 @@ namespace
         return withCab (AmpModel::glass) + Values { { ids::glassGain, gain }, { ids::glassBright, on (bright) }, { ids::glassLow, low }, { ids::glassMid, mid },
                  { ids::glassHigh, high }, { ids::glassReverb, springs }, { ids::glassSpeed, speed }, { ids::glassDepth, depth }, { ids::glassVolume, volume } };
     }
+    Values storm (float gain, float low, float mid, float high, float presence, float master)
+    {
+        return withCab (AmpModel::brit) + Values { { ids::britInput, 0.0f }, { ids::britGain, gain }, { ids::britLow, low }, { ids::britMid, mid },
+                 { ids::britHigh, high }, { ids::britPresence, presence }, { ids::britMaster, master } };
+    }
     Values squeeze (float input, float output, float ratio, float attack, float release, float dry)
     {
         return { { ids::squeezeOn, 1.0f }, { ids::squeezeInput, input }, { ids::squeezeOutput, output }, { ids::squeezeRatio, ratio },
@@ -216,6 +221,27 @@ void registerFactoryPresets (st::PresetManager& p)
         open + squeeze (5.0f, 5.4f, 4.0f, 0.5f, 200.0f, 4.0f) + drive (true, 2.4f, 5.6f, 7.0f) + glass (5.6f, false, 3.4f, 7.0f, 5.2f, 2.8f, 4.2f)
         + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 26.0f, 4.6f, 14.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
         chain ("squeeze,drive", "comp,delay,reverb"));
+
+    // The violet head by itself: a barking crunch that answers the pick, both mics close.
+    p.addFactoryPreset ("Storm Crunch", "Rhythm",
+        Values { { ids::gateThreshold, -68.0f } } + drive (false, 1.2f, 6.2f, 7.4f) + storm (6.2f, 5.4f, 6.4f, 5.6f, 4.6f, 3.2f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 30.0f, 5.0f, 15.0f)
+        + reverb (true, ReverbType::room, 10.0f, 4.5f, 1.2f, 5.0f, 12.0f),
+        chain ("drive", "comp,delay,reverb"));
+
+    // The drive as a boost in front, a singing lead.
+    p.addFactoryPreset ("Storm Lead", "Lead",
+        Values { { ids::gateThreshold, -66.0f } } + drive (true, 1.4f, 5.6f, 8.0f) + storm (7.2f, 5.0f, 7.2f, 5.2f, 4.2f, 2.8f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 34.0f, 4.8f, 20.0f)
+        + reverb (true, ReverbType::hall, 24.0f, 6.0f, 2.4f, 4.8f, 16.0f),
+        chain ("drive", "comp,delay,reverb"));
+
+    // Little gain: clean under soft fingers, it breaks up when the pick digs in.
+    p.addFactoryPreset ("Storm Breaks", "Clean",
+        open + drive (false, 2.0f, 6.2f, 7.4f) + storm (3.0f, 5.6f, 6.0f, 5.0f, 4.0f, 3.8f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f)
+        + reverb (true, ReverbType::plate, 16.0f, 5.0f, 1.8f, 4.6f, 14.0f),
+        chain ("drive", "comp,delay,reverb"));
 }
 
 } // namespace stg
