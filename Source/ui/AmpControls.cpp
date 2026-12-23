@@ -67,6 +67,7 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
             setNormalisedAsGesture (normValue > 0.5f ? 0.0f : 1.0f);
             break;
         case Kind::select:
+            if (onSelect) { onSelect(); break; }
             setNormalisedAsGesture (param.convertTo0to1 (selectValue));
             if (onChosen) onChosen();
             break;

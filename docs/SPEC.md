@@ -17,7 +17,7 @@ Only these, even where a picture shows more:
   place offers the ones not on the board (the pitch pedals first, then Squeeze, the dirt last) and puts the chosen one at the end
   of the chain.
 - Amps: **Tight**, a red high-gain head, **Reaper**, a dark green modern one, **Chime**, a copper one that rings and breaks up early,
-  and **Glass**, an ice-blue clean one with springs and a tremolo. The row of amps in 1B shows the amps that exist: four today, centred, no arrows while they all fit.
+  and **Glass**, an ice-blue clean one with springs and a tremolo. The row of amps in 1B has become the dock (see the Amp view).
 - Cabs, one for each amp, in its colour: **4x12 Modern** (Tight; a large closed-back straight 4x12), **4x12 Reaper** (a compact
   closed 4x12: a tighter low end, a darker top), **2x12 Chime** (open back, two light speakers: little thump, a tall bright double
   peak) and **2x12 Glass** (open back, two heavy speakers: firmer lows, smooth highs). Any amp plays through any cab, each side
@@ -153,9 +153,13 @@ and sixteen more of our own.
   what doesn't fit is reached by scrolling side to side (`Shelf`: trackpad, wheel, the bar under the board, or a pedal held at an
   end). Over a knob, up and down turns the knob. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
-  Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click: an amp picked there
-  brings its own cab along, in one undo step, on each side that still has the cab of the amp before it; a cab chosen by hand stays,
-  and automating the amp moves no cab. Each head has
+  Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). At the foot, the **dock**
+  (`Dock`, not in the pictures): a slim strip with small drawings of the amps, the one that plays lit over a dot. With the pointer on
+  it, it grows over what is behind it, the names come up, and the pictures near the pointer swell while the row makes room; it shrinks
+  again 0.2 s after the pointer has gone. On the cab's front, under the head, the **link button**: while it is lit ("Cab linked"),
+  an amp picked in the dock brings its own cab, in one undo step. A click opens it, and a cab chosen by hand opens it too, so that
+  cab stays; clicking it again brings the amp's cab. Automating the amp moves no cab. The button's state is the session's
+  (`uiState`, `cabLink`), on by default. Each head has
   its own front (`AmpArt::layout`): Reaper's (`AmpArtReaper.cpp`) has cut corners, a window hung with a cloak's folds and a
   scythe across it that lights with the level, and on a plate below one input, six faceted knobs, a cut stone for a lamp and two
   levers. Chime's (`AmpArtChime.cpp`) has a lattice bent by the rings that spread from a bell, and long pointer knobs; Glass's
@@ -165,11 +169,14 @@ and sixteen more of our own.
   over the cab's speakers to set speaker and position, with its L / R tag. The cabs (`AmpArtCab.cpp`) share one outside, so any two
   can stand as halves, and take the look of their heads: cut corners and a cloak's folds parting round Reaper's speakers, Chime's
   lattice bent by the rings of its two, cut glass and sparks on Glass's. A panel each side, in its cab's colour: the mic menu
-  (models, then "Impulse response...") joined to its power button (drawn like the menu, never lit), the cab menu, four knobs like
+  (models, then "Impulse response...") joined to its power button (drawn like the menu, never lit), four knobs like
   the amp's (Position, Distance, Level, Pan: value, then the engraved caption; their scale lit up to the value), Room send as a
   filled slider in the same lines that reads Off at the left, Phase. A side that is off is faded, without glow, and its mic on
   the cab fades too. When the two sides use different cabs (or one an impulse response), the cab is split down the
-  middle by a wavy line and each half takes its side's cab colour (1D).
+  middle by a wavy line and each half takes its side's cab colour (1D). The cabs are chosen in the dock at the foot, like the amps
+  (the stack is a little smaller than in the pictures to leave it room): a click puts a cab on both sides, a right-click offers one
+  side only, and while the sides differ L and R mark each side's. A side that plays a file keeps it when the other one's cab is
+  picked with a plain click.
 - **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures.
@@ -200,7 +207,7 @@ After it, each branch owns its own files and touches the others' only through th
 | `build/amp` | `dsp/Drive.*`, `dsp/Amp.*`, `dsp/Reaper.*`, `dsp/Chime.*`, `dsp/Glass.*`, `dsp/Spring.*`, `dsp/HeadKit.h`, `dsp/Amps.*`, `tests/AmpTests.cpp`, `tests/ReaperTests.cpp`, `tests/CleanAmpTests.cpp` |
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
-| `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpArtChime.cpp`, `ui/AmpArtGlass.cpp`, `ui/AmpArtCab.cpp`, `ui/AmpArtKit.h`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
+| `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpArtChime.cpp`, `ui/AmpArtGlass.cpp`, `ui/AmpArtCab.cpp`, `ui/AmpArtKit.h`, `ui/Dock.*`, `ui/DockPictures.cpp`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
 | `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/AddPicker.*`, `ui/Shelf.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
 | `build/eq-view` | `ui/EqView.*` (+ its parts, `ui/Eq*.*`), `tests/EqViewTests.cpp` |
 

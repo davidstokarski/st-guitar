@@ -31,6 +31,8 @@ public:
     std::function<void()> onChange, onMenu;
     /** select: after a click has chosen its value; what is set here belongs to the same undo step. */
     std::function<void()> onChosen;
+    /** select: what a click does instead of choosing `selectValue`. */
+    std::function<void()> onSelect;
     /** Hovering and dragging, for the view's feedback. */
     std::function<void (bool)> onHover;
     float selectValue = 0.0f;

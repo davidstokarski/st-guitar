@@ -9,7 +9,7 @@ namespace
 
     // the panel's places (pictures' units, from `side` in ui10.mjs), relative to its frame
     constexpr float kInset = 22.0f, kMenuY = 22.0f, kMenuH = 40.0f, kPowerW = 48.0f, kKnobR = 25.0f;
-    constexpr float kRows[] = { 178.0f, 342.0f }, kCols[] = { 0.27f, 0.73f };
+    constexpr float kRows[] = { 156.0f, 330.0f }, kCols[] = { 0.27f, 0.73f };
     constexpr float kRoomY = 508.0f, kPhaseY = 632.0f, kPhaseW = 118.0f;
     const char* const kDialIds[] = { "pos", "dist", "level", "pan" };
     const char* const kDialNames[] = { "Position", "Distance", "Level", "Pan" };
@@ -29,19 +29,6 @@ namespace
         for (auto u : { "dB", "cm", "ms" })
             if (t.endsWith (juce::String (" ") + u)) return { t.dropLastCharacters ((int) std::strlen (u) + 1), u };
         return { t, {} };
-    }
-
-    /** A cab's name as it is shown: "4×12 Modern". */
-    juce::String shownCab (const juce::String& name)
-    {
-        juce::String s;
-        for (int i = 0; i < name.length(); ++i)
-        {
-            const auto ch = name[i];
-            const bool between = ch == 'x' && i > 0 && i + 1 < name.length() && juce::CharacterFunctions::isDigit (name[i - 1]) && juce::CharacterFunctions::isDigit (name[i + 1]);
-            s += between ? juce::String::charToString ((juce::juce_wchar) 0x00d7) : juce::String::charToString (ch);
-        }
-        return s;
     }
 
     /** The value then its unit, centred at x (as kit valueText, in a chosen ink). */
@@ -123,8 +110,6 @@ MicPanel::MicPanel (StGuitarProcessor& p, ViewState& v, int s) : proc (p), view 
     micMenu = &add (ids::mic (side, "model"), HotSpot::Kind::menu, "The microphone on this side's speaker, or an impulse response from a file");
     micMenu->onMenu = [this] { showMicMenu(); };
     power = &add (ids::mic (side, "on"), HotSpot::Kind::toggle, "Turns this side on or off");
-    cabMenu = &add (ids::cab (side), HotSpot::Kind::menu, "The cab this side plays through");
-    cabMenu->onMenu = [this] { showCabMenu(); };
     const char* tips[] = { "Where the microphone points: from the middle of the cap to the edge of the cone (or drag the mic on the cab)",
                            "How far the microphone is from the speaker",
                            "This side's level",
@@ -159,7 +144,7 @@ HotSpot* MicPanel::getControl (const juce::String& paramId) const
 
 std::vector<MicPanel::Piece*> MicPanel::pieces()
 {
-    std::vector<Piece*> v { &frame, &lines, &menu, &cab, &room, &phase };
+    std::vector<Piece*> v { &frame, &lines, &menu, &room, &phase };
     for (auto& k : knobs) v.push_back (&k);
     return v;
 }
@@ -177,7 +162,6 @@ void MicPanel::resized()
     const float x = f.getX(), y = f.getY(), w = f.getWidth(), X = x + kInset, W = w - 2.0f * kInset;
     place (*micMenu, { X, y + kMenuY, W - kPowerW, kMenuH });
     place (*power, { X + W - kPowerW, y + kMenuY, kPowerW, kMenuH });
-    place (*cabMenu, { X - 6.0f, y + 76.0f, W + 12.0f, 24.0f });
     for (int i = 0; i < 4; ++i)
     {
         const float kx = x + w * kCols[i % 2], ky = y + kRows[i / 2], fb = ky + kKnobR * 1.3f;
@@ -232,7 +216,7 @@ void MicPanel::refresh()
     rebuild (lines, stamp, [&] (LineArt& a)
     {
         std::vector<Feature> feats;
-        std::vector<juce::Rectangle<float>> clear { { X - 6.0f, y + kMenuY - 6.0f, W + 12.0f, kMenuH + 12.0f }, { X - 6.0f, y + 76.0f, W + 12.0f, 24.0f } };
+        std::vector<juce::Rectangle<float>> clear { { X - 6.0f, y + kMenuY - 6.0f, W + 12.0f, kMenuH + 12.0f } };
         for (int i = 0; i < 4; ++i)
         {
             const float kx = x + w * kCols[i % 2], ky = y + kRows[i / 2], fb = ky + kKnobR * 1.3f + kKnobR;
@@ -268,17 +252,6 @@ void MicPanel::refresh()
         const float pc = dx + kPowerW * 0.5f - 0.5f, pcy = ty + kMenuH * 0.5f + 1.0f;
         a.line (arc (pc, pcy + 0.265f, 7.4f, 44.6f, 315.4f), 0.85f);
         a.line (segment (pc, pcy - 9.0f, pc, pcy - 1.0f), 0.85f);
-    });
-
-    // the cab this side plays through (an impulse response takes its place: dim)
-    const auto cabText = shownCab (cabName (mic.cab));
-    rebuild (cab, stamp + cabText + (ir ? "r" : ""), [&] (LineArt& a)
-    {
-        const auto cf = font (13.5f);
-        const float gap = juce::GlyphArrangement::getStringWidth (cf, "Cab ");
-        a.text ("Cab", X + 2.0f, y + 92.0f, cf, ir ? style::textFaint() : style::textDim());
-        a.text (cabText, X + 2.0f + gap, y + 92.0f, cf, ir ? style::textFaint() : style::text());
-        a.line (chevron (X + W - 8.0f, y + 87.0f), ir ? 0.4f : 0.7f);
     });
 
     // four knobs like the amp's: the value, then the engraved caption
@@ -392,25 +365,6 @@ void MicPanel::showMicMenu()
         }
         else if (id == 101) self.chooseImpulseResponse();
         else if (id == 102) self.proc.clearImpulseResponse (self.side);
-        self.refresh();
-    });
-}
-
-void MicPanel::showCabMenu()
-{
-    const auto mic = proc.readMic (side);
-    juce::PopupMenu m;
-    const auto names = cabNames();
-    for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, shownCab (names[i]), true, (int) mic.cab == i);
-    st::showMenu (m, cabMenu, [safe = juce::Component::SafePointer<MicPanel> (this)] (int id)
-    {
-        if (safe == nullptr || id == 0) return;
-        auto& self = *safe;
-        if (self.proc.hasImpulseResponse (self.side)) self.proc.clearImpulseResponse (self.side);
-        auto& p = self.proc.param (ids::cab (self.side));
-        p.beginChangeGesture();
-        p.setValueNotifyingHost (p.convertTo0to1 ((float) (id - 1)));
-        p.endChangeGesture();
         self.refresh();
     });
 }

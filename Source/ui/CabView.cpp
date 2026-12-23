@@ -9,6 +9,23 @@ namespace
     const char* angleKey (int side) { return side == 0 ? "micAngleL" : "micAngleR"; }
 }
 
+namespace
+{
+    /** What a cab is like, under its name in the dock. */
+    const char* voiceOf (CabModel c)
+    {
+        switch (c)
+        {
+            case CabModel::modern4x12: return "Full";
+            case CabModel::reaper4x12: return "Focused";
+            case CabModel::chime2x12: return "Bright";
+            case CabModel::glass2x12: return "Smooth";
+            case CabModel::count: break;
+        }
+        return "";
+    }
+}
+
 //==============================================================================
 /** A mic on the cab, to drag over the speakers. Bound to the side's position (typed by double-click, the wheel, the menu);
     a drag also sets the speaker. */
@@ -151,7 +168,10 @@ CabView::CabView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::ca
 {
     art.setAmp (proc.readSettings().amp);
     art.setCab (art::AmpArt::CabFace::of (proc.readMic (0).cab, proc.hasImpulseResponse (0)), art::AmpArt::CabFace::of (proc.readMic (1).cab, proc.hasImpulseResponse (1)));
-    art.build ({});
+    art::AmpArt::Options o;                                     // a little smaller than the pictures': the dock is under it
+    o.floor = 903.0f;
+    o.hw = 444.0f;
+    art.build (o);
     for (int side = 0; side < 2; ++side)
     {
         panels[(size_t) side] = std::make_unique<MicPanel> (proc, view, side);
@@ -166,12 +186,55 @@ CabView::CabView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::ca
         handles[(size_t) side] = std::make_unique<MicHandle> (*this, side);
         addAndMakeVisible (*handles[(size_t) side]);
     }
+    for (int i = 0; i < (int) CabModel::count; ++i)
+    {
+        const auto c = (CabModel) i;
+        const auto name = juce::String (cabName (c)).replace ("x12", juce::String::charToString ((juce::juce_wchar) 0x00d7) + "12");
+        auto spot = std::make_unique<HotSpot> (proc.param (ids::cab (0)), &proc.undoManager, HotSpot::Kind::select,
+                                               name + ": click to play through this cab, right-click to put it on one side only");
+        spot->selectValue = (float) i;
+        spot->onSelect = [this, c] { chooseCab (c, true, true); };
+        spot->onChosen = [this] { view.setCabs (proc.readMic (0).cab, true, true); };      // (Cmd-click: the first cab, on both)
+        spot->extendContextMenu = [this, c] (juce::PopupMenu& m)
+        {
+            const std::pair<const char*, int> sides[] { { "Both sides", 3 }, { "Left side only", 1 }, { "Right side only", 2 } };
+            const int now = (plays (0, c) ? 1 : 0) + (plays (1, c) ? 2 : 0);
+            for (auto [text, which] : sides)
+                m.addItem (text, true, now == which, [safe = juce::Component::SafePointer<CabView> (this), c, chosen = which]
+                {
+                    if (safe != nullptr) safe->chooseCab (c, (chosen & 1) != 0, (chosen & 2) != 0);
+                });
+            m.addSeparator();
+        };
+        dock.add (DockPicture::of (c), name, voiceOf (c), style::cabColour (c), std::move (spot));
+    }
+    addAndMakeVisible (dock);
     const auto a = proc.readSettings().amp;
     lamp.snap (a.power && ! a.standby ? 1.0f : 0.0f);
     tick (0.0);
 }
 
 CabView::~CabView() = default;
+
+bool CabView::plays (int side, CabModel c) const { return ! proc.hasImpulseResponse (side) && proc.readMic (side).cab == c; }
+
+/** One undo step. A side that plays an impulse response from a file keeps it when both are asked for and the other one has a
+    cab; asked for alone, or with files on both, the cab takes the file's place. */
+void CabView::chooseCab (CabModel c, bool leftSide, bool rightSide)
+{
+    const std::array<bool, 2> asked { leftSide, rightSide }, file { proc.hasImpulseResponse (0), proc.hasImpulseResponse (1) };
+    const bool replace = ! (leftSide && rightSide) || (file[0] && file[1]);
+    bool begun = false;
+    auto begin = [&] { if (! begun) proc.undoManager.beginNewTransaction (juce::String ("Cab ") + cabName (c)); begun = true; };
+    for (int side = 0; side < 2; ++side)
+    {
+        if (! asked[(size_t) side]) continue;
+        if (file[(size_t) side] && replace) { begin(); proc.clearImpulseResponse (side, false); }
+        if (proc.readMic (side).cab != c) begin();
+    }
+    view.setCabs (c, leftSide, rightSide);
+    tick (0.0);
+}
 
 juce::Component& CabView::getMicHandle (int side) const noexcept { return *handles[(size_t) side]; }
 juce::Component& CabView::getHead() const noexcept { return *head; }
@@ -209,6 +272,7 @@ void CabView::resized()
     outline.applyTransform (juce::AffineTransform::translation ((float) -head->getX(), (float) -head->getY()));
     head->hit = outline;
     placeHandles();
+    dock.place (fromMockup());
 }
 
 void CabView::placeHandles()
@@ -269,8 +333,17 @@ void CabView::tick (double dt)
         sideLevels = sl;
         dirty = true;
     }
+    // which side has which cab: marked L and R while that isn't the same for both
+    for (int i = 0; i < dock.size(); ++i)
+    {
+        const bool l = plays (0, (CabModel) i), r = plays (1, (CabModel) i);
+        dock.setChosen (i, l || r, l && r ? "" : l ? "L" : r ? "R" : "");
+    }
     if (dt > 0.0)
+    {
         for (auto& p : panels) p->tick (dt);
+        dock.tick (dt);
+    }
     if (dirty) repaint();
 }
 

@@ -193,10 +193,10 @@ static test::Suite panelControls ("mic panel: its controls set their parameters"
     auto* phase = panel.getControl (ids::mic (0, "phase"));
     auto* power = panel.getControl (ids::mic (0, "on"));
     auto* model = panel.getControl (ids::mic (0, "model"));
-    auto* cabMenu = panel.getControl (ids::cab (0));
-    test::check (level && pos && dist && pan && room && phase && power && model && cabMenu, "every control is there");
-    if (! (level && pos && dist && pan && room && phase && power && model && cabMenu)) return;
-    for (auto* c : { level, pos, dist, pan, room, phase, power, model, cabMenu })
+    test::check (panel.getControl (ids::cab (0)) == nullptr, "the cab is chosen in the dock, not here");
+    test::check (level && pos && dist && pan && room && phase && power && model, "every control is there");
+    if (! (level && pos && dist && pan && room && phase && power && model)) return;
+    for (auto* c : { level, pos, dist, pan, room, phase, power, model })
         test::check (c->getTooltip().isNotEmpty() && ! c->getBounds().isEmpty(), c->getParameter().getName (32) + ": a tooltip and a place");
 
     // a knob: drag up 40 px (a fifth of its travel); Level's middle is 0 dB, so 0 -> +4.8 dB
@@ -333,10 +333,7 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     test::check (test::get (*w.p, ids::glassBright) > 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "Glass's own Bright on");
     press (ids::glassBright);
     test::check (test::get (*w.p, ids::glassBright) < 0.5f && test::get (*w.p, ids::ampBright) > 0.5f, "and off, Tight's as it was");
-    test::check (amp.getNumAmps() == (int) AmpModel::count, "the row shows the amps there are");
-    amp.scrollRow (1);
-    w.frames (60);
-    test::check (std::abs (amp.getRowOffset()) < 0.001f, "nothing to scroll while they all fit");
+    test::check (amp.getDock().size() == (int) AmpModel::count, "the dock has the amps there are");
 });
 
 static test::Suite matching ("amp view: picking an amp brings its cab", []
@@ -365,20 +362,180 @@ static test::Suite matching ("amp view: picking an amp brings its cab", []
     w.frames (2);
     test::check (p.readSettings().amp.model == AmpModel::chime && cab (0) == CabModel::chime2x12 && cab (1) == CabModel::chime2x12, "and one to do again");
 
-    // a cab chosen by hand stays, on its side
+    // the link button: off, the cab stays; on again, the amp's comes, as an undo step of its own
+    auto& link = w.amp().getLink();
+    auto press = [&]
+    {
+        click (link, link.getLocalBounds().getCentre().toFloat());
+        w.frames (2);
+        (void) p.apvts.copyState();
+    };
+    auto both = [&] (CabModel c) { return cab (0) == c && cab (1) == c; };
+    ViewState view (p);
+    test::check (view.cabLinked() && dynamic_cast<juce::TooltipClient&> (link).getTooltip().startsWith ("Linked"), "linked from the start");
+    press();
+    test::check (! view.cabLinked() && both (CabModel::chime2x12), "a click opens the link, the cab stays");
+    pick (AmpModel::glass);
+    test::check (both (CabModel::chime2x12) && p.readSettings().amp.model == AmpModel::glass, "not linked: another amp leaves the cab");
+    pick (AmpModel::chime);
+    test::check (! view.cabLinked(), "back on the cab's own amp: still not linked");
+    pick (AmpModel::glass);
+    press();
+    test::check (view.cabLinked() && both (CabModel::glass2x12), "linked again: the amp's own cab comes");
+    p.undoManager.undo();
+    w.frames (2);
+    test::check (both (CabModel::chime2x12) && p.readSettings().amp.model == AmpModel::glass, "which is one undo step");
+    press();
+    test::check (view.cabLinked() && both (CabModel::glass2x12), "and again");
+
+    // a cab chosen by hand opens the link, so it stays
     test::set (p, ids::cab (1), (float) (int) CabModel::reaper4x12);
     w.frames (2);
-    test::check (w.amp().getArt().isSplit(), "two cabs: split");
-    pick (AmpModel::glass);
-    test::check (cab (0) == CabModel::glass2x12 && cab (1) == CabModel::reaper4x12, "a cab chosen by hand stays, the other side's comes along");
-    pick (AmpModel::glass);
-    test::check (cab (0) == CabModel::glass2x12 && cab (1) == CabModel::reaper4x12, "the amp that is there again: nothing moves");
+    test::check (w.amp().getArt().isSplit() && ! view.cabLinked(), "another cab on one side: split, the link open");
+    pick (AmpModel::chime);
+    test::check (cab (0) == CabModel::glass2x12 && cab (1) == CabModel::reaper4x12, "a cab chosen by hand stays");
+    press();
     pick (AmpModel::glass, juce::ModifierKeys::commandModifier);
-    test::check (p.readSettings().amp.model == AmpModel::tight && cab (0) == CabModel::modern4x12 && cab (1) == CabModel::reaper4x12, "Cmd-click: back to the first amp, with its cab");
+    test::check (p.readSettings().amp.model == AmpModel::tight && both (CabModel::modern4x12), "Cmd-click: back to the first amp, with its cab");
     // automation and the host's own controls change the amp alone
     test::set (p, ids::ampModel, (float) (int) AmpModel::chime);
     w.frames (30);
-    test::check (cab (0) == CabModel::modern4x12, "automating the amp leaves the cab alone");
+    test::check (both (CabModel::modern4x12), "automating the amp leaves the cab alone");
+
+    // it comes back with the session
+    test::set (p, ids::ampModel, 0.0f);
+    w.frames (2);
+    press();
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    auto q = test::prepared();
+    test::check (ViewState (*q).cabLinked(), "a new one is linked");
+    q->setStateInformation (state.getData(), (int) state.getSize());
+    test::check (! ViewState (*q).cabLinked(), "a session keeps the link as it was");
+});
+
+namespace
+{
+    juce::MouseEvent hover (juce::Component& c, juce::Point<float> at)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, at, now, 1, false);
+    }
+}
+
+static test::Suite docks ("dock: grows under the pointer, and picks", []
+{
+    for (auto v : { View::amp, View::cab })
+    {
+        Window w (v);
+        auto& d = v == View::amp ? w.amp().getDock() : w.cab().getDock();
+        const juce::String n = juce::String (viewName (v)) + ": ";
+        const auto rest = d.getStrip();
+        const float small = d.getPictureBounds (0).getHeight();
+        auto inWindow = [&] (juce::Rectangle<float> r) { return d.getLocalBounds().toFloat().expanded (0.5f).contains (r); };
+        test::check (d.getOpen() == 0.0f && rest.getHeight() < 36.0f && d.size() == 4, n + "a slim strip at rest");
+        test::check (! d.hitTest (4, d.getHeight() - 10) && ! d.hitTest (d.getWidth() / 2, 4), n + "what lies beside it and over it stays clickable");
+        // across the whole row: what is under the pointer is the largest, everything stays inside
+        d.mouseEnter (hover (d, d.getPictureBounds (0).getCentre()));
+        w.frames (40);
+        test::check (d.getOpen() > 0.99f && d.getStrip().getHeight() > 2.0f * rest.getHeight() && d.getStrip().getWidth() > 1.5f * rest.getWidth(), n + "with the pointer on it, it grows");
+        for (int i = 0; i < d.size(); ++i)
+        {
+            for (int k = 0; k < 6; ++k) { d.mouseMove (hover (d, d.getPictureBounds (i).getCentre())); w.frames (2); }
+            const auto p = d.getPictureBounds (i);
+            bool largest = true, apart = true;
+            for (int j = 0; j < d.size(); ++j)
+            {
+                if (j != i) largest = largest && d.getPictureBounds (j).getHeight() < p.getHeight() - 1.0f;
+                if (j > 0) apart = apart && d.getPictureBounds (j).getX() > d.getPictureBounds (j - 1).getRight();
+                apart = apart && inWindow (d.getPictureBounds (j));
+            }
+            test::check (largest && p.getHeight() > 2.0f * small, n + d.getItem (i).name + " swells the most under the pointer");
+            test::check (apart && inWindow (d.getStrip()), n + "the others make room, all of it inside");
+            test::check (d.itemAt (p.getCentre()) == i && d.getTooltip().contains (d.getItem (i).name), n + "and it is what the pointer is on");
+        }
+        // sweeping slowly, nothing jumps
+        const float y = d.getStrip().getBottom() - 30.0f;
+        float jump = 0.0f, last = d.getPictureBounds (1).getCentreX();
+        const auto wide = d.getStrip();
+        d.mouseMove (hover (d, { wide.getX() + 4.0f, y }));
+        w.frames (1);
+        last = d.getPictureBounds (1).getCentreX();
+        for (float x = wide.getX() + 5.0f; x < wide.getRight() - 4.0f; x += 1.0f)
+        {
+            d.mouseMove (hover (d, { x, y }));
+            const float c = d.getPictureBounds (1).getCentreX();
+            jump = juce::jmax (jump, std::abs (c - last));
+            last = c;
+        }
+        test::check (jump < 2.0f, n + "a pixel of the pointer moves the row " + juce::String (jump, 2) + " px at most");
+        // a click picks what is under the pointer
+        for (int i : { 2, 3, 1, 0 })
+        {
+            const auto at = d.getPictureBounds (i).getCentre();
+            d.mouseMove (hover (d, at));
+            d.mouseDown (mouse (d, d.getPictureBounds (i).getCentre()));
+            w.frames (2);
+            const bool ok = v == View::amp ? (int) w.p->readSettings().amp.model == i : (int) w.p->readMic (0).cab == i && (int) w.p->readMic (1).cab == i;
+            test::check (ok && d.getItem (i).chosen && d.getItem (i).mark.isEmpty() && ! d.getItem ((i + 1) % 4).chosen, n + d.getItem (i).name + " picked, and only that is lit");
+        }
+        d.mouseExit (hover (d, {}));
+        w.frames (4);
+        test::check (d.getOpen() > 0.9f, n + "it waits a moment");
+        w.frames (90);
+        test::check (d.getOpen() < 0.001f && std::abs (d.getStrip().getHeight() - rest.getHeight()) < 0.01f, n + "and shrinks again");
+    }
+});
+
+static test::Suite cabDock ("cab view: the dock's cabs, for both sides or one", []
+{
+    Window w (View::cab);
+    auto& p = *w.p;
+    auto& cab = w.cab();
+    auto& d = cab.getDock();
+    auto playing = [&p] (int side) { return p.readMic (side).cab; };
+    auto pick = [&] (CabModel c, juce::ModifierKeys mods = {})
+    {
+        auto& s = d.getSpot ((int) c);
+        click (s, s.getLocalBounds().getCentre().toFloat(), mods);
+        w.frames (2);
+        (void) p.apvts.copyState();
+    };
+    pick (CabModel::glass2x12);
+    test::check (playing (0) == CabModel::glass2x12 && playing (1) == CabModel::glass2x12 && ! cab.getArt().isSplit(), "a click: on both sides");
+    p.undoManager.undo();
+    test::check (playing (0) == CabModel::modern4x12 && playing (1) == CabModel::modern4x12, "one undo step");
+    cab.chooseCab (CabModel::chime2x12, false, true);
+    w.frames (2);
+    test::check (playing (0) == CabModel::modern4x12 && playing (1) == CabModel::chime2x12 && cab.getArt().isSplit(), "right side only: the cab is split");
+    test::check (d.getItem (0).mark == "L" && d.getItem (2).mark == "R" && d.getItem (0).chosen && d.getItem (2).chosen && ! d.getItem (3).chosen, "L and R mark which is where");
+    juce::PopupMenu m;
+    d.getSpot (2).extendContextMenu (m);
+    test::check (m.getNumItems() >= 3, "the right-click menu has the sides");
+    // the left side has the clicked cab already: still a step of its own
+    (void) p.apvts.copyState();
+    pick (CabModel::modern4x12);
+    test::check (playing (1) == CabModel::modern4x12, "both the same again");
+    p.undoManager.undo();
+    test::check (playing (0) == CabModel::modern4x12 && playing (1) == CabModel::chime2x12, "and only that is undone");
+    // impulse responses from files: one stays where the other side has a cab; asked for alone the cab replaces it
+    loadTestImpulseResponse (p, 1);
+    w.frames (2);
+    test::check (d.getItem (0).mark == "L" && ! d.getItem (2).chosen, "a side with a file has no cab in the dock");
+    pick (CabModel::reaper4x12);
+    test::check (p.hasImpulseResponse (1) && playing (0) == CabModel::reaper4x12, "a click leaves the other side's file");
+    cab.chooseCab (CabModel::glass2x12, false, true);
+    w.frames (2);
+    test::check (! p.hasImpulseResponse (1) && playing (1) == CabModel::glass2x12 && playing (0) == CabModel::reaper4x12, "right side only: the cab takes the file's place");
+    (void) p.apvts.copyState();
+    p.undoManager.undo();
+    w.frames (2);
+    test::check (p.hasImpulseResponse (1), "in one undo step");
+    loadTestImpulseResponse (p, 0);
+    pick (CabModel::chime2x12);
+    test::check (! p.hasImpulseResponse (0) && ! p.hasImpulseResponse (1) && playing (0) == CabModel::chime2x12 && playing (1) == CabModel::chime2x12, "files on both sides: a click brings the cab");
+    pick (CabModel::chime2x12, juce::ModifierKeys::commandModifier);
+    test::check (playing (0) == CabModel::modern4x12 && playing (1) == CabModel::modern4x12, "Cmd-click: the first cab, on both");
 });
 
 static test::Suite otherCabs ("cab view: mics stand only where a cab has a speaker", []
@@ -480,6 +637,11 @@ static test::Suite frameTime ("amp and cab views: a frame of the window at 2x un
         for (int i = 0; i < n; ++i)
         {
             w.p->getEngine().levelOverride.store (0.4f + 0.3f * std::sin ((float) i * 0.4f));
+            if (v == View::amp || v == View::cab)                         // the pointer sweeps along the dock
+            {
+                auto& d = v == View::amp ? w.amp().getDock() : w.cab().getDock();
+                d.mouseMove (hover (d, d.getStrip().getRelativePoint (0.05f + 0.9f * (float) i / (float) n, 0.6f)));
+            }
             w.e->stepFrame (1.0 / 60.0);
             const double t0 = test::threadMs();
             (void) w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f);

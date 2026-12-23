@@ -7,13 +7,13 @@ namespace stg
 
 /** One side's mic panel of the cab view (pictures 1C - 1E, `side` in docs/design/mockup/gtr/ui10.mjs): the mic's menu (the
     five mics, or an impulse response from a file, whose name it then shows) joined to its power button (outlined like the
-    menu, in the same colour, never lit); the cab this side plays through; four knobs drawn like the amp's (Position,
+    menu, in the same colour, never lit); four knobs drawn like the amp's (Position,
     Distance, Level, Pan: the value, then the engraved caption, the scale lit up to the value, from the middle for Level and
     Pan); the Room send as a filled slider reading "Off" at its left end; Phase, lit when on. Behind them lines run from the
     edge round the knobs, the slider and the button, like the cab's. In the colour of the side's cab (grey with an impulse
     response); while the side is off the whole panel fades to 0.42, nothing is lit and nothing glows.
 
-    The drawing is built in the pictures' units: each part (the frame and its lines, the menu, the cab line, each knob, the
+    The drawing is built in the pictures' units: each part (the frame and its lines, the menu, each knob, the
     slider, the button) is a LineArt rebuilt only when what it shows changes. The controls are HotSpots over it. */
 class MicPanel : public juce::Component
 {
@@ -60,12 +60,11 @@ private:
     juce::AffineTransform toLocal;
     int builds = 0;
 
-    Piece frame, lines, menu, cab, room, phase;
+    Piece frame, lines, menu, room, phase;
     std::array<Piece, 4> knobs;
     std::vector<std::unique_ptr<HotSpot>> controls;
     HotSpot* micMenu = nullptr;
     HotSpot* power = nullptr;
-    HotSpot* cabMenu = nullptr;
     HotSpot* roomSlider = nullptr;
     HotSpot* phaseButton = nullptr;
     std::array<HotSpot*, 4> dials {};
@@ -75,7 +74,6 @@ private:
     void refresh();
     void place (HotSpot&, juce::Rectangle<float> mockup);
     void showMicMenu();
-    void showCabMenu();
     void chooseImpulseResponse();
     std::vector<Piece*> pieces();
 };

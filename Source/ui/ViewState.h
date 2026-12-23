@@ -48,6 +48,37 @@ public:
     }
     void setEqBand (int b)            { set ("eqBand", juce::jlimit (-1, limits::numBands - 1, b)); }
 
+    /** The amp and the cab are linked: another amp brings its own cab (matchingCab). That holds while the link button is on and
+        both sides have the amp's cab; a cab chosen by hand opens the link, so it stays. */
+    bool cabLinked() const { return cabLinked (proc.readSettings().amp.model); }
+    /** The same, asked for an amp (the one before a change). */
+    bool cabLinked (AmpModel amp) const
+    {
+        return get ("cabLink", 1, 1) != 0 && proc.readMic (0).cab == matchingCab (amp) && proc.readMic (1).cab == matchingCab (amp);
+    }
+    /** Turns the link on (the amp's cab comes, one undo step) or off (everything stays as it is). */
+    void setCabLinked (bool on)
+    {
+        if (on && ! (proc.readMic (0).cab == matchingCab (proc.readSettings().amp.model) && proc.readMic (1).cab == matchingCab (proc.readSettings().amp.model)))
+        {
+            proc.undoManager.beginNewTransaction ("Link the cab to the amp");
+            setCabs (matchingCab (proc.readSettings().amp.model), true, true);
+        }
+        set ("cabLink", on ? 1 : 0);
+    }
+    /** A cab for the left side, the right side or both; it belongs to the undo step that is under way. */
+    void setCabs (CabModel cab, bool leftSide, bool rightSide)
+    {
+        for (int side = 0; side < limits::numSides; ++side)
+        {
+            if (! (side == 0 ? leftSide : rightSide) || proc.readMic (side).cab == cab) continue;
+            auto& p = proc.param (ids::cab (side));
+            p.beginChangeGesture();
+            p.setValueNotifyingHost (p.convertTo0to1 ((float) (int) cab));
+            p.endChangeGesture();
+        }
+    }
+
     /** Whether a view's section plays (sectionParam). Any time on the message thread. */
     bool sectionOn (View v) const
     {

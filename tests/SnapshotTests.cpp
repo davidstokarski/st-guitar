@@ -1,4 +1,6 @@
 #include "Harness.h"
+#include <ui/AmpView.h>
+#include <ui/CabView.h>
 
 using namespace stg;
 
@@ -15,6 +17,19 @@ namespace
     test::Shot glassC  ("1M_cab_glass", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 3.0f); test::set (p, ids::cab (0), 3.0f); test::set (p, ids::cab (1), 3.0f); });
     test::Shot twoCabs ("1O_cab_chime_glass", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 2.0f); test::set (p, ids::cab (0), 2.0f); test::set (p, ids::cab (1), 3.0f); });
     test::Shot fourCabs ("1P_cab_modern_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::cab (1), 1.0f); });
+    // the docks open, the pointer on one of the pictures
+    void pointAt (Dock& d, int item)
+    {
+        for (int i = 0; i < 40; ++i)
+        {
+            const auto at = d.getPictureBounds (item).getCentre();
+            if (i == 0) d.mouseMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &d, &d, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false));
+            d.tick (1.0 / 60.0);
+        }
+    }
+    test::Shot ampDock ("1Q_amp_dock", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e) { e.driveFramesManually(); pointAt (dynamic_cast<AmpView&> (e.getViewComponent (View::amp)).getDock(), 1); });
+    test::Shot cabDock ("1R_cab_dock", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::cab (1), 3.0f); }, [] (StGuitarEditor& e) { e.driveFramesManually(); pointAt (dynamic_cast<CabView&> (e.getViewComponent (View::cab)).getDock(), 2); });
+    test::Shot unlinked ("1S_amp_not_linked", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 1.0f); test::set (p, ids::cab (0), 2.0f); test::set (p, ids::cab (1), 2.0f); });
     test::Shot squeeze ("1N_pedals_squeeze", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("squeeze,drive")); test::set (p, ids::squeezeDry, 3.0f); });
     test::Shot cab     ("1C_cab",     [] (StGuitarProcessor& p) { test::showView (p, View::cab); });
     test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::showView (p, View::eq); });

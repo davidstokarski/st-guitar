@@ -43,7 +43,7 @@ public:
     bool loadImpulseResponse (int side, const juce::File&);
     /** Puts an impulse response into the state (what loadImpulseResponse does once the file is read). */
     void setImpulseResponse (int side, const juce::String& name, double sampleRate, const std::vector<float>& samples);
-    void clearImpulseResponse (int side);
+    void clearImpulseResponse (int side, bool ownUndoStep = true);
     bool hasImpulseResponse (int side) const;
     juce::String getImpulseResponseName (int side) const;
 

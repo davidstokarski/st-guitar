@@ -200,11 +200,11 @@ void StGuitarProcessor::setImpulseResponse (int side, const juce::String& name, 
     irs.appendChild (ir, &undoManager);
 }
 
-void StGuitarProcessor::clearImpulseResponse (int side)
+void StGuitarProcessor::clearImpulseResponse (int side, bool ownUndoStep)
 {
     auto old = irTree (side);
     if (! old.isValid()) return;
-    undoManager.beginNewTransaction ("Impulse response");
+    if (ownUndoStep) undoManager.beginNewTransaction ("Impulse response");
     old.getParent().removeChild (old, &undoManager);
 }
 

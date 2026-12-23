@@ -2,6 +2,7 @@
 #include "ViewBase.h"
 #include "AmpArt.h"
 #include "MicPanel.h"
+#include "Dock.h"
 
 namespace stg
 {
@@ -14,7 +15,10 @@ namespace stg
     Drag a mic over the speakers: it snaps to the speaker it is over (its rim lights while dragging) and the distance
     from the speaker's middle sets the position (cap centre .. cone edge); Shift drags finely, double-click types the
     position, Cmd- or Alt-click puts it back, the wheel moves it in or out, right-click chooses the speaker. Click the head
-    to open the Amp view. */
+    to open the Amp view.
+
+    At the foot, the dock with the cabs: a click puts one on both sides, a right-click on one of them; while the sides differ,
+    L and R mark each side's. */
 class CabView : public ViewBase
 {
 public:
@@ -32,6 +36,9 @@ public:
     juce::Point<float> micOnScreen (int side) const;
     /** A point on a speaker (0..3) at a position (0..1) and an angle round it, in this view's coordinates. */
     juce::Point<float> speakerOnScreen (int speaker, float position, float angle) const;
+    Dock& getDock() noexcept { return dock; }
+    /** Puts a cab on the left side, the right side or both, as the dock does. */
+    void chooseCab (CabModel, bool leftSide, bool rightSide);
     /** How faded each mic on the cab is (1 = not at all). */
     float getMicAlpha (int side) const noexcept { return micAlpha[(size_t) side].current; }
     /** The angle round its speaker a side's mic sits at (editor-only, kept in uiState). */
@@ -51,7 +58,10 @@ private:
     std::array<st::Animated, 2> micAlpha;
     st::Animated lamp;
 
+    Dock dock;
+
     void placeHandles();
+    bool plays (int side, CabModel) const;
 };
 
 } // namespace stg
