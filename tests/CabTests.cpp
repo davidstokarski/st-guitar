@@ -9,6 +9,7 @@
 using namespace stg;
 
 #if JUCE_MAC
+#include <pthread.h>
 extern "C" void (*malloc_logger) (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
 #endif
 
@@ -17,13 +18,15 @@ namespace
     using Cpx = std::complex<double>;
     float db (double v) { return (float) (20.0 * std::log10 (juce::jmax (1.0e-12, v))); }
 
-    /** Counts what this thread allocates or frees while it lives (macOS). */
+    /** Counts what this thread allocates or frees while it lives (macOS). The hook is called on every thread, so nothing in it
+        may allocate: a thread_local would, the first time a thread the system has just started comes by. */
     struct MemoryWatch
     {
-        static inline thread_local int count = 0;
+        static inline int count = 0;
        #if JUCE_MAC
-        static void seen (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) { ++count; }
-        MemoryWatch() { count = 0; malloc_logger = seen; }
+        static void seen (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) { if (pthread_equal (pthread_self(), watched) != 0) ++count; }
+        static inline pthread_t watched {};
+        MemoryWatch() { count = 0; watched = pthread_self(); malloc_logger = seen; }
         ~MemoryWatch() { malloc_logger = nullptr; }
        #endif
     };
@@ -967,6 +970,20 @@ static test::Suite cost ("cab: cost and memory", []
     auto file = std::make_shared<ImpulseResponse>();
     file->sampleRate = 96000.0;
     file->samples = CabDesign::design (input (MicModel::small84, 0.4f, 6.0f), 96000.0, 20000);
+   #if JUCE_MAC
+    {
+        // the watch itself: it sees this thread's memory, and threads that start and allocate meanwhile neither count nor upset it
+        const MemoryWatch watch;
+        void* volatile p = std::malloc (100);
+        std::free (p);
+        const int own = MemoryWatch::count;
+        std::vector<std::thread> others;
+        for (int i = 0; i < 8; ++i) others.emplace_back ([] { void* volatile q = nullptr; for (int k = 0; k < 1000; ++k) { q = std::malloc (100); std::free (q); } });
+        for (auto& t : others) t.join();
+        const int all = MemoryWatch::count;
+        test::check (own >= 2 && all < 1000, "the watch counts this thread's memory only: " + juce::String (own) + ", " + juce::String (all));
+    }
+   #endif
     int touched = 0;
     {
         float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
