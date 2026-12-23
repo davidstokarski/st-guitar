@@ -37,6 +37,7 @@ namespace
     test::Shot cabDock ("1R_cab_dock", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::cab (1), 3.0f); }, [] (StGuitarEditor& e) { e.driveFramesManually(); pointAt (dynamic_cast<CabView&> (e.getViewComponent (View::cab)).getDock(), 2); });
     test::Shot unlinked ("1S_amp_not_linked", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, 1.0f); test::set (p, ids::cab (0), 2.0f); test::set (p, ids::cab (1), 2.0f); });
     test::Shot squeeze ("1N_pedals_squeeze", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("squeeze,drive")); test::set (p, ids::squeezeDry, 3.0f); });
+    test::Shot ember   ("1Z_pedals_ember", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("soft,drive")); });
     test::Shot cab     ("1C_cab",     [] (StGuitarProcessor& p) { test::showView (p, View::cab); });
     test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::showView (p, View::eq); });
     test::Shot effects ("1G_effects", [] (StGuitarProcessor& p) { test::showView (p, View::effects); });

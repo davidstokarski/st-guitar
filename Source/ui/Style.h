@@ -25,6 +25,7 @@ juce::Colour transposeColour();
 juce::Colour thickenColour();
 juce::Colour bendColour();
 juce::Colour squeezeColour();
+juce::Colour emberColour();
 juce::Colour compColour();           // the Compressor
 juce::Colour delayColour();          // the Delay
 juce::Colour reverbColour();         // the Reverb

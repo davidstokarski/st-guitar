@@ -48,6 +48,7 @@ void Engine::prepareOversampled()
     growl.prepare (rate, most);
     chug.prepare (rate, most);
     squeeze.prepare (rate, most);
+    soft.prepare (rate, most);
     transpose.prepare (rate, most);
     thicken.prepare (rate, most);
     bend.prepare (rate, most);
@@ -89,6 +90,7 @@ void Engine::reset() noexcept
     growl.reset();
     chug.reset();
     squeeze.reset();
+    soft.reset();
     transpose.reset();
     thicken.reset();
     bend.reset();
@@ -181,6 +183,7 @@ bool Engine::pedalOn (PedalId id, const EngineSettings& s) noexcept
         case PedalId::growl:     return s.growl.on;
         case PedalId::chug:      return s.chug.on;
         case PedalId::squeeze:   return s.squeeze.on;
+        case PedalId::soft:      return s.soft.on;
         case PedalId::transpose: return s.transpose.on;
         case PedalId::thicken:   return s.thicken.on;
         case PedalId::bend:      return s.bend.on;
@@ -198,6 +201,7 @@ bool Engine::runPedal (PedalId id, float* const* x, int n, const EngineSettings&
         case PedalId::growl:     return sw.run (growl, on, x, n, s.growl, spare);
         case PedalId::chug:      return sw.run (chug, on, x, n, s.chug, spare);
         case PedalId::squeeze:   return sw.run (squeeze, on, x, n, s.squeeze, spare);
+        case PedalId::soft:      return sw.run (soft, on, x, n, s.soft, spare);
         case PedalId::transpose: return sw.run (transpose, on, x, n, s.transpose, spare);
         case PedalId::thicken:   return sw.run (thicken, on, x, n, s.thicken, spare);
         case PedalId::bend:      return sw.run (bend, on, x, n, s.bend, spare);

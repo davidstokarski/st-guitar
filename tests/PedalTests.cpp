@@ -278,9 +278,9 @@ test::Suite sSqueeze ("pedals: Squeeze holds what is loud, grabs in under a mill
 //==============================================================================
 struct All
 {
-    Growl growl; Chug chug; Transpose transpose; Thicken thicken; Bend bend; Squeeze squeeze;
-    GrowlParams g; ChugParams c; TransposeParams t; ThickenParams k; BendParams b; SqueezeParams s;
-    void prepare (double rate) { growl.prepare (rate, kMaxChunk); chug.prepare (rate, kMaxChunk); transpose.prepare (rate, kMaxChunk); thicken.prepare (rate, kMaxChunk); bend.prepare (rate, kMaxChunk); squeeze.prepare (rate, kMaxChunk); g.on = c.on = t.on = k.on = b.on = s.on = true; }
+    Growl growl; Chug chug; Transpose transpose; Thicken thicken; Bend bend; Squeeze squeeze; SoftDrive soft;
+    GrowlParams g; ChugParams c; TransposeParams t; ThickenParams k; BendParams b; SqueezeParams s; SoftParams e;
+    void prepare (double rate) { growl.prepare (rate, kMaxChunk); chug.prepare (rate, kMaxChunk); transpose.prepare (rate, kMaxChunk); thicken.prepare (rate, kMaxChunk); bend.prepare (rate, kMaxChunk); squeeze.prepare (rate, kMaxChunk); soft.prepare (rate, kMaxChunk); g.on = c.on = t.on = k.on = b.on = s.on = true; }
     void process (int which, float* const* x, int n)
     {
         if (which == 0) growl.process (x, n, g);
@@ -288,17 +288,18 @@ struct All
         else if (which == 2) transpose.process (x, n, t);
         else if (which == 3) thicken.process (x, n, k);
         else if (which == 4) bend.process (x, n, b);
-        else squeeze.process (x, n, s);
+        else if (which == 5) squeeze.process (x, n, s);
+        else soft.process (x, n, e);
     }
 };
-const char* pedalNames[] = { "Growl", "Chug", "Transpose", "Thicken", "Bend", "Squeeze" };
+const char* pedalNames[] = { "Growl", "Chug", "Transpose", "Thicken", "Bend", "Squeeze", "Ember" };
 
 test::Suite sAbuse ("pedals: knobs thrown around, noise, silence: nothing breaks, two equal channels stay equal", []
 {
     juce::Random r (11);
     juce::ScopedNoDenormals quick;
     for (double rate : { 44100.0, 96000.0, 192000.0 })
-        for (int which = 0; which < 6; ++which)
+        for (int which = 0; which < 7; ++which)
         {
             auto a = std::make_unique<All>();
             a->prepare (rate);
@@ -315,6 +316,7 @@ test::Suite sAbuse ("pedals: knobs thrown around, noise, silence: nothing breaks
                     a->k.amount = r.nextFloat() * 10.0f; a->k.highCut = 20.0f * std::pow (1000.0f, r.nextFloat());
                     a->s.input = r.nextFloat() * 10.0f; a->s.output = r.nextFloat() * 6.0f; a->s.ratio = 4.0f + 16.0f * r.nextFloat(); a->s.dry = r.nextFloat() * 10.0f;
                     a->s.attackMs = 0.02f + 0.78f * r.nextFloat(); a->s.releaseMs = 50.0f + 1050.0f * r.nextFloat();
+                    a->e.gain = r.nextFloat() * 10.0f; a->e.tone = r.nextFloat() * 10.0f; a->e.volume = r.nextFloat() * 10.0f;
                     a->b.range = (float) (r.nextInt (49) - 24); a->b.position = r.nextFloat();
                 }
                 a->process (which, x, n);
@@ -332,7 +334,7 @@ test::Suite sCost ("pedals: what each costs", []
 {
     juce::ScopedNoDenormals quick;
     double total = 0.0;
-    for (int which = 0; which < 6; ++which)
+    for (int which = 0; which < 7; ++which)
     {
         auto a = std::make_unique<All>();
         a->prepare (96000.0);                                               // the engine's rate at 2x
@@ -350,17 +352,17 @@ test::Suite sCost ("pedals: what each costs", []
         total += best;
     }
    #if ! JUCE_DEBUG
-    check (total < 60.0, "the six together: " + num (total) + " ms per second of sound");
+    check (total < 70.0, "the seven together: " + num (total) + " ms per second of sound");
    #endif
 });
 
 test::Suite sBoard ("pedals: on the board, in the plug-in", []
 {
     auto p = test::prepared();
-    p->setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive"));
+    p->setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,soft,drive"));
     check (p->getBoard().pack() == boardFromText (toText (p->getBoard())).pack(), "the board as text and back");
     const int latency = p->getLatencySamples();
-    const juce::String switches[] = { ids::transposeOn, ids::bendOn, ids::thickenOn, ids::squeezeOn, ids::chugOn, ids::growlOn, ids::driveOn };
+    const juce::String switches[] = { ids::transposeOn, ids::bendOn, ids::thickenOn, ids::squeezeOn, ids::chugOn, ids::growlOn, ids::softOn, ids::driveOn };
     juce::MidiBuffer midi;
     const auto play = [&] (int blocks)
     {

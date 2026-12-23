@@ -52,6 +52,10 @@ namespace
         return withCab (AmpModel::brit) + Values { { ids::britInput, 0.0f }, { ids::britGain, gain }, { ids::britLow, low }, { ids::britMid, mid },
                  { ids::britHigh, high }, { ids::britPresence, presence }, { ids::britMaster, master } };
     }
+    Values ember (bool isOn, float gain, float tone, float volume)
+    {
+        return { { ids::softOn, on (isOn) }, { ids::softGain, gain }, { ids::softTone, tone }, { ids::softVolume, volume } };
+    }
     Values squeeze (float input, float output, float ratio, float attack, float release, float dry)
     {
         return { { ids::squeezeOn, 1.0f }, { ids::squeezeInput, input }, { ids::squeezeOutput, output }, { ids::squeezeRatio, ratio },
@@ -242,6 +246,19 @@ void registerFactoryPresets (st::PresetManager& p)
         + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f)
         + reverb (true, ReverbType::plate, 16.0f, 5.0f, 1.8f, 4.6f, 14.0f),
         chain ("drive", "comp,delay,reverb"));
+
+    // The soft pedal into the violet head on the edge: it sings when the string is hit, and cleans up under soft fingers.
+    p.addFactoryPreset ("Ember Blues", "Lead",
+        open + ember (true, 5.4f, 5.2f, 6.0f) + storm (3.6f, 5.4f, 6.8f, 5.2f, 4.2f, 3.3f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 24.0f, 4.4f, 12.0f)
+        + reverb (true, ReverbType::plate, 18.0f, 5.5f, 2.0f, 4.6f, 16.0f),
+        chain ("soft", "comp,delay,reverb"));
+
+    // Only a glow around a clean sound: the soft pedal low, the ice-blue head and its springs behind it.
+    p.addFactoryPreset ("Ember Glow", "Clean",
+        open + ember (true, 2.6f, 5.6f, 5.4f) + glass (3.8f, false, 4.2f, 6.2f, 5.2f, 3.0f, 4.6f)
+        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
+        chain ("soft", "comp,delay,reverb"));
 }
 
 } // namespace stg

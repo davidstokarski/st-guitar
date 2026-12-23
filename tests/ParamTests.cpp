@@ -30,6 +30,7 @@ static test::Suite ids_ ("parameters: every id, once", []
                                  ids::glassGain, ids::glassBright, ids::glassLow, ids::glassMid, ids::glassHigh, ids::glassReverb, ids::glassSpeed, ids::glassDepth, ids::glassVolume,
                                  ids::britInput, ids::britGain, ids::britLow, ids::britMid, ids::britHigh, ids::britPresence, ids::britMaster,
                                  ids::squeezeOn, ids::squeezeInput, ids::squeezeOutput, ids::squeezeRatio, ids::squeezeAttack, ids::squeezeRelease, ids::squeezeDry,
+                                 ids::softOn, ids::softGain, ids::softTone, ids::softVolume,
                                  ids::compOn, ids::compThresh, ids::compRatio, ids::compAttack, ids::compRelease, ids::compMakeup, ids::compMix,
                                  ids::delayOn, ids::delayTime, ids::delaySync, ids::delayNote, ids::delayFeedback, ids::delayTone, ids::delayMix, ids::delayPingPong,
                                  ids::reverbOn, ids::reverbType, ids::reverbPre, ids::reverbSize, ids::reverbDecay, ids::reverbDamp, ids::reverbMix };
@@ -69,6 +70,7 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::glassGain, 4.0f);       near (ids::glassReverb, 2.5f);      near (ids::glassDepth, 0.0f);    near (ids::glassVolume, 5.0f);
     near (ids::britInput, 0.0f);       near (ids::britGain, 6.0f);         near (ids::britMid, 6.0f);       near (ids::britMaster, 4.0f);
     near (ids::squeezeRatio, 4.0f, 0.01f); near (ids::squeezeAttack, 0.2f, 0.002f); near (ids::squeezeRelease, 160.0f, 0.2f); near (ids::squeezeDry, 0.0f);
+    near (ids::softOn, 1.0f);          near (ids::softGain, 4.0f);         near (ids::softTone, 5.0f);       near (ids::softVolume, 5.0f);
     near (ids::bendRange, 12.0f);      near (ids::bendPosition, 0.0f);
     near (ids::driveOn, 1.0f);         near (ids::driveDrive, 3.8f);       near (ids::driveTone, 6.2f);     near (ids::driveLevel, 7.4f);
     near (ids::ampGain, 7.2f);         near (ids::ampMid, 3.8f);           near (ids::ampMaster, 4.5f);     near (ids::ampPower, 1.0f);

@@ -51,6 +51,12 @@ struct SqueezeParams
     float attackMs = 0.2f, releaseMs = 160.0f;
 };
 
+struct SoftParams
+{
+    bool on = true;
+    float gain = 4.0f, tone = 5.0f, volume = 5.0f;              // 0..10
+};
+
 struct TransposeParams
 {
     bool on = true;
@@ -216,6 +222,7 @@ struct EngineSettings
     ThickenParams thicken;
     BendParams bend;
     SqueezeParams squeeze;
+    SoftParams soft;
     AmpParams amp;
     CabParams cab;
     EqParams eq;
@@ -228,7 +235,7 @@ struct EngineSettings
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 /** The parts whose output makes the hardware glow (Engine::level). */
-enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, squeeze, count };
+enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, squeeze, soft, count };
 constexpr int kNumParts = (int) Part::count;
 inline Part cabPart (int side) noexcept { return side == 0 ? Part::cabLeft : Part::cabRight; }
 inline Part rackPart (RackId r) noexcept { return r == RackId::comp ? Part::comp : r == RackId::delay ? Part::delay : Part::reverb; }
@@ -242,6 +249,7 @@ inline Part pedalPart (PedalId p) noexcept
         case PedalId::thicken:   return Part::thicken;
         case PedalId::bend:      return Part::bend;
         case PedalId::squeeze:   return Part::squeeze;
+        case PedalId::soft:      return Part::soft;
         case PedalId::drive: case PedalId::count: default: return Part::drive;
     }
 }

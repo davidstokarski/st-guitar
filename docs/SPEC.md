@@ -12,8 +12,8 @@ Amps, cabs and pedals have our own names; microphones are called by type and num
 ## First version: what is built
 Only these, even where a picture shows more:
 - Pedals: the green **Drive** (a mid-hump overdrive), **Growl** (low dirt under the guitar), **Chug** (takes the boom out of each
-  pick), **Transpose** (the whole guitar up or down), **Thicken** (the octave below), **Bend** (a pitch treadle) and **Squeeze**
-  (a fast compressor). The Add pedal
+  pick), **Transpose** (the whole guitar up or down), **Thicken** (the octave below), **Bend** (a pitch treadle), **Squeeze**
+  (a fast compressor) and **Ember** (a soft, wide overdrive with little gain). The Add pedal
   place offers the ones not on the board (the pitch pedals first, then Squeeze, the dirt last) and puts the chosen one at the end
   of the chain.
 - Amps: **Tight**, a red high-gain head, **Reaper**, a dark green modern one, **Chime**, a copper one that rings and breaks up early,
@@ -42,7 +42,7 @@ Only these, even where a picture shows more:
   | the Reaper amp and its cab | dark green `#1f9a5e`, its covering `#0b1c14` (`style::ampFace`) |
   | the Chime, Glass and Storm amps, each with its cab | copper `#dc8c5e`, ice blue `#a6dcf0`, violet `#c07bff`, each with its own covering (`style::ampFace`) |
   | Drive | green `#4fca7f` |
-  | Growl, Chug, Transpose, Thicken, Bend, Squeeze | yellow `#e9c84a`, teal `#3fc6c4`, pink `#f07ab2`, periwinkle `#8593f7`, lime `#aad651`, cream `#e0cfa8` |
+  | Growl, Chug, Transpose, Thicken, Bend, Squeeze, Ember | yellow `#e9c84a`, teal `#3fc6c4`, pink `#f07ab2`, periwinkle `#8593f7`, lime `#aad651`, cream `#e0cfa8`, ember `#ff7f3f` |
   | Compressor | orange `#f3a14b` |
   | Delay | blue `#62a6f5` |
   | Reverb | purple `#a873f2` |
@@ -71,6 +71,7 @@ settings the output is about as loud as the input.
 | Transpose, Bend, Thicken | new, one shared `Shifter` | a tap reads a short delay line at another speed and jumps to a place where the wave looks the same (correlation, one period or a chord's common one), crossfaded; a pick pulls it straight to the present. No latency reported: on time when shifting down, 2 to 4 ms late when shifting up. 0 semitones = bit for bit the input. Bend's treadle sweeps from the guitar's own pitch to Range. Thicken mixes the octave below, low-passed at High Cut, at equal power. |
 | Squeeze | new | a fast compressor whose detector listens to what it has already turned down: threshold -20 dBFS (a little higher at firmer ratios), 4:1 to 20:1 with a soft knee, Attack 0.02 to 0.8 ms, Release 50 to 1100 ms and up to 0.3 s longer after a long squeeze. Input drives the guitar into it, Output sets the level after it (4 dB a step), Dry mixes the untouched guitar back under it. The further it is down the more second harmonic it adds. Both channels go down together. Its lights show 1 to 20 dB. |
 | Drive | new | the circuit itself, solved per sample: the gain loop with its diodes, its small cap and the Drive pot in one equation (only the mids above ~720 Hz drive the clipping, the clean signal is added back), then the exact tone stage, level. Level at noon is about unity at Drive 0. |
+| Ember | new (`dsp/SoftDrive.*`) | the circuit itself: a first amplifier that lifts the top, the Gain pot on both sides of it (more feedback here, less resistance in front of the next), a second one with 220k beside 6.8k and two pairs of diodes in its feedback, so it bends softly and goes on growing when the strings are hit harder; then its Tone network and Volume. No hump: at Gain 7 5 kHz stands 5 dB higher against 1 kHz than in the Drive, 100 Hz 1.5 dB. Clean at Gain 4 when played softly (330 Hz: harmonics 76 dB down at -40 dBFS, 30 dB at -20, 18 dB at -6). Volume 5 is about unity at the default Gain, 10 is 15 dB more, to push the amp. Before the Drive in the signal. Follows the parts' equations within 0.5 dB; its curves are antialiased, 176 kHz or more inside. |
 | Tight (amp) | new | high input (Lo = -6 dB); five triode stages in volts, their curves solved once from the tube's equations and the parts around it, with the coupling caps charged by grid current, a cathode voltage that moves, and a loss with its low-pass in front of every grid (so the gain doesn't hiss). The third stage is biased cold and cuts one half of the wave off. Bright = treble boost before the gain, Crunch = the third and fourth stage left out (looser, less gain); passive bass/mid/treble tone stack after the preamp; power amp: push-pull in a real feedback loop with the cab's impedance as its load, driven by Master; Presence and Resonance take feedback away in the highs and the lows; sag. Runs at 176 kHz or more inside, its curves antialiased. Power off: the amp is left out, the guitar goes straight on to the cab. Standby: the amp is silent (fade), the lamps dim. |
 | Reaper (amp) | new (`dsp/Reaper.*`) | tight and very saturated, equally loud however hard it is driven: a gentle clip, a filter (lows out, mids up), Drive (0 to 79 dB), a soft-kneed clip, a voicing filter that puts the weight back, a three-band leveller (splits at 69 Hz and 2.19 kHz; lifts what is quiet, holds what is loud), a last filter. Then the tone knobs, 5 = flat: Low, Mid and High are bells at 50 Hz, 666 Hz and 4.18 kHz, Presence a high shelf at 7.8 kHz, 12 dB either way; Volume is 6 dB a step (5 = as loud as Tight). Runs at 176 kHz or more inside, its clips antialiased. Power and Standby as Tight. `Amps` runs the head that is chosen; changing it crossfades (12 ms). |
 | Chime (amp) | new (`dsp/Chime.*`) | the circuit in volts, with Tight's tube stages: two channels side by side, Normal (one stage) and Brilliant (a bright cap on its volume, a second stage, then Low and High), mixed into a long-tailed splitter; Cut darkens between the splitter and four power tubes that bias themselves, with no feedback around them, so they break up early and softly and the speaker's impedance is heard in full. Low and High take the mids with them, as there. Volume comes after everything, 6 dB a step (5 = about as loud as Tight). Runs at 176 kHz or more inside. |
@@ -97,7 +98,7 @@ Growl: `grl_on` (on), `grl_amount` (0..10, 3), `grl_level` (0..10, 5). Chug: `ch
 (20..2500 Hz, 250). Transpose: `trn_on` (on), `trn_semi` (-24..24, 0). Thicken: `thk_on` (on), `thk_amount` (0..10, 5), `thk_cut`
 (20..20000 Hz, 200). Bend: `bnd_on` (on), `bnd_range` (-24..24, 12), `bnd_pos` (0..100 %, 0). Squeeze: `sqz_on` (on),
 `sqz_input` (0..10, 5), `sqz_output` (0..10, 5), `sqz_ratio` (4..20, 4), `sqz_attack` (0.02..0.8 ms, 0.2), `sqz_release` (50..1100 ms, 160),
-`sqz_dry` (0..10, 0). A pedal plays only while it stands on
+`sqz_dry` (0..10, 0). Ember: `sft_on` (on), `sft_gain` (0..10, 4), `sft_tone` (0..10, 5), `sft_volume` (0..10, 5). A pedal plays only while it stands on
 the board.
 
 Amp: `amp_model` (choice: Tight, Reaper, Chime, Glass, Storm), `amp_power` (on), `amp_standby` (off), `amp_input` (choice: High, Low), `amp_gain` (0..10, 7.2),
@@ -128,10 +129,10 @@ Reverb: `rev_on`, `rev_type` (choice Room, Hall, Plate; Hall), `rev_pre` (0..200
 (0.2..12 s, 2.4), `rev_damp` (0..10, 4.4), `rev_mix` (0..100 %, 20).
 
 In `apvts.state` besides the parameters (they belong to presets): `pedals` (the board, left to right, of `transpose`, `bend`, `thicken`, `squeeze`, `chug`,
-`growl`, `drive`; a new session has `drive`), `rack` (top to
+`growl`, `soft` (Ember), `drive`; a new session has `drive`), `rack` (top to
 bottom: `comp,delay,reverb`), and per side an `IR` child (name, sample rate, samples) when a file is loaded. In `uiState`: the
 view, the EQ's chosen band, the noise the gate has learned and its display's time. Factory presets: Heavy Rhythm (the pictures),
-and nineteen more of our own.
+and twenty-one more of our own.
 
 ## Window (window pixels; mockup units x 0.6875)
 - Header 0..44 and footer 668..700 as the shell draws them. Footer: Bypass, Tuner | "2x oversampling, 1.3 ms latency" (a menu
@@ -172,7 +173,7 @@ and nineteen more of our own.
   (`AmpArtGlass.cpp`) a window of cut glass whose corners spark, eight skirted knobs, a Bright switch and a jewel; Storm's
   (`AmpArtBrit.cpp`) a window of clouds, rain and lightning that flares with the level, six knobs with a whirl on them, two inputs and a
   round lamp. What they share is in
-  `AmpArtKit.h`. Squeeze's eight lights on the board show how far it is down.
+  `AmpArtKit.h`. Squeeze's eight lights on the board show how far it is down; Ember has its lamp in the heart of a small fire.
 - **Cab** (1C, 1D, 1E): the head on its cab in the middle (click the head to go to Amp); each mic drawn on its speaker, dragged
   over the cab's speakers to set speaker and position, with its L / R tag. The cabs (`AmpArtCab.cpp`) are all equally wide, so any two
   can stand as halves; a 2x12 has its two speakers side by side and is a little over half as tall as a 4x12. Next to a
@@ -215,7 +216,7 @@ After it, each branch owns its own files and touches the others' only through th
 
 | Branch | Files |
 |---|---|
-| `build/amp` | `dsp/Drive.*`, `dsp/Amp.*`, `dsp/Reaper.*`, `dsp/Chime.*`, `dsp/Glass.*`, `dsp/Spring.*`, `dsp/Brit.*`, `dsp/HeadKit.h`, `dsp/Amps.*`, `tests/AmpTests.cpp`, `tests/ReaperTests.cpp`, `tests/CleanAmpTests.cpp`, `tests/BritTests.cpp` |
+| `build/amp` | `dsp/Drive.*`, `dsp/SoftDrive.*`, `dsp/Amp.*`, `dsp/Reaper.*`, `dsp/Chime.*`, `dsp/Glass.*`, `dsp/Spring.*`, `dsp/Brit.*`, `dsp/HeadKit.h`, `dsp/Amps.*`, `tests/AmpTests.cpp`, `tests/ReaperTests.cpp`, `tests/CleanAmpTests.cpp`, `tests/BritTests.cpp`, `tests/EmberTests.cpp` |
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
 | `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpArtChime.cpp`, `ui/AmpArtGlass.cpp`, `ui/AmpArtBrit.cpp`, `ui/AmpArtCab.cpp`, `ui/AmpArtKit.h`, `ui/Dock.*`, `ui/DockPictures.cpp`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |

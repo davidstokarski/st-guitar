@@ -10,8 +10,8 @@ namespace stg
     level, a low tint of it while it is off.
 
     The Drive is the big one with three knobs. The others are narrower, so that more of them show at once: Growl, Chug and
-    Thicken have two knobs over a small picture of what they do, Squeeze six and a row of lights for its gain reduction, Transpose one with its semitones in figures under it, Bend a
-    treadle (drag it up to press the toe down) with its range and switch above it.
+    Thicken have two knobs over a small picture of what they do, Squeeze six and a row of lights for its gain reduction, Transpose one with its semitones in figures under it, Ember
+    three in a row over a fire of nested lines with sparks above it, Bend a treadle (drag it up to press the toe down) with its range and switch above it.
 
     Built once (art units: the enclosure's top left at 0, 0; the pictures' numbers), then only composited: the component
     moves on the board without drawing again. Its footswitch or a double-click beside its
@@ -23,7 +23,7 @@ public:
     PedalUnit (StGuitarProcessor&, PedalId);
     PedalId getPedal() const noexcept { return pedal; }
 
-    /** The enclosure (art units): 280 (the Drive), 236 (Bend), 216 (Squeeze) or 180 x 470, its front band 18 below. */
+    /** The enclosure (art units): 280 (the Drive), 236 (Bend, Ember), 216 (Squeeze) or 180 x 470, its front band 18 below. */
     static float widthOf (PedalId) noexcept;
     float getArtWidth() const noexcept { return width; }
     static constexpr float height = 470.0f, front = 18.0f, radius = 22.0f;
@@ -55,6 +55,7 @@ private:
     juce::Point<float> reductionLight (int) const noexcept;
     void build();
     HardwareControl& addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip);
+    void fire (float x, float floor);
     void footswitch (float x, float y, const juce::String& tooltip);
     std::vector<art::Feature> feats;                   // what the lines flow round
 };

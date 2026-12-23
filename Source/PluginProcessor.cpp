@@ -39,6 +39,7 @@ void StGuitarProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     b (britHigh, ids::britHigh);    b (britPresence, ids::britPresence); b (britMaster, ids::britMaster);
     b (sqzOn, ids::squeezeOn);      b (sqzInput, ids::squeezeInput);  b (sqzOutput, ids::squeezeOutput); b (sqzRatio, ids::squeezeRatio);
     b (sqzAttack, ids::squeezeAttack); b (sqzRelease, ids::squeezeRelease); b (sqzDry, ids::squeezeDry);
+    b (sftOn, ids::softOn);         b (sftGain, ids::softGain);       b (sftTone, ids::softTone);       b (sftVolume, ids::softVolume);
     for (int i = 0; i < limits::numSides; ++i)
     {
         auto& m = mics[(size_t) i];
@@ -409,6 +410,10 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
     s.squeeze.ratio = refs.sqzRatio.get();
     s.squeeze.attackMs = refs.sqzAttack.get();
     s.squeeze.releaseMs = refs.sqzRelease.get();
+    s.soft.on = refs.sftOn.getBool();
+    s.soft.gain = refs.sftGain.get();
+    s.soft.tone = refs.sftTone.get();
+    s.soft.volume = refs.sftVolume.get();
     s.chug.on = refs.chgOn.getBool();
     s.chug.amount = refs.chgAmount.get();
     s.chug.frequency = refs.chgFreq.get();

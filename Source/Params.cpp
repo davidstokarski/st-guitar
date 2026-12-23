@@ -100,13 +100,14 @@ namespace
 {
     struct PedalInfo { const char* key; const char* name; const char* purpose; int rank; };
     constexpr PedalInfo pedalInfos[] = {
-        { "drive",     "Drive",     "overdrive",                    6 },
+        { "drive",     "Drive",     "overdrive",                    7 },
         { "growl",     "Growl",     "low dirt under the guitar",    5 },
         { "chug",      "Chug",      "tightens the pick attack",     4 },
         { "transpose", "Transpose", "the whole guitar up or down",  0 },
         { "thicken",   "Thicken",   "an octave below",              2 },
         { "bend",      "Bend",      "pitch under your foot",        1 },
-        { "squeeze",   "Squeeze",   "evens out the picking",        3 } };
+        { "squeeze",   "Squeeze",   "evens out the picking",        3 },
+        { "soft",      "Ember",     "soft, open overdrive",         6 } };
     static_assert (std::size (pedalInfos) == (size_t) PedalId::count);
     const PedalInfo& infoOf (PedalId p) noexcept { return pedalInfos[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
 }
@@ -120,7 +121,7 @@ const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", 
 const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 juce::String pedalSwitch (PedalId p)
 {
-    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn, ids::squeezeOn };
+    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn, ids::squeezeOn, ids::softOn };
     return all[juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
 }
 
@@ -591,6 +592,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (tenth (ids::britHigh, "Storm High", d.high));
         g->addChild (tenth (ids::britPresence, "Storm Presence", d.presence));
         g->addChild (tenth (ids::britMaster, "Storm Master", d.master));
+        layout.add (std::move (g));
+    }
+    {
+        const SoftParams d;
+        auto g = group ("soft", "Ember");
+        g->addChild (makeBool (ids::softOn, "Ember", true));
+        g->addChild (tenth (ids::softGain, "Ember Gain", d.gain));
+        g->addChild (tenth (ids::softTone, "Ember Tone", d.tone));
+        g->addChild (tenth (ids::softVolume, "Ember Volume", d.volume));
         layout.add (std::move (g));
     }
     return layout;

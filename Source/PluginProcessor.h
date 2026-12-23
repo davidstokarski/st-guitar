@@ -75,6 +75,7 @@ private:
         Ref glassGain, glassBright, glassLow, glassMid, glassHigh, glassReverb, glassSpeed, glassDepth, glassVolume;
         Ref britInput, britGain, britLow, britMid, britHigh, britPresence, britMaster;
         Ref sqzOn, sqzInput, sqzOutput, sqzRatio, sqzAttack, sqzRelease, sqzDry;
+        Ref sftOn, sftGain, sftTone, sftVolume;
         struct Mic { Ref on, model, cab, speaker, pos, dist, level, pan, room, phase; };
         std::array<Mic, stg::limits::numSides> mics;
         Ref eqOn;

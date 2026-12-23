@@ -41,7 +41,11 @@ namespace
                 { &ids::squeezeDry, "Dry", "Dry: the guitar as it came in, mixed under the squeezed one" },
                 { &ids::squeezeAttack, "Attack", "Attack: how fast it grabs; to the left even the pick is caught, to the right the pick gets through" },
                 { &ids::squeezeRatio, "Ratio", "Ratio: how firmly it holds, 4:1 to 20:1" },
-                { &ids::squeezeRelease, "Release", "Release: how fast it lets go" } } } } };
+                { &ids::squeezeRelease, "Release", "Release: how fast it lets go" } } },
+            { "Ember", "Soft overdrive",
+              { { &ids::softGain, "Gain", "Gain: from almost clean to a warm, open breakup that follows how hard you play" },
+                { &ids::softTone, "Tone", "Tone: darker to the left, more open to the right" },
+                { &ids::softVolume, "Volume", "Volume: how loud the pedal sends it on (5 = about as loud as it came in); all the way up it pushes the amp" } } } } };
         return all[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
     }
 
@@ -85,7 +89,7 @@ namespace
                 a.line (wave (box, 1.5f), 0.85f);
                 a.line (wave (box.reduced (0.0f, 6.0f), 3.0f), 0.34f);
                 break;
-            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::squeeze: case PedalId::count: default: break;
+            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::squeeze: case PedalId::soft: case PedalId::count: default: break;
         }
     }
 
@@ -157,7 +161,7 @@ namespace
     }
 }
 
-float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend ? 236.0f : p == PedalId::squeeze ? 216.0f : 180.0f; }
+float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend || p == PedalId::soft ? 236.0f : p == PedalId::squeeze ? 216.0f : 180.0f; }
 
 juce::Point<float> PedalUnit::lampAt() const noexcept
 {
@@ -192,6 +196,67 @@ HardwareControl& PedalUnit::addKnob (const juce::String& id, float x, float y, f
     c.entryArea = { x - 32.0f, captionY - 12.0f, 64.0f, 16.0f };
     feats.push_back (art::Feature::circle ({ x, y + 4.0f }, r * 1.62f));
     return c;
+}
+
+void PedalUnit::fire (float x, float floor)
+{
+    // three tongues, each in nested lines that fade inwards; the middle one stands in front
+    auto& a = body;
+    auto tongue = [&] (float cx, float w, float h, float lean)
+    {
+        juce::Path p;
+        p.startNewSubPath (cx, floor);
+        p.cubicTo (cx - w * 0.75f, floor, cx - w * 0.62f, floor - h * 0.40f, cx - w * 0.22f + lean * 0.3f, floor - h * 0.58f);
+        p.cubicTo (cx - w * 0.02f + lean * 0.5f, floor - h * 0.70f, cx + lean * 0.4f, floor - h * 0.84f, cx + lean, floor - h);
+        p.cubicTo (cx + w * 0.16f + lean, floor - h * 0.80f, cx + w * 0.66f, floor - h * 0.58f, cx + w * 0.52f, floor - h * 0.26f);
+        p.cubicTo (cx + w * 0.44f, floor - h * 0.08f, cx + w * 0.24f, floor, cx, floor);
+        p.closeSubPath();
+        return p;
+    };
+    // (what stands in front hides what is behind it: lines have no other way to do that)
+    auto outside = [] (const juce::Path& p, auto&& hidden)
+    {
+        juce::Path shown;
+        bool drawing = false;
+        juce::PathFlatteningIterator it (p, {}, 0.05f);
+        while (it.next())
+        {
+            const int steps = juce::jmax (1, (int) std::ceil (juce::Point<float> (it.x1, it.y1).getDistanceFrom ({ it.x2, it.y2 }) / 0.5f));
+            for (int k = 0; k <= steps; ++k)
+            {
+                const float t = (float) k / (float) steps;
+                const juce::Point<float> q (it.x1 + t * (it.x2 - it.x1), it.y1 + t * (it.y2 - it.y1));
+                if (hidden (q)) { drawing = false; continue; }
+                if (drawing) shown.lineTo (q); else shown.startNewSubPath (q);
+                drawing = true;
+            }
+        }
+        return shown;
+    };
+    const auto lamp = lampAt();
+    const auto middle = tongue (x, 50.0f, 82.0f, 5.0f);
+    const auto behind = [&middle] (juce::Point<float> q) { return middle.contains (q); };
+    const auto atLamp = [lamp] (juce::Point<float> q) { return q.getDistanceFrom (lamp) < 10.5f; };
+    for (auto [dx, w, h, lean] : { std::array<float, 4> { -27.0f, 30.0f, 50.0f, -7.0f }, std::array<float, 4> { 28.0f, 28.0f, 44.0f, 8.0f }, std::array<float, 4> { 0.0f, 50.0f, 82.0f, 5.0f } })
+        for (int i = 0; i < 5; ++i)
+        {
+            const float k = 1.0f - 0.17f * (float) i;
+            const auto whole = tongue (x + dx, w * k, h * k * (1.0f - 0.03f * (float) i), lean * k);
+            const auto p = juce::exactlyEqual (dx, 0.0f) ? (i == 0 ? whole : outside (whole, atLamp)) : outside (whole, behind);
+            if (i == 0) a.halo (p, 0.45f, 4.0f, 3.0f);
+            a.line (p, i == 0 ? 0.95f : 0.62f - 0.11f * (float) i);
+        }
+    // what flies up from it, and the coals it stands on
+    for (auto [dx, dy, r] : { std::array<float, 3> { -34.0f, 66.0f, 1.3f }, std::array<float, 3> { -19.0f, 86.0f, 1.0f }, std::array<float, 3> { -48.0f, 46.0f, 1.0f },
+                              std::array<float, 3> { 24.0f, 82.0f, 1.5f }, std::array<float, 3> { 40.0f, 62.0f, 1.0f }, std::array<float, 3> { 54.0f, 40.0f, 1.2f }, std::array<float, 3> { -57.0f, 72.0f, 0.8f }, std::array<float, 3> { 58.0f, 80.0f, 0.8f } })
+    {
+        const auto spark = art::circle (x + dx, floor - dy, r);
+        a.halo (spark, 0.6f, 3.0f, 2.0f);
+        a.line (spark, 0.9f);
+    }
+    for (int i = 0; i < 3; ++i)
+        a.line (art::segment (x - 52.0f + 9.0f * (float) i, floor + 5.0f + 4.0f * (float) i, x + 52.0f - 9.0f * (float) i, floor + 5.0f + 4.0f * (float) i), 0.6f - 0.18f * (float) i);
+    feats.push_back (art::Feature::box ({ x - 60.0f, floor - 92.0f, 120.0f, 110.0f }, 40.0f));
 }
 
 void PedalUnit::footswitch (float fx, float fy, const juce::String& tooltip)
@@ -328,6 +393,11 @@ void PedalUnit::build()
             engrave (first.x - 15.0f, first.y + 2.6f, "1", 7.0f);
             engrave (last.x + 16.0f, last.y + 2.6f, "20", 7.0f);
             feats.push_back (art::Feature::box ({ first.x - 24.0f, first.y - 9.0f, last.x - first.x + 48.0f, 18.0f }, 9.0f));
+        }
+        else if (pedal == PedalId::soft)                // three in a row, a fire under them, the lamp in its heart
+        {
+            for (int i = 0; i < 3; ++i) addKnob (*knobs[(size_t) i].id, cx + 72.0f * (float) (i - 1), 82.0f, 21.5f, knobs[(size_t) i].caption, knobs[(size_t) i].tooltip);
+            fire (cx, 262.0f);
         }
         else                                            // two knobs, what the pedal does under them
         {

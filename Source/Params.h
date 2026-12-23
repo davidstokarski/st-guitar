@@ -49,6 +49,11 @@ namespace ids
     inline const juce::String squeezeAttack  = "sqz_attack";
     inline const juce::String squeezeRelease = "sqz_release";
     inline const juce::String squeezeDry     = "sqz_dry";
+    // Ember pedal: a soft overdrive with little gain
+    inline const juce::String softOn         = "sft_on";
+    inline const juce::String softGain       = "sft_gain";
+    inline const juce::String softTone       = "sft_tone";
+    inline const juce::String softVolume     = "sft_volume";
 
     // Transpose pedal: the whole guitar up or down by semitones
     inline const juce::String transposeOn        = "trn_on";
@@ -210,7 +215,7 @@ juce::StringArray getNoteValueNames();
 
 //==============================================================================
 /** The pedals there are, and the units of the rack. Their keys are what `apvts.state` stores ("drive", "comp,delay,reverb"). */
-enum class PedalId { drive, growl, chug, transpose, thicken, bend, squeeze, count };
+enum class PedalId { drive, growl, chug, transpose, thicken, bend, squeeze, soft, count };
 enum class RackId  { comp, delay, reverb, count };
 const char* pedalKey (PedalId);
 const char* pedalName (PedalId);

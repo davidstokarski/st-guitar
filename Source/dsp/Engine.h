@@ -1,6 +1,7 @@
 #pragma once
 #include "Gate.h"
 #include "Drive.h"
+#include "SoftDrive.h"
 #include "Pedals.h"
 #include "Amps.h"
 #include "Cab.h"
@@ -86,6 +87,7 @@ public:
     Growl growl;
     Chug chug;
     Squeeze squeeze;
+    SoftDrive soft;
     Transpose transpose;
     Thicken thicken;
     Bend bend;

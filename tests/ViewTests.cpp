@@ -344,13 +344,13 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
 
         // each goes to the end of the chain
-        for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::squeeze, PedalId::bend, PedalId::thicken }) board.add (id);
+        for (auto id : { PedalId::growl, PedalId::transpose, PedalId::chug, PedalId::squeeze, PedalId::soft, PedalId::bend, PedalId::thicken }) board.add (id);
         w.frames (90);
-        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,bend,thicken", "each at the end: " + toText (p.getBoard()));
+        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,soft,bend,thicken", "each at the end: " + toText (p.getBoard()));
         test::check (! board.getAddPlace().isVisible() && board.missing().empty(), "nothing left to add: no place for it");
         p.undoManager.undo();
         w.frames (60);
-        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,bend" && board.getAddPlace().isVisible(), "adding is one undo step");
+        test::check (toText (p.getBoard()) == "drive,growl,transpose,chug,squeeze,soft,bend" && board.getAddPlace().isVisible(), "adding is one undo step");
     }
 });
 
@@ -382,7 +382,7 @@ namespace
 static test::Suite doubleClicks ("views: a double-click turns a pedal or a unit on and off", []
 {
     {
-        Window w (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive")); });
+        Window w (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,soft,drive")); });
         auto& p = *w.p;
         for (int i = 0; i < (int) PedalId::count; ++i)
         {
@@ -396,7 +396,7 @@ static test::Suite doubleClicks ("views: a double-click turns a pedal or a unit 
             doubleClick (pedal, at);
             test::check ((norm (p, on) >= 0.5f) == was, juce::String (pedalName (id)) + ": and back");
         }
-        test::check (! w.pedals().isDragging() && toText (p.getBoard()) == "transpose,bend,thicken,squeeze,chug,growl,drive", "and moves nothing");
+        test::check (! w.pedals().isDragging() && toText (p.getBoard()) == "transpose,bend,thicken,squeeze,chug,growl,soft,drive", "and moves nothing");
     }
     {
         Window w (View::effects);
@@ -438,7 +438,7 @@ static test::Suite boardScrolls ("views: the board keeps its size and spacing, a
             test::check (std::abs (gap - PedalsView::gap * u) < 1.6f, what + ": the same space between the pedals (" + juce::String (gap) + ")");
         }
     };
-    for (auto id : { PedalId::growl, PedalId::squeeze, PedalId::bend, PedalId::chug, PedalId::transpose, PedalId::thicken })
+    for (auto id : { PedalId::growl, PedalId::squeeze, PedalId::soft, PedalId::bend, PedalId::chug, PedalId::transpose, PedalId::thicken })
     {
         board.add (id);
         w.frames (90);
@@ -806,7 +806,7 @@ static test::Suite frameTime ("views: a frame of the window takes under 10 ms at
     measure (View::pedals, {}, "Pedals");
     measure (View::effects, {}, "Effects");
     measure (View::effects, [] (StGuitarProcessor& p) { p.getEngine().tunerOpen.store (true); }, "Effects with the tuner open");
-    measure (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive")); }, "Pedals, all of them");
+    measure (View::pedals, [] (StGuitarProcessor& p) { p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,soft,drive")); }, "Pedals, all of them");
     measure (View::amp, {}, "Amp with the gate's panel open", true);
 });
 
@@ -826,7 +826,7 @@ namespace
     void everyPedal (StGuitarProcessor& p)
     {
         test::showView (p, View::pedals);
-        p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,drive"));
+        p.setBoard (boardFromText ("transpose,bend,thicken,squeeze,chug,growl,soft,drive"));
         test::set (p, ids::transposeSemitones, -5.0f);
     }
     test::Shot sixPedals ("3K_pedals_all", everyPedal);
@@ -849,6 +849,12 @@ namespace
     {
         auto& v = dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals));
         openPicker (e, v.getAddPlace(), v.getPicker(), 1);
+    });
+    test::Shot pickLast ("3S_pedals_add_last", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); }, [] (StGuitarEditor& e)
+    {
+        auto& v = dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals));
+        openPicker (e, v.getAddPlace(), v.getPicker(), 6);
+        v.getPicker().getScroller().setViewPosition (0, 10000);
     });
     test::Shot pickUnits ("3O_effects_add", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("")); }, [] (StGuitarEditor& e)
     {
