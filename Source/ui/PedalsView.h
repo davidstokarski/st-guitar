@@ -1,11 +1,12 @@
 #pragma once
 #include "PedalArt.h"
+#include "AddPicker.h"
 
 namespace stg
 {
 
 /** A dashed place to add something (a pedal to the board, an effect to the rack): a plus in a ring and its words. A click
-    opens the menu of what can be added. Drawn in the pictures' units. */
+    opens the pictures of what can be added (AddPicker). Drawn in the pictures' units. */
 class AddPlace : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -34,7 +35,7 @@ private:
 
 /** The pedal board (picture 1A): the board in grey lines (no glow) with a dark shadow under it, the pedals standing on it in
     a row, left to right in the order they play (`pedals` in the state), each in its colour and glowing with its level; the
-    dashed place after the last one adds a pedal (it goes where it belongs in the signal, not simply last), the hint under
+    dashed place after the last one opens pictures of the others, two in a row, to add one (it goes where it belongs in the signal, not simply last), the hint under
     the board says what to do. The more pedals, the closer they stand and the longer the board, up to all of them.
 
     Drag a pedal along the board to move it (the others make room, everything glides); right-click a pedal to take it off.
@@ -60,9 +61,11 @@ public:
     void drop();
     void cancelDrag();
     bool isDragging() const noexcept { return lifted != PedalId::count; }
-    /** The menu of a pedal (right-click) and of the dashed place. */
+    /** The menu of a pedal (right-click). */
     juce::PopupMenu menuFor (PedalId);
-    juce::PopupMenu addMenu();
+    /** What the dashed place offers: what isn't there yet, in the order it is shown. */
+    std::vector<PedalId> missing() const;
+    AddPicker& getPicker() noexcept { return picker; }
     void takeOff (PedalId);
     void add (PedalId);
 
@@ -79,6 +82,8 @@ private:
     std::array<st::Animated, (size_t) numPedals> glide, presence;
     std::array<float, (size_t) numPedals> lastLeft {};      // where a pedal was last (it fades out there when taken off)
     AddPlace addPlace;
+    AddPicker picker;
+    std::vector<AddPicker::Choice> choices();
     LiftShadow shadow;
     st::Animated placeGlide, placeWidth;
     BoardOrder order;

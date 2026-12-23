@@ -425,6 +425,21 @@ void Hardware::paint (juce::Graphics& g)
     paintLive (g);
 }
 
+juce::Image Hardware::takePicture (float scale, float pictureLevel)
+{
+    tick (1.0);                                     // its readouts and lamps as they are now (it may not have been shown yet)
+    const float was = level;
+    level = pictureLevel;
+    onAmount.snap (1.0f);
+    // thin lines stay even in a small picture: drawn at twice its size, then averaged
+    const float fine = scale < 1.0f ? 2.0f : 1.0f;
+    auto picture = createComponentSnapshot (getLocalBounds(), false, scale * fine);
+    if (fine > 1.0f) picture = picture.rescaled (juce::jmax (1, picture.getWidth() / 2), juce::jmax (1, picture.getHeight() / 2), juce::Graphics::mediumResamplingQuality);
+    level = was;
+    onAmount.snap (switchedOn() ? 1.0f : 0.0f);
+    return picture;
+}
+
 //==============================================================================
 LiftShadow::LiftShadow()
 {

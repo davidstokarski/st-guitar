@@ -70,7 +70,8 @@ void AddPlace::mouseUp (const juce::MouseEvent& e)
 
 //==============================================================================
 PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
-    : ViewBase (p, v, View::pedals), addPlace ("Add pedal", "Add a pedal to the board", false)
+    : ViewBase (p, v, View::pedals), addPlace ("Add pedal", "Add a pedal to the board", false),
+      picker ({ 2, 0.6f, 146, 231, 526, "Every pedal is on the board" })
 {
     buildBoard (boards[0], boardW);
     buildBoard (boards[1], longBoardW);
@@ -85,9 +86,10 @@ PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
         pedal->onMenu = [this, id] { st::showMenu (menuFor (id), pedals[(size_t) id].get(), {}, true); };
         addChildComponent (*pedal);
     }
-    addPlace.onClick = [this] { st::showMenu (addMenu(), &addPlace, {}, true); };
+    addPlace.onClick = [this] { picker.open (choices(), addPlace.getBounds()); };
     addAndMakeVisible (addPlace);
     addChildComponent (shadow);
+    addChildComponent (picker);
     arrange (proc.getBoard(), false);
 }
 
@@ -220,11 +222,15 @@ void PedalsView::layoutPedals()
     addPlace.place ({ placeFor (order).getStart() + placeGlide.current, pedalTop + placeDrop, juce::jmax (60.0f, placeWidth.current), placeH }, fromMockup());
 }
 
-void PedalsView::resized() { layoutPedals(); }
+void PedalsView::resized()
+{
+    picker.setBounds (getLocalBounds());
+    layoutPedals();
+}
 
 void PedalsView::shown (bool now)
 {
-    if (! now) { cancelDrag(); return; }
+    if (! now) { cancelDrag(); picker.dismiss(); return; }
     arrange (proc.getBoard(), false);
     placed = true;
 }
@@ -303,18 +309,24 @@ juce::PopupMenu PedalsView::menuFor (PedalId id)
     return m;
 }
 
-juce::PopupMenu PedalsView::addMenu()
+std::vector<PedalId> PedalsView::missing() const
 {
-    juce::PopupMenu m;
-    juce::Component::SafePointer<PedalsView> safe (this);
-    const auto now = proc.getBoard();
     // in the order they belong in the signal
+    std::vector<PedalId> ids;
+    const auto now = proc.getBoard();
     for (int rank = 0; rank < numPedals; ++rank)
         for (int i = 0; i < numPedals; ++i)
-            if (const auto id = (PedalId) i; pedalRank (id) == rank && ! now.contains (id))
-                m.addItem (juce::String (pedalName (id)) + ": " + pedalPurpose (id), [safe, id] { if (safe != nullptr) safe->add (id); });
-    if (m.getNumItems() == 0) m.addItem ("Every pedal is on the board", false, false, [] {});
-    return m;
+            if (const auto id = (PedalId) i; pedalRank (id) == rank && ! now.contains (id)) ids.push_back (id);
+    return ids;
+}
+
+std::vector<AddPicker::Choice> PedalsView::choices()
+{
+    std::vector<AddPicker::Choice> all;
+    for (const auto id : missing())
+        all.push_back ({ pedals[(size_t) id].get(), { 0.0f, -21.0f, PedalUnit::widthOf (id), PedalUnit::height + PedalUnit::front + 21.0f },
+                         pedalName (id), pedalPurpose (id), [this, id] { add (id); } });
+    return all;
 }
 
 void PedalsView::takeOff (PedalId id)
@@ -349,6 +361,11 @@ void PedalsView::tick (double dt)
             if (const auto id = now.slots[(size_t) i]; ! order.contains (id)) lastLeft[(size_t) id] = lefts (now)[(size_t) id];
         arrange (now, placed);
         moves = true;
+        if (picker.isOpen())                        // undo or a preset, behind it
+        {
+            if (now.size < numPedals) picker.setChoices (choices());
+            else picker.close();
+        }
     }
     placed = true;
     for (auto& p : presence)
@@ -368,6 +385,7 @@ void PedalsView::tick (double dt)
         if (p->isVisible()) p->tick (dt);
     shadow.tick (dt);
     addPlace.tick (dt);
+    picker.tick (dt);
 }
 
 void PedalsView::paint (juce::Graphics& g)

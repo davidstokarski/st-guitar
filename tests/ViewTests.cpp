@@ -311,16 +311,14 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         Window w (View::effects);
         auto& p = *w.p;
         auto& fx = w.effects();
-        const auto full = items (fx.addMenu());
-        test::check (full.first.isEmpty() && full.second == 1, "everything in the rack: the menu says so");
+        test::check (fx.missing().empty(), "everything in the rack: nothing to add");
         test::check (items (fx.menuFor (RackId::delay)).first.contains ("Take out of the rack"), "a unit's menu offers to take it out");
         fx.takeOut (RackId::delay);
         test::check (toText (p.getRack()) == "comp,reverb", "taken out: " + toText (p.getRack()));
         w.frames (60);
         test::check (! fx.getUnit (RackId::delay).isVisible(), "it fades away");
         test::check (std::abs ((float) fx.getAddPlace().getY() - ((float) fx.getUnit (RackId::reverb).getBottom() - 20.0f)) < 40.0f, "the place to add moves up under the last unit");
-        const auto offered = items (fx.addMenu()).first;
-        test::check (offered == juce::StringArray { "Delay" }, "the place offers what is missing: " + offered.joinIntoString (","));
+        test::check (fx.missing() == std::vector<RackId> { RackId::delay }, "the place offers what is missing");
         fx.add (RackId::delay);
         w.frames (60);
         test::check (toText (p.getRack()) == "comp,reverb,delay" && fx.getUnit (RackId::delay).isVisible() && fx.getUnit (RackId::delay).getAlpha() > 0.99f, "added at the bottom");
@@ -338,9 +336,9 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
         test::check (! board.getPedal (PedalId::drive).isVisible(), "it fades away");
         test::check ((float) board.getAddPlace().getX() < placeX0 - 50.0f, "the place to add moves into the middle");
         test::check (items (board.menuFor (PedalId::drive)).first.contains ("Take off the board"), "a pedal's menu offers to take it off");
-        const auto offered = items (board.addMenu()).first;
-        test::check (offered.size() == (int) PedalId::count && offered[0].startsWith ("Transpose") && offered[offered.size() - 1].startsWith ("Drive"),
-                     "the place offers every pedal, first in the signal first: " + offered.joinIntoString (","));
+        const auto offered = board.missing();
+        test::check (offered.size() == (size_t) PedalId::count && offered.front() == PedalId::transpose && offered.back() == PedalId::drive,
+                     "the place offers every pedal, first in the signal first");
         board.add (PedalId::drive);
         w.frames (60);
         test::check (toText (p.getBoard()) == "drive" && board.getPedal (PedalId::drive).isVisible(), "back on the board");
@@ -359,11 +357,130 @@ static test::Suite takeOffAndAdd ("views: taking off and adding pedals and units
             test::check (pedal.isVisible() && window.contains (body) && body.getX() >= right, juce::String (pedalName (pedal.getPedal())) + " stands free, inside the window");
             right = body.getRight() + 1;
         }
-        test::check (! board.getAddPlace().isVisible() && items (board.addMenu()).first.isEmpty(), "nothing left to add: no place for it");
+        test::check (! board.getAddPlace().isVisible() && board.missing().empty(), "nothing left to add: no place for it");
         p.undoManager.undo();
         w.frames (60);
         test::check (toText (p.getBoard()) == "transpose,bend,squeeze,chug,growl,drive" && board.getAddPlace().isVisible(), "adding is one undo step");
     }
+});
+
+//==============================================================================
+static test::Suite addPicker ("views: the places to add open pictures of what can be added", []
+{
+    // a window that is painted, so that the pictures are taken
+    auto paint = [] (Window& w, int frames)
+    {
+        juce::Image img (juce::Image::ARGB, 2 * StGuitarEditor::designWidth, 2 * StGuitarEditor::designHeight, true);
+        w.frames (1);
+        juce::Graphics g (img);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        w.e->paintEntireComponent (g, true);
+        w.frames (frames);
+    };
+    auto middle = [] (juce::Component& c) { return c.getLocalBounds().getCentre().toFloat(); };
+    {
+        Window w (View::pedals);
+        auto& p = *w.p;
+        auto& board = w.pedals();
+        auto& picker = board.getPicker();
+        test::check (! picker.isVisible(), "closed at first");
+        click (board.getAddPlace(), middle (board.getAddPlace()));
+        paint (w, 40);
+        test::check (picker.isOpen() && picker.isVisible() && picker.getNumChoices() == (int) PedalId::count - 1, "a click on the place shows every pedal that isn't on the board");
+        bool all = true, rows = true;
+        for (int i = 0; i < picker.getNumChoices(); ++i)
+        {
+            all = all && picker.hasPicture (i);
+            rows = rows && picker.getChoice (i).getY() == picker.getChoice (i - i % 2).getY() && (i < 2 || picker.getChoice (i).getY() > picker.getChoice (i - 2).getY());
+        }
+        test::check (all, "each as a picture");
+        test::check (rows, "two in a row");
+        const auto room = board.getLocalBounds().withTop (ViewBase::freeTop - ViewBase::top);
+        test::check (room.contains (picker.getPanelBounds()), "inside the window, clear of the bar: " + picker.getPanelBounds().toString());
+        // they scroll
+        auto& scroller = picker.getScroller();
+        test::check (scroller.getViewedComponent()->getHeight() > scroller.getHeight() + 50, "there are more than fit");
+        wheel (scroller, -2.0f);
+        paint (w, 2);
+        test::check (scroller.getViewPositionY() > 0, "the wheel scrolls them");
+        // undo or a preset behind it
+        board.add (PedalId::growl);
+        paint (w, 20);
+        test::check (picker.isOpen() && picker.getNumChoices() == (int) PedalId::count - 2, "what comes onto the board some other way goes from the pictures");
+        // a click beside the panel, then one on a picture
+        picker.mouseDown (mouse (picker, { 5.0f, 300.0f }));
+        paint (w, 40);
+        test::check (! picker.isVisible() && toText (p.getBoard()) == "growl,drive", "a click beside it closes it and adds nothing");
+        click (board.getAddPlace(), middle (board.getAddPlace()));
+        paint (w, 20);
+        test::check (scroller.getViewPositionY() == 0, "it opens at its top");
+        const auto first = board.missing().front();
+        auto& choice = picker.getChoice (0);
+        test::check (choice.getTitle() == pedalName (first), "screen readers get the name");
+        click (choice, middle (choice));
+        paint (w, 40);
+        test::check (p.getBoard().contains (first) && ! picker.isVisible(), "a click on a picture adds the pedal and closes it");
+        test::check (board.getPedal (first).isVisible() && board.getPedal (first).isOn() > (test::get (p, pedalSwitch (first)) > 0.5f ? 0.99f : -0.01f), "it stands on the board");
+        // another view
+        click (board.getAddPlace(), middle (board.getAddPlace()));
+        paint (w, 20);
+        w.e->showViewNow (View::amp);
+        w.e->showViewNow (View::pedals);
+        test::check (! picker.isOpen() && ! picker.isVisible(), "going to another view closes it");
+    }
+    {
+        Window w (View::effects);
+        auto& p = *w.p;
+        auto& fx = w.effects();
+        auto& picker = fx.getPicker();
+        click (fx.getAddPlace(), middle (fx.getAddPlace()));
+        paint (w, 20);
+        test::check (picker.isOpen() && picker.getNumChoices() == 0, "everything in the rack: it says so");
+        picker.close();
+        for (int size = 0; size < 3; ++size)
+        {
+            p.setRack (rackFromText (size == 0 ? "" : size == 1 ? "reverb" : "comp,delay"));
+            paint (w, 60);
+            click (fx.getAddPlace(), middle (fx.getAddPlace()));
+            paint (w, 40);
+            test::check (picker.getNumChoices() == 3 - size && fx.getLocalBounds().withTop (ViewBase::freeTop - ViewBase::top).contains (picker.getPanelBounds()),
+                         juce::String (3 - size) + " units, inside the window: " + picker.getPanelBounds().toString());
+            for (int i = 1; i < picker.getNumChoices(); ++i)
+                test::check (picker.getChoice (i).getY() >= picker.getChoice (i - 1).getBottom(), "one in a row");
+            picker.close();
+        }
+        click (fx.getAddPlace(), middle (fx.getAddPlace()));
+        paint (w, 20);
+        click (picker.getChoice (0), middle (picker.getChoice (0)));
+        paint (w, 40);
+        test::check (toText (p.getRack()) == "comp,delay,reverb" && ! picker.isVisible(), "a click adds the unit: " + toText (p.getRack()));
+    }
+});
+
+static test::Suite addPickerTime ("views: opening the pictures of the pedals, frame time", []
+{
+    Window w (View::pedals);
+    juce::Image img (juce::Image::ARGB, 2 * StGuitarEditor::designWidth, 2 * StGuitarEditor::designHeight, true);
+    auto frame = [&]
+    {
+        const double t0 = test::threadMs();
+        w.frames (1);
+        juce::Graphics g (img);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        w.e->paintEntireComponent (g, true);
+        return test::threadMs() - t0;
+    };
+    for (int i = 0; i < 3; ++i) frame();
+    w.pedals().getPicker().open ({}, {});
+    w.pedals().getPicker().dismiss();
+    w.pedals().getAddPlace().onClick();
+    double worst = 0.0, rest = 0.0;
+    for (int i = 0; i < 12; ++i) worst = juce::jmax (worst, frame());
+    for (int i = 0; i < 40; ++i) frame();
+    for (int i = 0; i < 12; ++i) rest = juce::jmax (rest, frame());
+    std::cout << "    worst frame while it takes its pictures: " << juce::String (worst, 1) << " ms, once open: " << juce::String (rest, 1) << " ms" << std::endl;
+    test::check (worst < 120.0, "no long stop while it opens");
+    test::check (rest < 16.0, "open, a frame stays short");
 });
 
 //==============================================================================
@@ -549,6 +666,34 @@ namespace
     test::Shot sixPedals ("3K_pedals_all", everyPedal);
     test::Shot threePedals ("3L_pedals_three", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("transpose,growl,drive")); });
     test::Shot toeDown ("3M_pedals_toe_down", [] (StGuitarProcessor& p) { everyPedal (p); test::set (p, ids::bendPosition, 100.0f); test::set (p, ids::chugOn, 0.0f); });
+    // the pictures of what can be added, the pointer on one of them
+    void openPicker (StGuitarEditor& e, AddPlace& place, AddPicker& picker, int hovered)
+    {
+        place.onClick();
+        auto* safe = &picker;
+        e.stepFrame (1.0 / 60.0);
+        e.createComponentSnapshot (e.getLocalBounds(), true, 2.0f);         // the pictures are taken for the pixels last painted
+        juce::Timer::callAfterDelay (300, [safe, hovered] { if (hovered < safe->getNumChoices()) { auto& c = safe->getChoice (hovered); c.mouseEnter (mouse (c, {})); } });
+    }
+    test::Shot pickPedals ("3N_pedals_add", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); }, [] (StGuitarEditor& e)
+    {
+        auto& v = dynamic_cast<PedalsView&> (e.getViewComponent (View::pedals));
+        openPicker (e, v.getAddPlace(), v.getPicker(), 1);
+    });
+    test::Shot pickUnits ("3O_effects_add", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("")); }, [] (StGuitarEditor& e)
+    {
+        auto& v = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        openPicker (e, v.getAddPlace(), v.getPicker(), 1);
+    });
+    test::Shot pickUnit ("3P_effects_add_last", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.setRack (rackFromText ("comp,reverb")); }, [] (StGuitarEditor& e)
+    {
+        auto& v = dynamic_cast<EffectsView&> (e.getViewComponent (View::effects));
+        openPicker (e, v.getAddPlace(), v.getPicker(), 5);
+    });
+    test::Shot pickNone ("3Q_effects_nothing_to_add", [] (StGuitarProcessor& p) { test::showView (p, View::effects); }, [] (StGuitarEditor& e)
+    {
+        dynamic_cast<EffectsView&> (e.getViewComponent (View::effects)).getAddPlace().onClick();
+    });
     test::Shot gate ("4A_gate_panel", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e)
     {
         e.driveFramesManually();

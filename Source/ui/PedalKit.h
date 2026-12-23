@@ -187,6 +187,8 @@ public:
     bool switchedOn() const;
 
     void paint (juce::Graphics&) override;
+    /** A picture of it, switched on and glowing at `level`, whatever it is doing now (`scale`: pixels per unit of its size). */
+    juce::Image takePicture (float scale, float level);
     /** What it draws over the body and its lettering (lights, readouts), local coordinates. */
     virtual void paintLive (juce::Graphics&) {}
 

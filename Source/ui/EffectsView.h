@@ -7,7 +7,7 @@ namespace stg
 
 /** The rack (picture 1G): two grey rails (lines only, no glow) with holes in line with the units' screws, the units on them
     top to bottom in the order they play (`rack` in the state), each in its colour and glowing with its level; the dashed
-    place under the last one adds a unit that is not in the rack, the hint under it says what to do.
+    place under the last one opens pictures of the units that are not in the rack, to add one, the hint under it says what to do.
 
     Drag a unit by its ears to move it (the others make room, everything glides); right-click it to take it out. */
 class EffectsView : public ViewBase
@@ -32,7 +32,9 @@ public:
     void cancelDrag();
     bool isDragging() const noexcept { return lifted != RackId::count; }
     juce::PopupMenu menuFor (RackId);
-    juce::PopupMenu addMenu();
+    /** What the dashed place offers: what isn't there yet, in the order it is shown. */
+    std::vector<RackId> missing() const;
+    AddPicker& getPicker() noexcept { return picker; }
     void takeOut (RackId);
     void add (RackId);
 
@@ -48,6 +50,8 @@ private:
     std::array<st::Animated, (size_t) numUnits> glide, presence;
     std::array<float, (size_t) numUnits> lastTop {};
     AddPlace addPlace;
+    AddPicker picker;
+    std::vector<AddPicker::Choice> choices();
     LiftShadow shadow;
     st::Animated placeGlide;
     RackOrder order;

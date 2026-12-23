@@ -9,7 +9,8 @@ namespace
 }
 
 EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
-    : ViewBase (p, v, View::effects), addPlace ("Add effect", "Add an effect to the rack", true)
+    : ViewBase (p, v, View::effects), addPlace ("Add effect", "Add an effect to the rack", true),
+      picker ({ 1, 0.74f, 530, 102, 400, "Every effect is in the rack" })
 {
     buildRails();
     for (int i = 0; i < numUnits; ++i)
@@ -24,9 +25,10 @@ EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
         addChildComponent (*unit);
         lastTop[(size_t) i] = firstTop + (float) i * pitch;
     }
-    addPlace.onClick = [this] { st::showMenu (addMenu(), &addPlace, {}, true); };
+    addPlace.onClick = [this] { picker.open (choices(), addPlace.getBounds()); };
     addAndMakeVisible (addPlace);
     addChildComponent (shadow);
+    addChildComponent (picker);
     arrange (proc.getRack(), false);
 }
 
@@ -101,11 +103,15 @@ void EffectsView::layoutUnits()
     addPlace.place ({ rackX, placeTop (order) + placeGlide.current, rackW, placeH }, fromMockup());
 }
 
-void EffectsView::resized() { layoutUnits(); }
+void EffectsView::resized()
+{
+    picker.setBounds (getLocalBounds());
+    layoutUnits();
+}
 
 void EffectsView::shown (bool now)
 {
-    if (! now) { cancelDrag(); return; }
+    if (! now) { cancelDrag(); picker.dismiss(); return; }
     arrange (proc.getRack(), false);
     placed = true;
 }
@@ -182,16 +188,21 @@ juce::PopupMenu EffectsView::menuFor (RackId id)
     return m;
 }
 
-juce::PopupMenu EffectsView::addMenu()
+std::vector<RackId> EffectsView::missing() const
 {
-    juce::PopupMenu m;
-    juce::Component::SafePointer<EffectsView> safe (this);
+    std::vector<RackId> ids;
     const auto now = proc.getRack();
     for (int i = 0; i < numUnits; ++i)
-        if (const auto id = (RackId) i; ! now.contains (id))
-            m.addItem (rackName (id), [safe, id] { if (safe != nullptr) safe->add (id); });
-    if (m.getNumItems() == 0) m.addItem ("Every effect is in the rack", false, false, [] {});
-    return m;
+        if (const auto id = (RackId) i; ! now.contains (id)) ids.push_back (id);
+    return ids;
+}
+
+std::vector<AddPicker::Choice> EffectsView::choices()
+{
+    std::vector<AddPicker::Choice> all;
+    for (const auto id : missing())
+        all.push_back ({ units[(size_t) id].get(), { 0.0f, 0.0f, RackUnit::width, RackUnit::height }, rackName (id), {}, [this, id] { add (id); } });
+    return all;
 }
 
 void EffectsView::takeOut (RackId id)
@@ -225,6 +236,7 @@ void EffectsView::tick (double dt)
             if (const auto id = now.slots[(size_t) i]; ! order.contains (id)) lastTop[(size_t) id] = tops (now)[(size_t) id];
         arrange (now, placed);
         moves = true;
+        if (picker.isOpen()) picker.setChoices (choices());     // undo or a preset, behind it
     }
     placed = true;
     for (auto& p : presence)
@@ -237,6 +249,7 @@ void EffectsView::tick (double dt)
         if (unit->isVisible()) unit->tick (dt);
     shadow.tick (dt);
     addPlace.tick (dt);
+    picker.tick (dt);
 }
 
 void EffectsView::paint (juce::Graphics& g)

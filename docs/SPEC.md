@@ -142,7 +142,9 @@ and sixteen more of our own.
   to drag (white = goes on, red = taken away, dotted = the noise it has learned), the detection light, Threshold, Strength,
   Release, the live response, the display's time (2 to 16 s) and Delta (ends when the panel closes).
 - **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
-  right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one.
+  right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one:
+  it opens pictures of the pedals that are not on the board (`AddPicker`), two in a row, scrolling, without names; the one under
+  the pointer glows, a click adds it, Esc or a click beside them closes them.
   Seven fit side by side; the board grows with them. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
   Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click. Each head has
@@ -162,7 +164,7 @@ and sixteen more of our own.
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures.
 - **Effects** (1G): the units on grey rails; drag a unit by its ears; right-click to take it off; the dashed place below adds a
-  missing one. Compressor: gain reduction needle; Delay: the time and its note in the window, Sync and Ping-pong switches;
+  missing one from pictures like the board's, one in a row. Compressor: gain reduction needle; Delay: the time and its note in the window, Sync and Ping-pong switches;
   Reverb: Room / Hall / Plate lamps to click.
 
 ## Drawing (how the line art is made)
@@ -188,7 +190,7 @@ After it, each branch owns its own files and touches the others' only through th
 | `build/cab` | `dsp/Cab.*`, `dsp/CabDesign.*`, `dsp/Room.*`, `tests/CabTests.cpp` |
 | `build/fx` | `dsp/Eq*.*`, `dsp/Rack.*` (+ its parts), `dsp/Gate.*`, `dsp/Doubler.*`, `dsp/Tuner.*`, `tests/FxTests.cpp`, `tests/EqTests.cpp` |
 | `build/amp-view` | `ui/AmpArt.*`, `ui/AmpArtReaper.cpp`, `ui/AmpArtChime.cpp`, `ui/AmpArtGlass.cpp`, `ui/AmpArtKit.h`, `ui/AmpView.*`, `ui/CabView.*`, `ui/MicPanel.*`, `tests/AmpViewTests.cpp` |
-| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
+| `build/views` | `ui/PedalsView.*`, `ui/PedalArt.*`, `ui/AddPicker.*`, `ui/EffectsView.*`, `ui/RackArt.*`, `ui/TunerView.*`, `tests/ViewTests.cpp` |
 | `build/eq-view` | `ui/EqView.*` (+ its parts, `ui/Eq*.*`), `tests/EqViewTests.cpp` |
 
 ## Verify
