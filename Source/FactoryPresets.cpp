@@ -27,19 +27,24 @@ namespace
         return { { ids::ampGain, gain }, { ids::ampLow, low }, { ids::ampMid, mid }, { ids::ampHigh, high }, { ids::ampPresence, presence },
                  { ids::ampResonance, resonance }, { ids::ampMaster, master }, { ids::ampBright, on (bright) }, { ids::ampCrunch, on (crunch) } };
     }
+    /** A head on the cab that was made for it. */
+    Values withCab (AmpModel m)
+    {
+        return { { ids::ampModel, index (m) }, { ids::cab (0), index (matchingCab (m)) }, { ids::cab (1), index (matchingCab (m)) } };
+    }
     Values reaper (float driveKnob, float low, float mid, float high, float presence, float volume)
     {
-        return { { ids::ampModel, index (AmpModel::reaper) }, { ids::reaperDrive, driveKnob }, { ids::reaperLow, low }, { ids::reaperMid, mid },
+        return withCab (AmpModel::reaper) + Values { { ids::reaperDrive, driveKnob }, { ids::reaperLow, low }, { ids::reaperMid, mid },
                  { ids::reaperHigh, high }, { ids::reaperPresence, presence }, { ids::reaperVolume, volume } };
     }
     Values chime (float normal, float brilliant, float low, float high, float cut, float volume)
     {
-        return { { ids::ampModel, index (AmpModel::chime) }, { ids::chimeNormal, normal }, { ids::chimeBrilliant, brilliant }, { ids::chimeLow, low },
+        return withCab (AmpModel::chime) + Values { { ids::chimeNormal, normal }, { ids::chimeBrilliant, brilliant }, { ids::chimeLow, low },
                  { ids::chimeHigh, high }, { ids::chimeCut, cut }, { ids::chimeVolume, volume } };
     }
     Values glass (float gain, bool bright, float low, float mid, float high, float springs, float volume, float speed = 4.0f, float depth = 0.0f)
     {
-        return { { ids::ampModel, index (AmpModel::glass) }, { ids::glassGain, gain }, { ids::glassBright, on (bright) }, { ids::glassLow, low }, { ids::glassMid, mid },
+        return withCab (AmpModel::glass) + Values { { ids::glassGain, gain }, { ids::glassBright, on (bright) }, { ids::glassLow, low }, { ids::glassMid, mid },
                  { ids::glassHigh, high }, { ids::glassReverb, springs }, { ids::glassSpeed, speed }, { ids::glassDepth, depth }, { ids::glassVolume, volume } };
     }
     Values squeeze (float input, float output, float ratio, float attack, float release, float dry)

@@ -50,12 +50,13 @@ struct CabView::MicHandle : public st::ParameterControl
         dragging = false;
         if (e.mods.isPopupMenu())
         {
-            const int now = juce::roundToInt (speaker.convertFrom0to1 (speaker.getValue()));
-            showContextMenu ([this, now] (juce::PopupMenu& m)
+            const auto cab = owner.proc.readMic (side).cab;
+            const int now = cabPlace (cab, juce::roundToInt (speaker.convertFrom0to1 (speaker.getValue())));
+            showContextMenu ([this, now, cab] (juce::PopupMenu& m)
             {
                 const char* names[] = { "Upper left speaker", "Upper right speaker", "Lower left speaker", "Lower right speaker" };
-                for (int i = 0; i < 4; ++i)
-                    m.addItem (names[i], true, i == now, [safe = juce::Component::SafePointer<MicHandle> (this), i]
+                for (int i = 0; i < limits::numSpeakers; ++i)
+                    if (cabHasSpeaker (cab, i)) m.addItem (names[i], true, i == now, [safe = juce::Component::SafePointer<MicHandle> (this), i]
                     {
                         if (safe == nullptr) return;
                         safe->speaker.beginChangeGesture();
@@ -91,10 +92,8 @@ struct CabView::MicHandle : public st::ParameterControl
         last = p;
         int s = 0;
         float pos = 0.0f, angle = 0.0f;
-        owner.art.placeFor (anchor, s, pos, angle);
-        // past the rim the mic stays on it, and the drag goes on from there
-        anchor = owner.art.geometry().speakers[(size_t) s] + (anchor - owner.art.geometry().speakers[(size_t) s])
-                 * juce::jmin (1.0f, owner.art.geometry().rim() / juce::jmax (0.001f, anchor.getDistanceFrom (owner.art.geometry().speakers[(size_t) s])));
+        owner.art.placeFor (side, anchor, s, pos, angle);
+        // (past the rim the mic stays on it while the hand goes on, to the next speaker however far that is)
         setSpeaker (s);
         setNormalisedDuringEdit (param.convertTo0to1 (pos));
         if (pos > 0.002f) owner.setMicAngle (side, angle);
@@ -151,6 +150,7 @@ struct CabView::HeadLink : public juce::Component, public juce::SettableTooltipC
 CabView::CabView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::cab)
 {
     art.setAmp (proc.readSettings().amp);
+    art.setCab (art::AmpArt::CabFace::of (proc.readMic (0).cab, proc.hasImpulseResponse (0)), art::AmpArt::CabFace::of (proc.readMic (1).cab, proc.hasImpulseResponse (1)));
     art.build ({});
     for (int side = 0; side < 2; ++side)
     {
@@ -235,9 +235,8 @@ void CabView::tick (double dt)
 
     const std::array<MicParams, 2> m { proc.readMic (0), proc.readMic (1) };
     const std::array<bool, 2> ir { proc.hasImpulseResponse (0), proc.hasImpulseResponse (1) };
-    const std::array<juce::Colour, 2> c { style::sideColour (m[0].cab, ir[0]), style::sideColour (m[1].cab, ir[1]) };
-    dirty |= art.setCab (c[0], c[1], c[0] != c[1]);
-    bool moved = false;
+    const std::array<art::AmpArt::CabFace, 2> c { art::AmpArt::CabFace::of (m[0].cab, ir[0]), art::AmpArt::CabFace::of (m[1].cab, ir[1]) };
+    bool moved = art.setCab (c[0], c[1]);                       // (another cab has its speakers elsewhere)
     for (int side = 0; side < 2; ++side)
     {
         const auto& h = *handles[(size_t) side];
@@ -246,7 +245,7 @@ void CabView::tick (double dt)
         mic.speaker = m[(size_t) side].speaker;
         mic.position = m[(size_t) side].position;
         mic.angle = micAngle (side);
-        mic.colour = c[(size_t) side];
+        mic.colour = c[(size_t) side].colour;
         mic.hot = (h.hover || h.dragging) && ! ir[(size_t) side];
         if (art.setMic (side, mic)) moved = true;
         auto& fade = micAlpha[(size_t) side];

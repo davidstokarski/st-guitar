@@ -55,7 +55,14 @@ juce::Colour ampFace (AmpModel m)
 {
     return m == AmpModel::reaper ? juce::Colour (0xff0b1c14) : m == AmpModel::chime ? juce::Colour (0xff1d1310) : m == AmpModel::glass ? juce::Colour (0xff10171c) : hardwareFace();
 }
-juce::Colour cabColour (CabModel)   { return red(); }
+juce::Colour cabColour (CabModel c)
+{
+    return c == CabModel::reaper4x12 ? reaperColour() : c == CabModel::chime2x12 ? chimeColour() : c == CabModel::glass2x12 ? glassColour() : red();
+}
+juce::Colour cabFace (CabModel c)
+{
+    return c == CabModel::reaper4x12 ? ampFace (AmpModel::reaper) : c == CabModel::chime2x12 ? ampFace (AmpModel::chime) : c == CabModel::glass2x12 ? ampFace (AmpModel::glass) : hardwareFace();
+}
 juce::Colour pedalColour (PedalId p) { return partColour (pedalPart (p)); }
 juce::Colour rackColour (RackId r)  { return r == RackId::comp ? compColour() : r == RackId::delay ? delayColour() : reverbColour(); }
 juce::Colour sideColour (CabModel c, bool ir) { return ir ? grey() : cabColour (c); }

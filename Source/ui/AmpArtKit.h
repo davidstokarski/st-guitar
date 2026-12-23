@@ -2,7 +2,7 @@
 #include "AmpArt.h"
 #include "Style.h"
 
-/** What the newer heads' drawings share: a window over a plate with the controls, and the pieces on that plate that look the
+/** What the heads' and cabs' drawings share; for the newer heads a window over a plate with the controls, and the pieces on that plate that look the
     same on all of them. */
 namespace stg::art
 {
@@ -18,6 +18,13 @@ struct HeadFront
         plate = { s.fx0, split, s.fw, s.py1 + 3.5f - split };
     }
 };
+
+/** What of a path lies above `yMax` (flattened finely). A closed outline cut open at the bottom stays one piece, so it still
+    fills as the shape's top part. */
+juce::Path cutBelow (const juce::Path&, float yMax);
+/** The top of a box seen from a little above: its front edge is the front's top edge, its back edge further up and a touch
+    narrower, a few lines across it. Returns its outline to fill. */
+juce::Path topFace (LineArt&, float x, float y, float w, float depth, float inset, float lineWidth, float yMax);
 
 inline juce::Path between (juce::Point<float> a, juce::Point<float> b) { return segment (a.x, a.y, b.x, b.y); }
 

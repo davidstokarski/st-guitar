@@ -8,10 +8,10 @@ namespace stg
 
 /** The cab and its mics (pictures 1C - 1E, `cabView` in docs/design/mockup/gtr/one13.mjs): the stack in the middle with
     each side's mic on its speaker (L / R tags), a mic panel either side (MicPanel.h) in its cab's colour. When the sides
-    differ (another cab, or an impulse response on one side) the cab is split down the middle by a wavy line, each half in
-    its side's colour (1D). A side that is off is faded and does not glow, its mic on the cab fades too (1E).
+    differ (another cab, or an impulse response on one side) the cab is split down the middle by a wavy line, each half
+    its side's cab in its colour (1D). A side that is off is faded and does not glow, its mic on the cab fades too (1E).
 
-    Drag a mic over the four speakers: it snaps to the speaker it is over (its rim lights while dragging) and the distance
+    Drag a mic over the speakers: it snaps to the speaker it is over (its rim lights while dragging) and the distance
     from the speaker's middle sets the position (cap centre .. cone edge); Shift drags finely, double-click types the
     position, Cmd- or Alt-click puts it back, the wheel moves it in or out, right-click chooses the speaker. Click the head
     to open the Amp view. */

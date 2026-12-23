@@ -1,6 +1,5 @@
-#include "AmpArt.h"
+#include "AmpArtKit.h"
 #include "MicArt.h"
-#include "Style.h"
 
 namespace stg::art
 {
@@ -12,78 +11,6 @@ namespace
 
     juce::Path rr (float x, float y, float w, float h, float r) { return roundedBox ({ x, y, w, h }, r); }
     juce::Path seg (P a, P b) { return segment (a.x, a.y, b.x, b.y); }
-
-    /** What of a path lies above `yMax` (flattened finely). A closed outline cut open at the bottom stays one piece, so it
-        still fills as the shape's top part. */
-    juce::Path cut (const juce::Path& p, float yMax)
-    {
-        if (p.getBounds().getBottom() <= yMax) return p;
-        juce::Path out;
-        std::vector<std::vector<P>> pieces;
-        bool closed = false, startInside = false, inPiece = false;
-        auto flush = [&]
-        {
-            if (closed && startInside && pieces.size() > 1 && pieces.back().back().getDistanceFrom (pieces.front().front()) < 0.01f)
-            {
-                auto& last = pieces.back();
-                last.insert (last.end(), pieces.front().begin() + 1, pieces.front().end());
-                pieces.erase (pieces.begin());
-            }
-            for (auto& q : pieces)
-            {
-                if (q.size() < 2) continue;
-                out.startNewSubPath (q[0]);
-                for (size_t i = 1; i < q.size(); ++i) out.lineTo (q[i]);
-            }
-            pieces.clear();
-        };
-        juce::PathFlatteningIterator it (p, {}, 0.08f);
-        while (it.next())
-        {
-            if (it.subPathIndex == 0) { flush(); closed = false; startInside = it.y1 <= yMax; inPiece = false; }
-            if (it.closesSubPath) closed = true;
-            const P a (it.x1, it.y1), b (it.x2, it.y2);
-            const bool ia = a.y <= yMax, ib = b.y <= yMax;
-            if (! ia && ! ib) { inPiece = false; continue; }
-            const auto at = [&] { return a + (b - a) * ((yMax - a.y) / (b.y - a.y)); };
-            const P from = ia ? a : at(), to = ib ? b : at();
-            if (! inPiece || ! ia) pieces.push_back ({ from });
-            pieces.back().push_back (to);
-            inPiece = ib;
-        }
-        flush();
-        return out;
-    }
-
-    /** The top of a box seen from a little above: its front edge is the front's top edge, its back edge further up and a touch
-        narrower, a few lines across it. Returns its outline to fill. */
-    juce::Path topFace (LineArt& a, float x, float y, float w, float depth, float ins, float lw, float yMax)
-    {
-        const float L0 = x + 1.5f, R0 = x + w - 1.5f, L1 = x + ins + 1.0f, R1 = x + w - ins - 1.0f, Y1 = y - depth;
-        auto edge = [&] (float yEnd)
-        {
-            juce::Path p;
-            p.startNewSubPath (L0, yEnd);
-            p.lineTo (L1, Y1 + 5.0f);
-            p.quadraticTo (L1 + 1.0f, Y1, L1 + 8.0f, Y1);
-            p.lineTo (R1 - 8.0f, Y1);
-            p.quadraticTo (R1 - 1.0f, Y1, R1, Y1 + 5.0f);
-            p.lineTo (R0, yEnd);
-            return p;
-        };
-        a.line (cut (edge (y + 2.0f), yMax), 0.9f, lw);
-        for (int k = 1; k <= 4; ++k)
-        {
-            const float q = (float) k / 5.0f, yq = y - depth * q, xl = x + ins * q + 5.0f + (float) k * 2.2f, xr = x + w - ins * q - 5.0f - (float) k * 2.2f;
-            juce::Path p;
-            p.startNewSubPath (xl, yq);
-            p.quadraticTo ((xl + xr) * 0.5f, yq - 1.2f, xr, yq);
-            a.line (p, 0.3f - 0.04f * (float) k, lw);
-        }
-        auto fill = edge (y + 6.0f);
-        fill.closeSubPath();
-        return fill;
-    }
 
     /** Letters engraved round the bottom of a control at radius R, standing towards its middle (centred under it). */
     void underText (LineArt& a, float x, float y, float R, const juce::String& text, juce::Colour ink)
@@ -219,14 +146,6 @@ juce::Rectangle<float> StackGeometry::cab() const
 {
     const float top = cy0 - topCab;
     return { cx0, top, cw, floor + 9.0f - top };
-}
-
-int StackGeometry::nearestSpeaker (P p) const
-{
-    int best = 0;
-    for (int i = 1; i < 4; ++i)
-        if (p.getDistanceFrom (speakers[(size_t) i]) < p.getDistanceFrom (speakers[(size_t) best])) best = i;
-    return best;
 }
 
 //==============================================================================
@@ -515,113 +434,14 @@ void AmpArt::buildFlow()
 void AmpArt::buildCab()
 {
     ++bigBuildCount;
-    cabArt.clear();
-    cabArt.setColour (cabLeft.isTransparent() ? style::red() : cabLeft);
-    const auto& s = geo;
-    const float lw = line(), y = opts.cutBelow, tC = StackGeometry::topCab;
-    auto ln = [&] (const juce::Path& p, float o) { if (p.getBounds().getY() < y) cabArt.line (cut (p, y), o, lw); };
-
-    const auto top = topFace (cabArt, s.cx0, s.cy0, s.cw, tC, tC * 0.22f, lw, y);
-    // metal corners on the top too
-    for (auto [x, sx] : { std::pair { s.cx0 + 1.0f, 1.0f }, std::pair { s.cx0 + s.cw - 1.0f, -1.0f } })
+    drawCab (cabArt, cabs[0]);
+    if (cabs[1].model == cabs[0].model)
     {
-        juce::Path p;
-        p.startNewSubPath (x, s.cy0 + 1.0f);
-        p.lineTo (x + sx * 24.0f, s.cy0 + 1.0f);
-        p.lineTo (x + sx * 26.0f, s.cy0 - tC * 0.32f);
-        p.lineTo (x + sx * 3.2f, s.cy0 - tC * 0.32f);
-        p.closeSubPath();
-        ln (p, 0.55f);
+        cabArtRight = cabArt;                                   // the same drawing in its own colour
+        cabArtRight.setColour (cabs[1].colour);
+        cabArtRight.release();
     }
-    auto outline = top;
-    outline.addPath (cut (rr (s.cx0, s.cy0, s.cw, s.ch, 10.0f), y));
-    cabArt.fill (outline, style::hardwareFace());
-    cabArt.halo (outline, 0.26f, line (5.0f), 8.0f);
-    if (s.floor + 8.0f < y)
-    {
-        juce::Path floorGlow;
-        floorGlow.addEllipse (s.cx - s.cw * 0.6f, s.floor + 8.0f - 18.0f, s.cw * 1.2f, 36.0f);
-        cabArt.halo (floorGlow, 0.22f, 36.0f, 30.0f);
-    }
-    ln (rr (s.cx0, s.cy0, s.cw, s.ch, 10.0f), 0.95f);
-    ln (rr (s.cx0 + 3.5f, s.cy0 + 3.5f, s.cw - 7.0f, s.ch - 7.0f, 7.5f), 0.3f);
-
-    const juce::Rectangle<float> grille (s.gx, s.gyc, s.gw, s.ghh);
-    {
-        ContourOptions co;
-        co.count = 6;
-        co.step = 1.4f;
-        const auto body = juce::Rectangle<float> (s.cx0 + 6.0f, s.cy0 + 6.0f, s.cw - 12.0f, s.ch - 12.0f), around = grille.expanded (3.0f);
-        for (auto& l : contours ({ s.cx0, s.cy0, s.cw, juce::jmin (s.ch, y - s.cy0 + 4.0f) }, [body] (float px, float py) { return sdRoundRect (px, py, body, 7.0f); },
-                                 [around] (float px, float py) { return sdRoundRect (px, py, around, 6.0f); }, co))
-            ln (l.path, 0.3f - 0.12f * l.level);
-    }
-    ln (rr (s.gx, s.gyc, s.gw, s.ghh, 5.0f), 0.85f);
-    ln (rr (s.gx + 3.0f, s.gyc + 3.0f, s.gw - 6.0f, s.ghh - 6.0f, 3.0f), 0.3f);
-    ln (segment (s.gx + 5.0f, s.gyc + s.ghh - 3.0f, s.gx + s.gw - 5.0f, s.gyc + s.ghh - 3.0f), 0.25f);
-    // the corners: metal caps with a screw
-    auto corner = [&] (float x, float yy, float sx, float sy)
-    {
-        constexpr float k = 34.0f;
-        juce::Path p;
-        p.startNewSubPath (x, yy + sy * k);
-        p.lineTo (x, yy + sy * 9.0f);
-        p.quadraticTo (x, yy, x + sx * 9.0f, yy);
-        p.lineTo (x + sx * k, yy);
-        p.quadraticTo (x + sx * (k - 2.0f), yy + sy * 12.0f, x + sx * (k - 11.0f), yy + sy * 13.0f);
-        p.lineTo (x + sx * 18.0f, yy + sy * 13.0f);
-        p.quadraticTo (x + sx * 13.0f, yy + sy * 13.0f, x + sx * 13.0f, yy + sy * 18.0f);
-        p.lineTo (x + sx * 13.0f, yy + sy * (k - 11.0f));
-        p.quadraticTo (x + sx * 12.0f, yy + sy * (k - 2.0f), x, yy + sy * k);
-        ln (p, 0.8f);
-        ln (circle (x + sx * 7.5f, yy + sy * 7.5f, 2.0f), 0.7f);
-    };
-    corner (s.cx0, s.cy0, 1.0f, 1.0f);
-    corner (s.cx0 + s.cw, s.cy0, -1.0f, 1.0f);
-    corner (s.cx0, s.cy0 + s.ch, 1.0f, -1.0f);
-    corner (s.cx0 + s.cw, s.cy0 + s.ch, -1.0f, -1.0f);
-    for (float x : { s.cx0 + s.cw * 0.08f, s.cx0 + s.cw * 0.84f }) ln (rr (x, s.cy0 + s.ch, s.cw * 0.08f, 9.0f, 3.0f), 0.6f);
-
-    // the grille's lines flow round the speakers
-    const float SR = s.speakerRadius;
-    {
-        ContourOptions co;
-        co.count = 9;
-        co.step = 2.0f;
-        const auto inner = grille.reduced (4.0f);
-        const auto sp = s.speakers;
-        for (auto& l : contours ({ s.gx, s.gyc, s.gw, juce::jmin (s.ghh, y - s.gyc + 4.0f) }, [inner] (float px, float py) { return sdRoundRect (px, py, inner, 40.0f); },
-                                 [sp, SR] (float px, float py)
-                                 {
-                                     double e = 0.0;
-                                     for (auto& c : sp) e += std::exp (-(double) sdCircle (px, py, c, SR + 6.0f) / 20.0);
-                                     return (float) (-20.0 * std::log (e));
-                                 }, co))
-            ln (l.path, 0.3f - 0.12f * l.level);
-    }
-    for (auto c : s.speakers)
-    {
-        if (c.y - SR - 6.0f > y) continue;
-        ln (circle (c.x, c.y, SR + 6.0f), 0.85f);
-        ln (circle (c.x, c.y, SR), 0.55f);
-        ln (circle (c.x, c.y, SR - 5.0f), 0.3f);
-        for (int i = 1; i <= 9; ++i) ln (circle (c.x, c.y, (SR - 5.0f) * (1.0f - (float) i * 0.075f)), 0.24f - 0.015f * (float) i);
-        ln (circle (c.x, c.y, SR * 0.26f), 0.45f);
-        ln (circle (c.x, c.y, SR * 0.21f), 0.2f);
-        for (float an : { 45.0f, 135.0f, 225.0f, 315.0f })
-        {
-            const auto q = polar (c.x, c.y, SR + 6.0f, an);
-            if (q.y > y) continue;
-            cabArt.top (circle (q.x, q.y, 3.4f), style::hardwareFace());
-            cabArt.topStroke (circle (q.x, q.y, 3.4f), style::rest (cabArt.getColour()).withAlpha (0.8f), line (0.9f));
-            cabArt.top (circle (q.x, q.y, 1.0f), style::rest (cabArt.getColour()).withAlpha (0.7f));
-        }
-    }
-
-    // the halves (same drawing, the right one in its own colour), the wavy line between them
-    cabArtRight = cabArt;
-    cabArtRight.setColour (cabRight.isTransparent() ? style::red() : cabRight);
-    cabArtRight.release();
+    else drawCab (cabArtRight, cabs[1]);
     squiggle.clear();
     const auto w = wavyLine();
     squiggle.topStroke (w, style::hardwareFace(), 7.0f);
@@ -675,7 +495,7 @@ void AmpArt::buildCable()
         c2 = next;
         at = to;
     }
-    const auto shown = cut (p, opts.cutBelow);
+    const auto shown = cutBelow (p, opts.cutBelow);
     cable.topStroke (shown, style::lines().withAlpha (0.7f), line (5.0f));
     cable.topStroke (shown, style::hardwareFace(), line (3.2f));
 }
@@ -793,15 +613,37 @@ bool AmpArt::setAmp (const AmpParams& a)
     return changed;
 }
 
-bool AmpArt::setCab (juce::Colour left, juce::Colour right, bool s)
+bool AmpArt::setCab (CabFace left, CabFace right)
 {
-    if (left == cabLeft && right == cabRight && s == split) return false;
-    cabLeft = left;
-    cabRight = right;
-    split = s;
-    if (cabArt.getColour() != left) cabArt.setColour (left);
-    if (cabArtRight.getColour() != right) cabArtRight.setColour (right);
+    const std::array<CabFace, 2> now { left, right };
+    if (now == cabs) return false;
+    const bool redraw = left.model != cabs[0].model || right.model != cabs[1].model, wasSplit = split;
+    cabs = now;
+    split = ! (left == right);
+    if (! cabBuilt) return true;                                // build() draws it
+    if (redraw)
+    {
+        buildCab();
+        for (auto* a : { &cabArt, &cabArtRight, &squiggle }) a->setTransform (toView);
+        applyMasks();
+    }
+    else
+    {
+        cabArt.setColour (left.colour);
+        cabArtRight.setColour (right.colour);
+    }
+    // the mics stand at the speakers there are now
+    if (opts.mics && (redraw || split != wasSplit)) for (int side = 0; side < 2; ++side) buildMic (side);
     return true;
+}
+
+/** Where a side's mic stands: at a speaker its cab has, and while the cab is split on its own half. */
+int AmpArt::standsAt (int side, int speaker) const noexcept
+{
+    const auto cab = cabs[(size_t) side].model;
+    const int place = cabPlace (cab, speaker);
+    if (! split || place % 2 == side) return place;
+    return cabHasSpeaker (cab, place ^ 1) ? place ^ 1 : cabPlace (cab, side);
 }
 
 bool AmpArt::setMic (int side, const Mic& m)
@@ -856,7 +698,7 @@ void AmpArt::buildMic (int side)
 P AmpArt::micAnchor (int side) const
 {
     const auto& m = mics[(size_t) side].state;
-    const auto c = geo.speakers[(size_t) juce::jlimit (0, 3, m.speaker)];
+    const auto c = geo.speakers[(size_t) standsAt (side, m.speaker)];
     return polar (c.x, c.y, juce::jlimit (0.0f, 1.0f, m.position) * geo.rim(), m.angle);
 }
 
@@ -879,12 +721,14 @@ juce::Path AmpArt::micHitArea (int side) const
     return p;
 }
 
-void AmpArt::placeFor (P anchor, int& speaker, float& position, float& angle) const
+void AmpArt::placeFor (int side, P anchor, int& speaker, float& position, float& angle) const
 {
-    speaker = geo.nearestSpeaker (anchor);
+    speaker = standsAt (side, side);
+    for (int i = 0; i < limits::numSpeakers; ++i)
+        if (standsAt (side, i) == i && anchor.getDistanceFrom (geo.speakers[(size_t) i]) < anchor.getDistanceFrom (geo.speakers[(size_t) speaker])) speaker = i;
     const auto d = anchor - geo.speakers[(size_t) speaker];
     position = juce::jlimit (0.0f, 1.0f, d.getDistanceFromOrigin() / geo.rim());
-    angle = d.getDistanceFromOrigin() < 0.01f ? mics[0].state.angle : juce::radiansToDegrees (std::atan2 (d.x, -d.y));
+    angle = d.getDistanceFromOrigin() < 0.01f ? mics[(size_t) side].state.angle : juce::radiansToDegrees (std::atan2 (d.x, -d.y));
 }
 
 juce::Path AmpArt::headOutline() const

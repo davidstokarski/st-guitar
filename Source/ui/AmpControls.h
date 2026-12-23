@@ -29,6 +29,8 @@ public:
     juce::String valueText() const { return param.getText (param.getValue(), 64); }
 
     std::function<void()> onChange, onMenu;
+    /** select: after a click has chosen its value; what is set here belongs to the same undo step. */
+    std::function<void()> onChosen;
     /** Hovering and dragging, for the view's feedback. */
     std::function<void (bool)> onHover;
     float selectValue = 0.0f;

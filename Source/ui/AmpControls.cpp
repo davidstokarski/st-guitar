@@ -53,7 +53,7 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
 {
     dragging = false;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
-    if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
+    if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); if (onChosen) onChosen(); return; }
     switch (kind)
     {
         case Kind::knob:
@@ -68,6 +68,7 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
             break;
         case Kind::select:
             setNormalisedAsGesture (param.convertTo0to1 (selectValue));
+            if (onChosen) onChosen();
             break;
         case Kind::menu:
             if (onMenu) onMenu();

@@ -148,7 +148,7 @@ namespace ids
 namespace limits
 {
     constexpr int numSides = 2;                 // mic sides: 0 = left, 1 = right
-    constexpr int numSpeakers = 4;              // of a 4x12: 0 = upper left, 1 = upper right, 2 = lower left, 3 = lower right
+    constexpr int numSpeakers = 4;              // the places on a cab: 0 = upper left, 1 = upper right, 2 = lower left, 3 = lower right
     constexpr int numBands = 8;
     constexpr int maxPedals = 8, maxRackUnits = 8;
     constexpr float roomOffDb = -60.0f;         // a room send at its minimum is off
@@ -158,7 +158,7 @@ namespace limits
 
 // The order of each choice is permanent (it is what a session stores).
 enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, count };
-enum class CabModel   { modern4x12, count };
+enum class CabModel   { modern4x12, reaper4x12, chime2x12, glass2x12, count };
 enum class AmpModel   { tight, reaper, chime, glass, count };
 enum class AmpInput   { high, low };
 enum class ReverbType { room, hall, plate };
@@ -177,8 +177,14 @@ const char* micName (MicModel);
 juce::StringArray micNames();
 const char* cabName (CabModel);
 juce::StringArray cabNames();
+/** Which of the four places on the front (0 .. 3) a mic set to `speaker` stands at. A 4x12 has a speaker at each; a 2x12 has
+    two, on a diagonal, and a mic set to one of the empty places stands at the speaker in the same column. */
+int cabPlace (CabModel, int speaker) noexcept;
+inline bool cabHasSpeaker (CabModel c, int place) noexcept { return cabPlace (c, place) == place; }
 const char* ampName (AmpModel);
 juce::StringArray ampNames();
+/** The cab that was made for a head. */
+CabModel matchingCab (AmpModel) noexcept;
 /** Where a mic points, 0 = cap centre .. 1 = cone edge: "Cap centre", "Cap edge", "Cone", "Cone edge". */
 juce::String positionName (float position);
 

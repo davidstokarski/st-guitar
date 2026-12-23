@@ -37,9 +37,9 @@ public:
     /** The response in dB at a frequency for displays and tests: the direct sound with its early
         reflections and the loudness scaling. Any thread, no allocation. */
     static float magnitudeDb (const CabDesignInput&, float hz) noexcept;
-    /** How a head and the cab meet (dB, part of the design): a head drives a speaker in its own way, and each is balanced with
-        this cab and the EQ's defaults as one sound. The mics, the loudness scaling and files know nothing of it. */
-    static float headDb (AmpModel, float hz) noexcept;
+    /** How a head and a cab meet (dB, part of the design): a head drives a speaker in its own way, and each pair is balanced
+        with the EQ's defaults as one sound (its own cab brings most of what a head needs, so little is left to do there). The mics, the loudness scaling and files know nothing of it. */
+    static float headDb (AmpModel, CabModel, float hz) noexcept;
     /** When the direct sound of every design and every aligned file starts: as if all mics were 10 cm from the speaker. */
     static constexpr float leadSeconds = 0.0003f;
     /** The impulse response at a sample rate, at most maxLength samples. Allocates. */
@@ -79,14 +79,18 @@ public:
 
 private:
     void minimumPhase();
+    void makeReferences();
     using Cpx = std::complex<float>;
     double fs = 48000.0, refRate = 192000.0;
     int length = 0, size = 0, bins = 0, refSize = 0, refBins = 0;
     std::unique_ptr<juce::dsp::FFT> fft, refFft;
-    std::vector<float> work, fadeOut, curve, gridHz, binPart, logMag, phase, reference, shared, wanted;
+    std::vector<float> work, fadeOut, curve, gridHz, binPart, logMag, phase, shared, wanted;
+    /** What stands for a cab: the curve all mics in front of it are measured against, and its phase against the first cab's. */
+    struct Reference { std::vector<float> curve, phase; };
+    std::array<Reference, (size_t) CabModel::count> references;
     std::vector<int> binAt;
     std::vector<double> refAt;
-    std::vector<Cpx> spectrum;
+    std::vector<Cpx> spectrum, lows, lowsWanted;
 };
 
 } // namespace stg

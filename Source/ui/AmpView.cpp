@@ -107,6 +107,7 @@ AmpView::AmpView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::am
     o.mics = false;
     shownAmp = proc.readSettings().amp;
     art.setAmp (shownAmp);
+    art.setCab (AmpArt::CabFace::of (proc.readMic (0).cab, proc.hasImpulseResponse (0)), AmpArt::CabFace::of (proc.readMic (1).cab, proc.hasImpulseResponse (1)));
     art.build (o);
     shownOnce = true;
     lamp.snap (shownAmp.power && ! shownAmp.standby ? 1.0f : 0.0f);
@@ -195,8 +196,9 @@ void AmpView::buildRow()
             a->voice = voiceOf (a->model);
             amps.push_back (std::move (a));
             ampSpots.push_back (std::make_unique<HotSpot> (proc.param (ids::ampModel), &proc.undoManager, HotSpot::Kind::select,
-                                                           amps.back()->name + " (" + amps.back()->voice + "): click to load this amp"));
+                                                           amps.back()->name + " (" + amps.back()->voice + "): click to load this amp and its cab"));
             ampSpots.back()->selectValue = (float) i;
+            ampSpots.back()->onChosen = [this] { bringCab(); };
             ampSpots.back()->setMouseCursor (juce::MouseCursor::PointingHandCursor);
             addAndMakeVisible (*ampSpots.back());
         }
@@ -295,6 +297,22 @@ void AmpView::buildRow()
     }
 }
 
+/** Another head brings its own cab along, on each side that has the cab of the head before it. A cab chosen by hand stays.
+    One undo step with the head. */
+void AmpView::bringCab()
+{
+    const auto from = shownAmp.model, to = proc.readSettings().amp.model;
+    if (from == to) return;
+    for (int side = 0; side < limits::numSides; ++side)
+    {
+        if (proc.readMic (side).cab != matchingCab (from)) continue;
+        auto& p = proc.param (ids::cab (side));
+        p.beginChangeGesture();
+        p.setValueNotifyingHost (p.convertTo0to1 ((float) (int) matchingCab (to)));
+        p.endChangeGesture();
+    }
+}
+
 void AmpView::placeRow()
 {
     const auto t = fromMockup();
@@ -382,10 +400,9 @@ void AmpView::tick (double dt)
         repaint();
     }
 
-    // the cab under the head: each side's colour (only the top shows)
+    // the cab under the head (only its top shows)
     const auto ml = proc.readMic (0), mr = proc.readMic (1);
-    const auto cl = style::sideColour (ml.cab, proc.hasImpulseResponse (0)), cr = style::sideColour (mr.cab, proc.hasImpulseResponse (1));
-    if (art.setCab (cl, cr, cl != cr)) repaint();
+    if (art.setCab (AmpArt::CabFace::of (ml.cab, proc.hasImpulseResponse (0)), AmpArt::CabFace::of (mr.cab, proc.hasImpulseResponse (1)))) repaint();
 }
 
 void AmpView::paint (juce::Graphics& g)

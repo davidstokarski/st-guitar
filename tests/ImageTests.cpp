@@ -152,6 +152,10 @@ static test::Suite presetImage ("image: the default and every factory preset", [
 
 static test::Suite gridImage ("image: any two mics", []
 {
+    for (int which = 0; which < (int) CabModel::count; ++which)
+    {
+    const auto cab = (CabModel) which;
+    const bool first = which == 0;
     struct One { CabDesignInput in; std::vector<std::complex<float>> h; };
     std::vector<One> all;
     constexpr int order = 13, size = 1 << order;
@@ -159,19 +163,21 @@ static test::Suite gridImage ("image: any two mics", []
     CabDesigner designer;
     designer.prepare (fs, (int) (CabDesign::responseSeconds * fs));
     std::vector<float> w ((size_t) size * 2);
+    std::vector<CabDesignInput> wanted;                         // the first cab in full, the others at fewer places
     for (int m = 0; m < (int) MicModel::count; ++m)
-        for (float cm : { 0.0f, 2.0f, 8.0f, 15.0f, 30.0f })
-            for (float pos : { 0.0f, 0.3f, 0.7f, 1.0f })
-                for (int sp : { 0, 3 })
-                {
-                    One o { { CabModel::modern4x12, sp, (MicModel) m, pos, cm }, {} };
+        for (float cm : first ? std::vector<float> { 0.0f, 2.0f, 8.0f, 15.0f, 30.0f } : std::vector<float> { 0.0f, 2.0f, 15.0f, 30.0f })
+            for (float pos : first ? std::vector<float> { 0.0f, 0.3f, 0.7f, 1.0f } : std::vector<float> { 0.0f, 0.48f, 1.0f })
+                for (int sp : { 0, 3 }) wanted.push_back ({ cab, sp, (MicModel) m, pos, cm });
+    for (auto& in : wanted)
+    {
+                    One o { in, {} };
                     std::fill (w.begin(), w.end(), 0.0f);
                     designer.design (o.in, w.data());
                     fft.performRealOnlyForwardTransform (w.data(), true);
                     for (int k = 0; k < size / 2; ++k) o.h.push_back ({ w[(size_t) (2 * k)], w[(size_t) (2 * k + 1)] });
                     all.push_back (std::move (o));
-                }
-    auto name = [] (const CabDesignInput& i) { return juce::String (micName (i.mic)) + " sp" + juce::String (i.speaker) + " pos " + juce::String (i.position, 1) + " " + juce::String (i.distanceCm, 0) + " cm"; };
+    }
+    auto name = [] (const CabDesignInput& i) { return juce::String (cabName (i.cab)) + " " + micName (i.mic) + " sp" + juce::String (i.speaker) + " pos " + juce::String (i.position, 1) + " " + juce::String (i.distanceCm, 0) + " cm"; };
     constexpr int bands = 22;
     std::array<std::vector<float>, bands> corr;
     std::array<std::pair<float, juce::String>, bands> worst;
@@ -198,19 +204,36 @@ static test::Suite gridImage ("image: any two mics", []
     std::vector<float> err;
     std::array<float, 4> top; top.fill (-200.0f);
     std::pair<float, juce::String> most { 0.0f, {} };
+    float hiss = -200.0f;
     for (auto& o : all)
+    {
+        std::array<float, bands + 4> got {}, want {};
         for (int b = 0; b < bands + 4; ++b)
         {
             const double f = Thirds::hz (b);
-            double got = 0.0, want = 0.0;
-            for (int k = (int) std::ceil (f * 0.891 * size / fs); k <= (int) (f * 1.122 * size / fs); ++k) { got += std::norm (o.h[(size_t) k]); want += std::pow (10.0, 0.1 * CabDesign::magnitudeDb (o.in, (float) (k * fs / size))); }
-            const float e = db10 (got / want);
-            if (b >= bands) { top[(size_t) (b - bands)] = juce::jmax (top[(size_t) (b - bands)], db10 (got / size) ); continue; }
-            err.push_back (std::abs (e));
-            if (std::abs (e) > std::abs (most.first)) most = { e, name (o.in) + " " + juce::String (f, 0) + " Hz" };
+            double g = 0.0, w2 = 0.0;
+            for (int k = (int) std::ceil (f * 0.891 * size / fs); k <= (int) (f * 1.122 * size / fs); ++k) { g += std::norm (o.h[(size_t) k]); w2 += std::pow (10.0, 0.1 * CabDesign::magnitudeDb (o.in, (float) (k * fs / size))); }
+            got[(size_t) b] = db10 (g);
+            want[(size_t) b] = db10 (w2);
         }
+        const float loudest = *std::max_element (want.begin(), want.end());
+        for (size_t b = 0; b < got.size(); ++b)
+        {
+            const float e = got[b] - want[b];
+            if (b >= (size_t) bands)
+            {
+                top[b - (size_t) bands] = juce::jmax (top[b - (size_t) bands], got[b] - db10 (size));
+                hiss = juce::jmax (hiss, got[b] - juce::jmax (want[b], loudest - 45.0f));
+                continue;
+            }
+            // the later cabs have next to nothing in their lowest octave: there only what can be heard beside the rest counts
+            if (! first && want[b] < loudest - 20.0f && got[b] < loudest - 20.0f) continue;
+            err.push_back (std::abs (e));
+            if (std::abs (e) > std::abs (most.first)) most = { e, name (o.in) + " " + juce::String (Thirds::hz ((int) b), 0) + " Hz" };
+        }
+    }
     std::sort (err.begin(), err.end());
-    std::cout << "    10k 12.7k 16k 20k most: " << top[0] << " " << top[1] << " " << top[2] << " " << top[3] << std::endl;
+    std::cout << "    " << cabName (cab) << std::endl << "    10k 12.7k 16k 20k most: " << top[0] << " " << top[1] << " " << top[2] << " " << top[3] << ", over its curve by " << hiss << std::endl;
     std::cout << "    off its curve: median " << err[err.size() / 2] << ", 90 % " << err[err.size() * 9 / 10] << ", 99 % " << err[err.size() * 99 / 100] << ", most " << most.first << " " << most.second << std::endl;
     float least = 1.0f, usual = 1.0f;
     juce::String who;
@@ -226,8 +249,72 @@ static test::Suite gridImage ("image: any two mics", []
     }
     std::cout << "    " << (int) corr[0].size() << " pairs: usually " << usual << " or more in every band, the least " << least << " (" << who << ")" << std::endl;
     test::check (usual > 0.93f && least > 0.25f, "any two mics agree in every band");
-    test::check (err[err.size() * 99 / 100] < 2.0f, "lining them up leaves each its tone: 99 % within " + juce::String (err[err.size() * 99 / 100], 2) + " dB");
-    test::check (top[0] < -30.0f && top[2] < -45.0f, "and adds no hiss above the cab: " + juce::String (top[0], 1) + " dB at 10 kHz, " + juce::String (top[2], 1) + " dB at 16 kHz");
+    test::check (err[err.size() * 99 / 100] < (first ? 2.0f : 4.0f), "lining them up leaves each its tone: 99 % within " + juce::String (err[err.size() * 99 / 100], 2) + " dB");
+    test::check (hiss < 1.0f && (! first || (top[0] < -30.0f && top[2] < -45.0f)), "and adds no hiss above the cab: " + juce::String (top[0], 1) + " dB at 10 kHz, " + juce::String (top[2], 1) + " dB at 16 kHz");
+    }
+});
+
+static test::Suite mixedImage ("image: two mics on two different cabs", []
+{
+    // here a side can be far softer than the other in the lows (an open cab beside a closed one), and what is far softer can't
+    // take anything away: what counts is what their sum loses against two that agree
+    constexpr int order = 13, size = 1 << order, bands = 22;
+    juce::dsp::FFT fft (order);
+    CabDesigner designer;
+    designer.prepare (fs, (int) (CabDesign::responseSeconds * fs));
+    std::vector<float> w ((size_t) size * 2);
+    struct One { CabDesignInput in; std::vector<std::complex<float>> h; };
+    std::vector<One> all;
+    for (int c = 0; c < (int) CabModel::count; ++c)
+        for (int m = 0; m < (int) MicModel::count; ++m)
+            for (float cm : { 0.0f, 2.0f, 15.0f, 30.0f })
+                for (float pos : { 0.0f, 0.48f, 1.0f })
+                {
+                    One o { { (CabModel) c, 0, (MicModel) m, pos, cm }, {} };
+                    std::fill (w.begin(), w.end(), 0.0f);
+                    designer.design (o.in, w.data());
+                    fft.performRealOnlyForwardTransform (w.data(), true);
+                    for (int k = 0; k < size / 2; ++k) o.h.push_back ({ w[(size_t) (2 * k)], w[(size_t) (2 * k + 1)] });
+                    all.push_back (std::move (o));
+                }
+    auto name = [] (const CabDesignInput& i) { return juce::String (cabName (i.cab)) + " " + micName (i.mic) + " pos " + juce::String (i.position, 1) + " " + juce::String (i.distanceCm, 0) + " cm"; };
+    std::array<std::vector<float>, bands> loss;
+    std::array<std::pair<float, juce::String>, bands> worst;
+    worst.fill ({ 1.0f, {} });
+    for (size_t a = 0; a < all.size(); ++a)
+        for (size_t b = a + 1; b < all.size(); ++b)
+        {
+            if (all[a].in.cab == all[b].in.cab) continue;
+            std::array<Image, bands> at {};
+            for (int k = 8; k < size / 2; ++k)
+            {
+                const int band = (int) std::lround (3.0 * std::log2 (k * fs / size / 62.5));
+                if (band < 0 || band >= bands) continue;
+                const auto x = all[a].h[(size_t) k], y = all[b].h[(size_t) k];
+                at[(size_t) band] += Image { std::norm (x), std::norm (y), (x * std::conj (y)).real() };
+            }
+            for (size_t i = 0; i < bands; ++i)
+            {
+                const auto& v = at[i];
+                const float l = db10 ((v.ll + v.rr + 2.0 * v.lr) / (v.ll + v.rr + 2.0 * std::sqrt (v.ll * v.rr)));
+                loss[i].push_back (l);
+                if (l < worst[i].first) worst[i] = { l, name (all[a].in) + " / " + name (all[b].in) };
+            }
+        }
+    float usual = 0.0f, rare = 0.0f, most = 0.0f;
+    for (int i = 0; i < bands; ++i)
+    {
+        auto& l = loss[(size_t) i];
+        std::sort (l.begin(), l.end());
+        if (wordy())
+            std::cout << "    " << juce::String (Thirds::hz (i), 0).paddedLeft (' ', 5) << " Hz: median " << juce::String (l[l.size() / 2], 2) << ", 1 % " << juce::String (l[l.size() / 100], 2) << ", worst "
+                      << juce::String (worst[(size_t) i].first, 2) << " dB  " << worst[(size_t) i].second << std::endl;
+        usual = juce::jmin (usual, l[l.size() / 2]);
+        rare = juce::jmin (rare, l[l.size() / 100]);
+        most = juce::jmin (most, worst[(size_t) i].first);
+    }
+    std::cout << "    " << (int) loss[0].size() << " pairs: their sum usually loses " << juce::String (usual, 2) << " dB at most in any band, 1 in 100 " << juce::String (rare, 2) << ", the worst " << juce::String (most, 2) << std::endl;
+    test::check (usual > -0.5f && rare > -2.5f && most > -4.0f, "two mics on two cabs add up in every band");
 });
 
 namespace

@@ -97,6 +97,7 @@ namespace
     {
         test::showView (p, View::amp);
         test::set (p, ids::ampModel, 1.0f);
+        for (int side : { 0, 1 }) test::set (p, ids::cab (side), 1.0f);
         test::set (p, ids::ampStandby, 1.0f);
         test::set (p, ids::reaperDrive, 10.0f);
         test::set (p, ids::reaperVolume, 0.0f);
@@ -338,6 +339,95 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     test::check (std::abs (amp.getRowOffset()) < 0.001f, "nothing to scroll while they all fit");
 });
 
+static test::Suite matching ("amp view: picking an amp brings its cab", []
+{
+    Window w (View::amp);
+    auto& p = *w.p;
+    auto cab = [&p] (int side) { return p.readMic (side).cab; };
+    auto pick = [&w] (AmpModel m, juce::ModifierKeys mods = {})
+    {
+        w.p->undoManager.beginNewTransaction();
+        auto& s = w.amp().getAmpSpot (m);
+        click (s, s.getLocalBounds().getCentre().toFloat(), mods);
+        w.frames (2);
+        (void) w.p->apvts.copyState();                              // what the parameters did reaches the undo history
+    };
+    for (auto m : { AmpModel::reaper, AmpModel::chime, AmpModel::glass, AmpModel::tight, AmpModel::chime })
+    {
+        pick (m);
+        test::check (p.readSettings().amp.model == m && cab (0) == matchingCab (m) && cab (1) == matchingCab (m), juce::String (ampName (m)) + " comes with the " + cabName (matchingCab (m)));
+        test::check (! w.amp().getArt().isSplit(), "one cab under it");
+    }
+    p.undoManager.undo();
+    w.frames (2);
+    test::check (p.readSettings().amp.model == AmpModel::tight && cab (0) == CabModel::modern4x12 && cab (1) == CabModel::modern4x12, "the amp and its cab are one undo step");
+    p.undoManager.redo();
+    w.frames (2);
+    test::check (p.readSettings().amp.model == AmpModel::chime && cab (0) == CabModel::chime2x12 && cab (1) == CabModel::chime2x12, "and one to do again");
+
+    // a cab chosen by hand stays, on its side
+    test::set (p, ids::cab (1), (float) (int) CabModel::reaper4x12);
+    w.frames (2);
+    test::check (w.amp().getArt().isSplit(), "two cabs: split");
+    pick (AmpModel::glass);
+    test::check (cab (0) == CabModel::glass2x12 && cab (1) == CabModel::reaper4x12, "a cab chosen by hand stays, the other side's comes along");
+    pick (AmpModel::glass);
+    test::check (cab (0) == CabModel::glass2x12 && cab (1) == CabModel::reaper4x12, "the amp that is there again: nothing moves");
+    pick (AmpModel::glass, juce::ModifierKeys::commandModifier);
+    test::check (p.readSettings().amp.model == AmpModel::tight && cab (0) == CabModel::modern4x12 && cab (1) == CabModel::reaper4x12, "Cmd-click: back to the first amp, with its cab");
+    // automation and the host's own controls change the amp alone
+    test::set (p, ids::ampModel, (float) (int) AmpModel::chime);
+    w.frames (30);
+    test::check (cab (0) == CabModel::modern4x12, "automating the amp leaves the cab alone");
+});
+
+static test::Suite otherCabs ("cab view: mics stand only where a cab has a speaker", []
+{
+    Window w (View::cab);
+    auto& p = *w.p;
+    auto& cab = w.cab();
+    auto& h = cab.getMicHandle (0);
+    auto speaker = [&p] { return juce::roundToInt (test::get (p, ids::mic (0, "speaker"))); };
+    auto dragTo = [&] (int s, float pos)
+    {
+        // slowly, as a hand does: the handle moves along under the pointer
+        const auto from = cab.micOnScreen (0), to = cab.speakerOnScreen (s, pos, 200.0f);
+        const auto down = h.getLocalPoint (&cab, from);
+        h.mouseDown (mouse (h, down, {}, down));
+        constexpr int steps = 100;
+        for (int i = 1; i <= steps; ++i) h.mouseDrag (mouse (h, h.getLocalPoint (&cab, from + (to - from) * ((float) i / (float) steps)), {}, down, 1, true));
+        h.mouseUp (mouse (h, h.getLocalPoint (&cab, to), {}, down, 1, true));
+        w.frames (2);
+    };
+    for (auto c : { CabModel::chime2x12, CabModel::glass2x12, CabModel::reaper4x12 })
+    {
+        const int builds = cab.getArt().bigBuilds();
+        for (int side : { 0, 1 }) test::set (p, ids::cab (side), (float) (int) c);
+        w.frames (2);
+        test::check (! cab.getArt().isSplit() && cab.getArt().bigBuilds() > builds, juce::String (cabName (c)) + ": drawn");
+        test::check (cab.getPanel (0).getColour() == style::cabColour (c) && cab.getPanel (1).getColour() == style::cabColour (c), "the panels take its colour");
+        for (int s = 0; s < limits::numSpeakers; ++s)
+        {
+            dragTo (s, 0.3f);
+            test::check (cabHasSpeaker (c, speaker()), juce::String (cabName (c)) + ", dragged to place " + juce::String (s) + ": on speaker " + juce::String (speaker()));
+            if (cabHasSpeaker (c, s)) test::check (speaker() == s && std::abs (test::get (p, ids::mic (0, "pos")) - 0.3f) < 0.03f, "right where it was dropped: " + juce::String (speaker()) + " " + juce::String (test::get (p, ids::mic (0, "pos"))) + " for " + juce::String (s));
+        }
+    }
+    // set to a place without a speaker (a session, another cab): drawn at the speaker in its column
+    for (int side : { 0, 1 }) test::set (p, ids::cab (side), (float) (int) CabModel::chime2x12);
+    test::set (p, ids::mic (0, "speaker"), 2.0f);
+    w.frames (2);
+    const auto at = cab.micOnScreen (0), there = cab.speakerOnScreen (0, test::get (p, ids::mic (0, "pos")), cab.micAngle (0));
+    test::check (at.getDistanceFrom (there) < 1.0f, "an empty place: the mic is at the speaker above it");
+    // two cabs: split, each half its own
+    test::set (p, ids::cab (1), (float) (int) CabModel::glass2x12);
+    w.frames (2);
+    test::check (cab.getArt().isSplit() && cab.getPanel (0).getColour() == style::cabColour (CabModel::chime2x12) && cab.getPanel (1).getColour() == style::cabColour (CabModel::glass2x12), "two cabs: split, each side in its colour");
+    const int builds = cab.getArt().bigBuilds();
+    w.frames (60);
+    test::check (cab.getArt().bigBuilds() == builds, "built once");
+});
+
 static test::Suite cached ("amp and cab art: built once, not per frame", []
 {
     Window w (View::cab);
@@ -381,6 +471,8 @@ static test::Suite frameTime ("amp and cab views: a frame of the window at 2x un
     {
         Window w (v);
         test::set (*w.p, ids::ampModel, (float) (int) model);
+        test::set (*w.p, ids::cab (0), (float) (int) matchingCab (model));
+        test::set (*w.p, ids::cab (1), (float) (int) (model == AmpModel::chime ? CabModel::reaper4x12 : matchingCab (model)));   // (a split one, too)
         w.frames (30);
         (void) w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f);       // the first paint renders the art
         std::vector<double> times;

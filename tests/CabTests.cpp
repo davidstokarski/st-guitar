@@ -1,6 +1,7 @@
 #include "Harness.h"
 #include "Guitar.h"
 #include <complex>
+#include <thread>
 
 // The cab, its two mics and the room (build/cab): the designs, the convolution, the crossfades, files, the room, the cost.
 // STG_CAB_LISTEN=<folder> also renders listening files there ("cab: listening files").
@@ -699,6 +700,139 @@ static test::Suite heads ("cab: each head meets the cab in its own way", []
     float worst = 0.0f;
     for (size_t i = 0; i < before.size(); ++i) worst = juce::jmax (worst, std::abs (before[i] - after[i]));
     test::check (worst < 1.0e-6f, "a file sounds the same behind every head");
+});
+
+static test::Suite cabs ("cabs: each has its own sound", []
+{
+    const double fs = 48000.0;
+    auto on = [] (CabModel c, MicModel m = MicModel::dynamic57, float pos = 0.22f, float cm = 2.0f, int speaker = 0) { return CabDesignInput { c, speaker, m, pos, cm }; };
+    std::vector<Spectrum> s;
+    for (int c = 0; c < (int) CabModel::count; ++c) s.emplace_back (designed (on ((CabModel) c)), fs);
+    auto rel = [&s] (CabModel c, double lo, double hi) { return s[(size_t) c].band (lo, hi) - s[(size_t) c].band (700.0, 1400.0); };
+    auto low = [&] (CabModel c) { return rel (c, 70.0, 140.0); };
+    std::cout << "    against 1 kHz:  70-140 Hz  200-400 Hz  2-4.5 kHz  6-9 kHz" << std::endl;
+    for (int c = 0; c < (int) CabModel::count; ++c)
+        std::cout << "      " << juce::String (cabName ((CabModel) c)).paddedRight (' ', 12) << juce::String (low ((CabModel) c), 1).paddedLeft (' ', 8) << juce::String (rel ((CabModel) c, 200.0, 400.0), 1).paddedLeft (' ', 11)
+                  << juce::String (rel ((CabModel) c, 2000.0, 4500.0), 1).paddedLeft (' ', 11) << juce::String (rel ((CabModel) c, 6000.0, 9000.0), 1).paddedLeft (' ', 11) << std::endl;
+    using C = CabModel;
+    test::check (low (C::chime2x12) < low (C::modern4x12) - 4.0f && low (C::glass2x12) < low (C::modern4x12) - 2.0f, "without a back there is less thump");
+    test::check (low (C::glass2x12) > low (C::chime2x12) + 1.0f, "Glass's lows are firmer than Chime's");
+    test::check (rel (C::reaper4x12, 6000.0, 9000.0) < rel (C::modern4x12, 6000.0, 9000.0) - 1.0f, "Reaper's top ends first");
+    test::check (rel (C::chime2x12, 6000.0, 9000.0) > rel (C::modern4x12, 6000.0, 9000.0) + 1.0f, "Chime's reaches further up");
+    for (int a = 0; a < (int) C::count; ++a)
+        for (int b = a + 1; b < (int) C::count; ++b)
+        {
+            double sum = 0.0;
+            int n = 0;
+            for (double hz = 80.0; hz < 7000.0; hz *= 1.12, ++n) sum += std::pow (s[(size_t) a].at (hz, 1.0 / 6.0) - s[(size_t) b].at (hz, 1.0 / 6.0), 2.0);
+            const float apart = (float) std::sqrt (sum / n);
+            measured (apart > 1.5f, juce::String (cabName ((C) a)) + " and " + cabName ((C) b) + ": " + juce::String (apart, 1) + " dB apart");
+        }
+    float lo = 1.0e9f, hi = -1.0e9f, worst = 0.0f;
+    for (int c = 0; c < (int) C::count; ++c)
+        for (auto m : { MicModel::dynamic57, MicModel::ribbon121, MicModel::large87 })
+            for (float pos : { 0.0f, 1.0f })
+                for (float cm : { 2.0f, 30.0f })
+                {
+                    const float l = Spectrum (designed (on ((C) c, m, pos, cm, 3)), fs).loudness() + 0.05f * cm;
+                    lo = juce::jmin (lo, l);
+                    hi = juce::jmax (hi, l);
+                }
+    test::check (hi - lo < 1.2f && std::abs (lo) < 1.0f && std::abs (hi) < 1.0f, "every design on every cab is as loud: " + juce::String (lo, 2) + " .. " + juce::String (hi, 2) + " dB");
+
+    // a 2x12 has two speakers: a mic set to an empty place stands at the one in the same column
+    for (auto c : { C::chime2x12, C::glass2x12 })
+    {
+        int count = 0;
+        for (int i = 0; i < limits::numSpeakers; ++i)
+        {
+            count += cabHasSpeaker (c, i) ? 1 : 0;
+            test::check (cabHasSpeaker (c, cabPlace (c, i)) && cabPlace (c, i) % 2 == i % 2, juce::String (cabName (c)) + ": place " + juce::String (i) + " stands at " + juce::String (cabPlace (c, i)));
+            const auto a = designed (on (c, MicModel::dynamic57, 0.3f, 4.0f, i)), b = designed (on (c, MicModel::dynamic57, 0.3f, 4.0f, cabPlace (c, i)));
+            for (size_t k = 0; k < a.size(); ++k) worst = juce::jmax (worst, std::abs (a[k] - b[k]));
+        }
+        test::check (count == 2, juce::String (cabName (c)) + ": two speakers");
+    }
+    test::check (worst == 0.0f, "and sounds like it");
+    for (int a = 0; a < (int) AmpModel::count; ++a)
+        for (int b = 0; b < a; ++b) test::check (matchingCab ((AmpModel) a) != matchingCab ((AmpModel) b), juce::String (ampName ((AmpModel) a)) + " has a cab of its own");
+});
+
+static test::Suite pairs ("cabs: every head on every cab, as loud as on the first", []
+{
+    // the whole plug-in as it opens but without the rack (its compressor would even them out), played by a guitar: third octaves of both sides and how loud the ear takes them
+    // (STG_CABS=1 prints the third octaves)
+    constexpr int bands = 25;
+    struct Heard { std::array<float, (size_t) bands> third {}; float loud = 0.0f; };
+    auto play = [] (AmpModel head, CabModel cab)
+    {
+        const double fs = 48000.0;
+        auto p = test::prepared (fs);
+        test::set (*p, ids::ampModel, (float) (int) head);
+        test::set (*p, ids::rackOn, 0.0f);
+        for (int side = 0; side < 2; ++side) test::set (*p, ids::cab (side), (float) (int) cab);
+        p->applyPendingChanges();
+        p->getEngine().cab.waitForDesigns (5000);
+        TestGuitar g;
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer midi;
+        constexpr int order = 13, size = 1 << order;
+        juce::dsp::FFT fft (order);
+        std::vector<float> w ((size_t) size * 2);
+        Heard h;
+        std::array<double, (size_t) bands> power {};
+        double sum = 0.0;
+        std::vector<float> sides[2];
+        for (int k = 0; k < 330; ++k)
+        {
+            g.render (b, fs);
+            p->processBlock (b, midi);
+            if (k >= 45) for (int c = 0; c < 2; ++c) sides[c].insert (sides[c].end(), b.getReadPointer (c), b.getReadPointer (c) + 512);
+        }
+        for (auto& x : sides)
+            for (size_t at = 0; at + (size_t) size <= x.size(); at += (size_t) size / 2)
+            {
+                std::fill (w.begin(), w.end(), 0.0f);
+                for (int i = 0; i < size; ++i) w[(size_t) i] = x[at + (size_t) i] * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) size));
+                fft.performRealOnlyForwardTransform (w.data(), true);
+                for (int k = 3; k < size / 2; ++k)
+                {
+                    const double hz = k * fs / size, e = (double) w[(size_t) (2 * k)] * w[(size_t) (2 * k)] + (double) w[(size_t) (2 * k + 1)] * w[(size_t) (2 * k + 1)];
+                    const int band = (int) std::lround (3.0 * std::log2 (hz / 50.0));
+                    if (band >= 0 && band < bands) power[(size_t) band] += e;
+                    const double low = 1.0 / (1.0 + std::pow (45.0 / hz, 4.0)), high = 1.0 + 1.5 / (1.0 + std::pow (1500.0 / hz, 4.0));
+                    sum += e * low * high;
+                }
+            }
+        for (int i = 0; i < bands; ++i) h.third[(size_t) i] = (float) (10.0 * std::log10 (power[(size_t) i] + 1.0e-9));
+        h.loud = (float) (10.0 * std::log10 (sum + 1.0e-9));
+        return h;
+    };
+    constexpr int numHeads = (int) AmpModel::count, numCabs = (int) CabModel::count;
+    std::array<std::array<Heard, (size_t) numCabs>, (size_t) numHeads> all;
+    std::vector<std::thread> pool;
+    for (int a = 0; a < numHeads; ++a) pool.emplace_back ([&, a] { for (int c = 0; c < numCabs; ++c) all[(size_t) a][(size_t) c] = play ((AmpModel) a, (CabModel) c); });
+    for (auto& t : pool) t.join();
+    for (int a = 0; a < numHeads; ++a)
+    {
+        auto& of = all[(size_t) a];
+        juce::String line = juce::String (ampName ((AmpModel) a)) + ":";
+        bool even = true;
+        for (int c = 0; c < numCabs; ++c)
+        {
+            const float d = of[(size_t) c].loud - of[0].loud;
+            line << "  " << cabName ((CabModel) c) << " " << juce::String (d, 2);
+            even = even && std::abs (d) < 0.6f;
+        }
+        measured (even, line + " dB");
+        if (std::getenv ("STG_CABS") != nullptr)
+            for (int i = 0; i < bands; ++i)
+            {
+                std::cout << "      " << juce::String (50.0 * std::exp2 (i / 3.0), 0).paddedLeft (' ', 6);
+                for (int c = 0; c < numCabs; ++c) std::cout << juce::String (of[(size_t) c].third[(size_t) i] - of[(size_t) c].loud, 1).paddedLeft (' ', 8);
+                std::cout << std::endl;
+            }
+    }
 });
 
 static test::Suite extremes ("cab: no NaN at the extremes", []

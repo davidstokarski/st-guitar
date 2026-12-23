@@ -119,7 +119,8 @@ static test::Suite choices ("parameters: choices in their order", []
     test::check (names (ids::reverbType) == juce::StringArray { "Room", "Hall", "Plate" }, "reverbs: " + names (ids::reverbType).joinIntoString (", "));
     test::check (names (ids::mic (0, "model")) == micNames() && names (ids::mic (1, "model")) == micNames(), "mics: " + names (ids::mic (0, "model")).joinIntoString (", "));
     test::check (micNames().size() == 5 && micNames()[(int) MicModel::dynamic57] == micName (MicModel::dynamic57), "mic names");
-    test::check (names (ids::cab (0)) == cabNames() && names (ids::ampModel) == juce::StringArray { "Tight", "Reaper", "Chime", "Glass" } && ampNames().size() == (int) AmpModel::count, "cabs and amps");
+    test::check (names (ids::cab (0)) == juce::StringArray { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass" } && names (ids::cab (1)) == cabNames() && cabNames().size() == (int) CabModel::count, "the cabs, in the order sessions store");
+    test::check ( names (ids::ampModel) == juce::StringArray { "Tight", "Reaper", "Chime", "Glass" } && ampNames().size() == (int) AmpModel::count, "cabs and amps");
     test::check (names (ids::band (0, "shape")).size() == 8 && names (ids::band (0, "slope"))[1] == "12 dB/oct", "band shapes and slopes");
     test::check (getNoteValueNames().size() == 15 && getNoteValueNames()[0] == "1/32 triplet", "note values: " + getNoteValueNames().joinIntoString (", "));
 });

@@ -33,7 +33,7 @@ namespace
     }
 
     //==============================================================================
-    /** The four speakers of a cab are never quite alike (0 = upper left .. 3 = lower right): their resonance, where the cone
+    /** The speakers of a cab are never quite alike (0 = upper left .. 3 = lower right): their resonance, where the cone
         breaks up, where the top ends. */
     struct Speaker { float resonance, breakup, top; bool upper; };
     constexpr Speaker speakers[limits::numSpeakers] {
@@ -42,26 +42,29 @@ namespace
         { 1.035f, 0.975f, 1.020f, false },
         { 0.985f, 1.050f, 0.970f, false } };
     int indexOf (int i) noexcept { return juce::jlimit (0, limits::numSpeakers - 1, i); }
-    const Speaker& speakerOf (int i) noexcept { return speakers[(size_t) indexOf (i)]; }
+    CabModel cabOf (CabModel c) noexcept { return (CabModel) juce::jlimit (0, (int) CabModel::count - 1, (int) c); }
+    /** Two speakers in a box without a back, instead of four in a closed one. */
+    bool isOpen (CabModel c) noexcept { return c == CabModel::chime2x12 || c == CabModel::glass2x12; }
+    int placeOf (const CabDesignInput& in) noexcept { return cabPlace (cabOf (in.cab), in.speaker); }
+    const Speaker& speakerOf (const CabDesignInput& in) noexcept { return speakers[(size_t) placeOf (in)]; }
 
     /** The cone doesn't move as one above a few hundred hertz: it breaks into rings and sectors, each a small narrow peak or
-        dip of its own. They are what a real speaker's curve is made of (a smooth one sounds like a filter). Fixed per speaker;
+        dip of its own. They are what a real speaker's curve is made of (a smooth one sounds like a filter). Fixed per cab and speaker;
         each fades in and out along the cone, so moving the mic changes the grain as well as the balance. */
     constexpr int numModes = 26;
-    float modesDb (int speaker, float pos, float near, float hz) noexcept
+    float modesDb (CabModel cab, int speaker, float pos, float near, float hz) noexcept
     {
         struct Mode { float hz, width, db, turns, phase; };
         using PerSpeaker = std::array<std::array<Mode, (size_t) numModes>, (size_t) limits::numSpeakers>;
-        static const PerSpeaker modes = []
+        auto make = [] (uint32_t seed, float grain)
         {
             PerSpeaker all {};
-            uint32_t seed = 0x2f6e2b1u;
             auto next = [&seed] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (float) (seed & 0xffffu) / 65535.0f; };
             std::array<Mode, (size_t) numModes> cone {};                                      // what the four have in common
             for (int i = 0; i < numModes; ++i)
             {
                 const float f = 520.0f * std::exp2 (4.1f * ((float) i + 0.7f * (next() - 0.5f)) / (float) (numModes - 1));
-                const float size = 0.7f + 2.0f * smoothstep (600.0f, 3000.0f, f);
+                const float size = grain * (0.7f + 2.0f * smoothstep (600.0f, 3000.0f, f));
                 cone[(size_t) i] = { f, 0.034f + 0.03f * next(), (i % 2 == 0 ? size : -size) * (0.55f + 0.6f * next()), 0.4f + 1.3f * next(), next() };
             }
             for (auto& s : all)
@@ -74,16 +77,25 @@ namespace
                     s[(size_t) i] = m;
                 }
             return all;
-        }();
+        };
+        // (the lighter the cone, the livelier it breaks up)
+        static const std::array<PerSpeaker, (size_t) CabModel::count> modes { make (0x2f6e2b1u, 1.0f), make (0x51c3a97u, 0.85f), make (0x1b87d35u, 1.15f), make (0x6d2f41bu, 0.8f) };
         float v = 0.0f;
-        for (auto& m : modes[(size_t) indexOf (speaker)])
+        for (auto& m : modes[(size_t) cabOf (cab)][(size_t) indexOf (speaker)])
             v += hump (hz, m.hz, m.width, m.db * (0.55f + 0.45f * std::cos (twoPi * (m.turns * near * pos + m.phase))));
         return v;
     }
 
+    /** What a cone gives above its steep roll-off: a little rattle, far below. */
+    float withRattle (float edge, float hz) noexcept
+    {
+        const float rest = -31.0f + highCut (hz, 9500.0f, 3);
+        return 10.0f * std::log10 (std::pow (10.0f, 0.1f * edge) + std::pow (10.0f, 0.1f * rest));
+    }
+
     /** The oversized straight 4x12: a large closed box of birch with four modern 60-watt speakers (dB). `top`: where its steep
         roll-off starts. */
-    float cabDb (CabModel, const Speaker& s, float hz, float top) noexcept
+    float modernDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 104.0f * s.resonance, b = s.breakup;
         // the thump of the closed box, the scoop above it, the air standing in the box (up and across: narrow dips)
@@ -95,8 +107,61 @@ namespace
              + hump (hz, 4400.0f * b, 0.13f, 1.4f) - hump (hz, 1080.0f * b, 0.22f, 1.4f) - hump (hz, 2950.0f * b, 0.10f, 1.8f);
         // very steep from about 5 kHz, a notch, and a little of the cone's rattle left far below
         const float edge = highCut (hz, top * s.top, 5) - hump (hz, 6900.0f * s.top, 0.09f, 7.0f);
-        const float rest = -31.0f + highCut (hz, 9500.0f, 3);
-        return low + cone + 10.0f * std::log10 (std::pow (10.0f, 0.1f * edge) + std::pow (10.0f, 0.1f * rest));
+        return low + cone + withRattle (edge, hz);
+    }
+
+    /** The compact 4x12 for low tunings: a smaller closed box, stiff and tight, with four heavy high-power speakers. Its thump
+        sits higher and is shorter, its low mids stay, its upper mids are one broad shelf instead of a spike, its top ends early. */
+    float reaperDb (const Speaker& s, float hz, float top) noexcept
+    {
+        const float res = 122.0f * s.resonance, b = s.breakup;
+        const float low = lowCut (hz, 0.72f * res, 2) + hump (hz, res, 0.48f, 3.4f) + hump (hz, 1.06f * res, 0.2f, 1.2f)
+             + hump (hz, 235.0f, 0.45f, 1.6f) - hump (hz, 520.0f, 0.5f, 1.6f)
+             - hump (hz, 276.0f, 0.07f, 1.7f) + hump (hz, 312.0f, 0.09f, 1.1f) - hump (hz, 580.0f, 0.06f, 1.3f);
+        const float cone = hump (hz, 1420.0f * b, 0.30f, 3.6f) + hump (hz, 2150.0f * b, 0.28f, 1.8f) + hump (hz, 3250.0f * b, 0.26f, 4.4f)
+             + hump (hz, 4500.0f * b, 0.14f, 1.0f) - hump (hz, 960.0f * b, 0.20f, 1.0f) - hump (hz, 2650.0f * b, 0.09f, 1.3f);
+        const float edge = highCut (hz, 0.94f * top * s.top, 5) - hump (hz, 6300.0f * s.top, 0.10f, 6.0f);
+        return low + cone + withRattle (edge, hz);
+    }
+
+    /** The 2x12 for bright, early breakup: open at the back, thin wood, two light 15-watt speakers with a bell-shaped magnet.
+        Hardly any thump (what leaves the back takes the lows away), warm low mids, then the bark and a tall, glassy double
+        peak that is the sound of it. */
+    float chimeDb (const Speaker& s, float hz, float top) noexcept
+    {
+        const float res = 84.0f * s.resonance, b = s.breakup;
+        const float low = lowCut (hz, 0.95f * res, 1) + lowCut (hz, 165.0f, 1) + hump (hz, res, 0.3f, 1.5f)
+             - hump (hz, 405.0f, 0.30f, 1.6f) + hump (hz, 317.0f, 0.08f, 1.2f) - hump (hz, 462.0f, 0.07f, 1.5f);
+        const float cone = hump (hz, 870.0f, 0.65f, 4.4f) - hump (hz, 1330.0f * b, 0.18f, 1.6f) + hump (hz, 2250.0f * b, 0.28f, 5.4f)
+             + hump (hz, 3500.0f * b, 0.30f, 7.2f) + hump (hz, 4900.0f * b, 0.16f, 2.6f) - hump (hz, 2850.0f * b, 0.09f, 2.0f);
+        const float edge = highCut (hz, 1.06f * top * s.top, 4) - hump (hz, 7300.0f * s.top, 0.10f, 5.0f);
+        return low + cone + withRattle (edge, hz);
+    }
+
+    /** The 2x12 for clean headroom: open at the back too, but deep, with two 100-watt speakers that hardly break up. Firmer
+        lows than the other open one, scooped low mids, one smooth rise into the treble. */
+    float glassDb (const Speaker& s, float hz, float top) noexcept
+    {
+        const float res = 92.0f * s.resonance, b = s.breakup;
+        const float low = lowCut (hz, 0.78f * res, 1) + lowCut (hz, 88.0f, 1) + hump (hz, res, 0.35f, 1.8f)
+             - hump (hz, 440.0f, 0.45f, 1.6f) + hump (hz, 292.0f, 0.08f, 0.9f) - hump (hz, 535.0f, 0.07f, 1.1f);
+        const float cone = hump (hz, 700.0f, 0.5f, 1.6f) + hump (hz, 1750.0f * b, 0.35f, 1.6f) + hump (hz, 2700.0f * b, 0.42f, 4.6f)
+             + hump (hz, 4100.0f * b, 0.22f, 1.8f) - hump (hz, 1180.0f * b, 0.20f, 0.9f) - hump (hz, 3350.0f * b, 0.09f, 1.2f);
+        const float edge = highCut (hz, top * s.top, 4) - hump (hz, 7000.0f * s.top, 0.10f, 5.0f);
+        return low + cone + withRattle (edge, hz);
+    }
+
+    float cabDb (CabModel cab, const Speaker& s, float hz, float top) noexcept
+    {
+        switch (cab)
+        {
+            case CabModel::reaper4x12: return reaperDb (s, hz, top);
+            case CabModel::chime2x12:  return chimeDb (s, hz, top);
+            case CabModel::glass2x12:  return glassDb (s, hz, top);
+            case CabModel::modern4x12:
+            case CabModel::count:
+            default:                   return modernDb (s, hz, top);
+        }
     }
 
     /** How much the place on the cone counts: close up it decides, from further away the mic hears more of the whole cone. */
@@ -188,35 +253,36 @@ namespace
         const float cm = clampedCm (in), pos = juce::jlimit (0.0f, 1.0f, in.position), near = nearness (cm);
         const auto mic = micOf (in.mic);
         const float g = gradientOf (mic);
-        return cabDb (in.cab, speakerOf (in.speaker), hz, topAt (pos, near)) + placeDb (pos, near, hz) + micDb (mic, hz)
+        return cabDb (in.cab, speakerOf (in), hz, topAt (pos, near)) + placeDb (pos, near, hz) + micDb (mic, hz)
              + proximityDb (g, cm, hz) - proximityDb (g, 100.0f, hz) + distanceBassDb (cm, hz);
     }
 
     /** The direct sound (dB, before the loudness scaling). */
     float directDb (const CabDesignInput& in, float hz) noexcept
     {
-        float v = voicingDb (in, hz) + modesDb (in.speaker, juce::jlimit (0.0f, 1.0f, in.position), nearness (clampedCm (in)), hz);
+        float v = voicingDb (in, hz) + modesDb (in.cab, placeOf (in), juce::jlimit (0.0f, 1.0f, in.position), nearness (clampedCm (in)), hz);
         if (hz > 20000.0f) v -= 24.0f * std::log2 (hz / 20000.0f);                            // nothing up there, at any rate
         return juce::jmax (-80.0f, v);
     }
 
     //==============================================================================
     /** An early reflection, relative to the direct sound: later by `seconds`, `gain` (negative from a figure of eight's back),
-        duller above `cornerHz` (a speaker beams: what leaves it far off its axis has little top). */
-    struct Echo { float seconds, gain, cornerHz; };
-    constexpr int maxEchoes = 7;
+        duller above `cornerHz` (a speaker beams: what leaves it far off its axis has little top), nothing below `floorHz`. */
+    struct Echo { float seconds, gain, cornerHz, floorHz = 0.0f; };
+    constexpr int maxEchoes = 9;
 
     /** What the mic hears next to the direct sound. First the cab itself: the two speakers beside this one and the one across,
         round their cones' edges and so with nothing but lows and low mids, a millisecond late; and the wave that leaves the
         baffle's edge. Then the room around it: the floor, the ceiling, a side wall and the wall behind the mic. A closed-back
-        cab sends nothing backwards. The further the mic, the louder they are against the
+        cab sends nothing backwards; from an open one the back of the cone is heard too, the other way round: past the sides of
+        the box, and off the wall behind it. The further the mic, the louder they are against the
         direct sound, and the less a directional mic turns them away. */
     int echoes (const CabDesignInput& in, Echo* e) noexcept
     {
         const float d = clampedCm (in) * 0.01f;
         const float direct = 1.0f / std::sqrt (d * d + 0.12f * 0.12f);                       // in front of a cone the level stops growing
         const float g = gradientOf (micOf (in.mic));
-        const float height = speakerOf (in.speaker).upper ? 0.78f : 0.42f;                    // above the floor
+        const float height = speakerOf (in).upper ? 0.78f : 0.42f;                    // above the floor
         constexpr float ceiling = 2.6f, wall = 1.5f, behind = 2.4f, livelier = 1.6f;          // metres from the speaker
         int n = 0;
         auto add = [&] (float path, float angle, float kept, float corner)
@@ -224,18 +290,30 @@ namespace
             const float pattern = (1.0f - g) + g * std::cos (angle);                          // angle from the mic's axis
             e[n++] = { (path - d) / speedOfSound, livelier * kept * pattern / (path * direct), corner };
         };
-        const float beside = 0.345f * (1.0f + 0.03f * (speakerOf (in.speaker).resonance - 1.0f) / 0.035f), across = 0.49f, rim = 0.23f;
-        e[n++] = { (std::hypot (d, beside) - d) / speedOfSound, 2.0f * ((1.0f - g) + g * d / std::hypot (d, beside)) / (std::hypot (d, beside) * direct) * 0.75f, 650.0f };
+        const float beside = 0.345f * (1.0f + 0.03f * (speakerOf (in).resonance - 1.0f) / 0.035f), across = 0.49f, rim = 0.23f;
+        const bool open = isOpen (cabOf (in.cab));                                            // two speakers: only the one across
+        if (! open) e[n++] = { (std::hypot (d, beside) - d) / speedOfSound, 2.0f * ((1.0f - g) + g * d / std::hypot (d, beside)) / (std::hypot (d, beside) * direct) * 0.75f, 650.0f };
         e[n++] = { (std::hypot (d, across) - d) / speedOfSound, ((1.0f - g) + g * d / std::hypot (d, across)) / (std::hypot (d, across) * direct) * 0.75f, 550.0f };
         e[n++] = { (rim + std::hypot (d, rim) - d) / speedOfSound, -0.5f * ((1.0f - g) + g * d / std::hypot (d, rim)) / ((rim + std::hypot (d, rim)) * direct), 2200.0f };
         add (std::hypot (d, 2.0f * height), std::atan2 (2.0f * height, d), 0.7f, 900.0f);
         add (std::hypot (d, 2.0f * (ceiling - height)), std::atan2 (2.0f * (ceiling - height), d), 0.5f, 900.0f);
         add (std::hypot (d, 2.0f * wall), std::atan2 (2.0f * wall, d), 0.5f, 700.0f);
         add (2.0f * behind - d, pi, 0.55f, 4000.0f);                                          // straight off the cone, past the mic and back
+        if (open)
+        {
+            constexpr float round = 0.62f, toWall = 0.5f;                                      // metres: round the side of the box; from its back to the wall
+            add (std::hypot (round + d, 0.3f), 0.9f, -0.5f, 650.0f);
+            add (2.0f * toWall + 0.55f + d, 0.0f, -0.5f, 1600.0f);
+            for (int i = n - 2; i < n; ++i) e[i].floorHz = 220.0f;                             // (what it takes from the lows is in the cab's curve)
+        }
         return n;
     }
 
-    Cpx echoAt (const Echo& e, float hz) noexcept { return e.gain / Cpx (1.0f, hz / e.cornerHz); }
+    Cpx echoAt (const Echo& e, float hz) noexcept
+    {
+        const auto v = e.gain / Cpx (1.0f, hz / e.cornerHz);
+        return e.floorHz > 0.0f ? v * Cpx (0.0f, hz / e.floorHz) / Cpx (1.0f, hz / e.floorHz) : v;
+    }
 
     //==============================================================================
     /** levelDb is asked often by displays: recent answers are kept, lock-free (key and value in one word each). */
@@ -246,7 +324,7 @@ namespace
         uint32_t h = 2166136261u;
         auto mix = [&h] (uint32_t v) { for (int i = 0; i < 4; ++i) { h ^= (v >> (8 * i)) & 0xffu; h *= 16777619u; } };
         mix ((uint32_t) in.cab);
-        mix ((uint32_t) in.speaker);
+        mix ((uint32_t) placeOf (in));
         mix ((uint32_t) in.mic);
         mix (std::bit_cast<uint32_t> (in.position));
         mix (std::bit_cast<uint32_t> (in.distanceCm));
@@ -271,19 +349,34 @@ float CabDesign::loudnessWeight (float hz) noexcept
     return std::pow (10.0f, 0.1f * (amp + ear));
 }
 
-float CabDesign::headDb (AmpModel head, float hz) noexcept
+float CabDesign::headDb (AmpModel head, CabModel cab, float hz) noexcept
 {
-    switch (head)                  // (the numbers at the end: as loud as the cab by itself in the whole plug-in)
+    // so that a head is as loud on every cab as on the first, in the whole plug-in (dB; Tight, Reaper, Chime, Glass across)
+    static constexpr float even[(size_t) CabModel::count][(size_t) AmpModel::count] {
+        { -1.9f, -1.2f, 0.0f, 0.0f },                          // 4x12 Modern
+        { -1.7f, -2.9f, 0.3f, 0.1f },                          // 4x12 Reaper
+        { -1.6f, -0.8f, 2.7f, -2.7f },                         // 2x12 Chime
+        { -1.2f, -0.7f, 3.4f, -2.3f } };                       // 2x12 Glass
+    if ((int) head < 0 || head >= AmpModel::count) return 0.0f;
+    cab = cabOf (cab);
+    const float level = even[(size_t) cab][(size_t) head];
+    const bool open = isOpen (cab);
+    switch (head)
     {
-        case AmpModel::tight:      // less of the closed box's thump, more of the mids that carry the note
+        case AmpModel::tight:      // less of a closed box's thump, more of the mids that carry the note
+            if (open) return hump (hz, 330.0f, 0.3f, 2.0f) + hump (hz, 860.0f, 0.6f, 2.5f) + hump (hz, 3500.0f, 0.4f, -2.0f) + level;
             return hump (hz, 80.0f, 0.35f, -6.5f) + hump (hz, 330.0f, 0.3f, 2.5f) + hump (hz, 860.0f, 0.6f, 6.5f) + hump (hz, 2400.0f, 0.3f, -1.5f)
-                 + hump (hz, 3500.0f, 0.35f, 2.5f) - 1.9f;
+                 + hump (hz, 3500.0f, 0.35f, 2.5f) + level;
         case AmpModel::reaper:     // a little of the body the head itself leaves out, and none of the mics' presence on top of its own
-            return hump (hz, 86.0f, 0.41f, -3.8f) + hump (hz, 345.0f, 0.76f, 2.9f) + hump (hz, 2250.0f, 0.25f, -5.3f) + hump (hz, 6430.0f, 0.3f, -6.6f) - 1.2f;
-        case AmpModel::chime:      // as if the box were open at the back: hardly any thump, the voice forward, and its own sparkle
-            return hump (hz, 118.0f, 0.65f, -12.5f) + hump (hz, 870.0f, 0.75f, 6.0f) + hump (hz, 3550.0f, 0.48f, 5.5f);
-        case AmpModel::glass:      // open at the back too, and smoother on top
-            return hump (hz, 118.0f, 0.55f, -6.5f) + hump (hz, 620.0f, 0.5f, 3.0f) + hump (hz, 2500.0f, 0.35f, -2.5f) + hump (hz, 5200.0f, 0.4f, -3.0f);
+            if (open) return hump (hz, 760.0f, 0.5f, -3.0f) + hump (hz, 2800.0f, 0.6f, -5.0f) + hump (hz, 6430.0f, 0.3f, -6.6f) + level;
+            if (cab == CabModel::reaper4x12) return hump (hz, 345.0f, 0.76f, 3.0f) + hump (hz, 6430.0f, 0.3f, -2.5f) + level;
+            return hump (hz, 86.0f, 0.41f, -3.8f) + hump (hz, 345.0f, 0.76f, 2.9f) + hump (hz, 2250.0f, 0.25f, -5.3f) + hump (hz, 6430.0f, 0.3f, -6.6f) + level;
+        case AmpModel::chime:      // in a closed box as if it were open at the back: hardly any thump, the voice forward, and its own sparkle
+            if (open) return hump (hz, 190.0f, 0.9f, cab == CabModel::chime2x12 ? -3.2f : -6.5f) + level;
+            return hump (hz, 118.0f, 0.65f, -12.5f) + hump (hz, 870.0f, 0.75f, 6.0f) + hump (hz, 3550.0f, 0.48f, 5.5f) + level;
+        case AmpModel::glass:      // the same, and smoother on top
+            if (open) return level;
+            return hump (hz, 118.0f, 0.55f, -6.5f) + hump (hz, 620.0f, 0.5f, 3.0f) + hump (hz, 2500.0f, 0.35f, -2.5f) + hump (hz, 5200.0f, 0.4f, -3.0f) + level;
         case AmpModel::count:
         default:
             return 0.0f;
@@ -321,7 +414,7 @@ float CabDesign::magnitudeDb (const CabDesignInput& in, float hz) noexcept
     const int n = echoes (in, e);
     Cpx h (1.0f, 0.0f);
     for (int k = 0; k < n; ++k) h += echoAt (e[k], hz) * std::polar (1.0f, -twoPi * hz * e[k].seconds);
-    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in) + headDb (in.head, hz);
+    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in) + headDb (in.head, in.cab, hz);
 }
 
 std::vector<float> CabDesign::design (const CabDesignInput& in, double sampleRate, int maxLength)
@@ -355,6 +448,8 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     logMag.assign ((size_t) refBins, 0.0f);
     phase.assign ((size_t) refBins, 0.0f);
     spectrum.assign ((size_t) bins, Cpx {});
+    lows.assign ((size_t) (120.0 / (refRate / refSize)) + 1, Cpx {});
+    lowsWanted = lows;
 
     gridHz.resize ((size_t) gridSize);
     curve.resize ((size_t) gridSize);
@@ -372,8 +467,7 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     for (int k = 0; k < bins; ++k) refAt[(size_t) k] = juce::jlimit (0.0, refBins - 1.001, (double) k * (fs / size) / (refRate / refSize));
 
     // the phase all mics share is that of a mic with little character of its own, a hand's breadth away
-    reference.resize ((size_t) gridSize);
-    for (int i = 0; i < gridSize; ++i) reference[(size_t) i] = juce::jmax (-80.0f, voicingDb (middle, gridHz[(size_t) i]));
+    makeReferences();
     shared.resize ((size_t) refBins);
     wanted.resize ((size_t) refBins);
     for (int k = 0; k < refBins; ++k) shared[(size_t) k] = 0.4f + 0.6f * smoothstep (-1.0f, 1.0f, octavesFrom ((float) (k * refRate / refSize), 500.0f));
@@ -384,30 +478,53 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     for (int i = 0; i < fade; ++i) fadeOut[(size_t) (length - fade + i)] = 0.5f + 0.5f * std::cos (pi * (float) (i + 1) / (float) fade);
 }
 
+void CabDesigner::makeReferences()
+{
+    for (int c = 0; c < (int) CabModel::count; ++c)
+    {
+        auto& r = references[(size_t) c];
+        auto in = middle;
+        in.cab = (CabModel) c;
+        r.curve.resize ((size_t) gridSize);
+        for (int i = 0; i < gridSize; ++i) r.curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i]));
+        for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = r.curve[(size_t) i] - references[(size_t) middle.cab].curve[(size_t) i];
+        minimumPhase();
+        r.phase.resize ((size_t) refBins);
+        for (int k = 0; k < refBins; ++k) r.phase[(size_t) k] = work[(size_t) (2 * k + 1)];
+    }
+}
+
 void CabDesigner::design (const CabDesignInput& in, float* ir)
 {
     jassert (fft != nullptr);
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]) + CabDesign::headDb (in.head, gridHz[(size_t) i]);
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]) + CabDesign::headDb (in.head, in.cab, gridHz[(size_t) i]);
 
     minimumPhase();
     auto* w = work.data();
     for (int k = 0; k < refBins; ++k) { logMag[(size_t) k] = w[2 * k]; phase[(size_t) k] = w[2 * k + 1]; }   // the phase comes unwrapped
 
     // One phase for all: what the mic and its place do to the phase is measured against one reference and taken out again,
-    // all of it in the mids and highs, a part of it in the lows (more would cost tone). `leadSeconds` is the room this
+    // all of it in the mids and highs, a part of it in the lows (more would cost tone). What sets the cab apart from the first
+    // one is taken out whole, so that two sides with different cabs agree down to the lowest note. `leadSeconds` is the room this
     // needs in front: what would sound before the sound itself fits in there, or is too little to matter.
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i])) - reference[(size_t) i];
+    const auto& reference = references[(size_t) cabOf (in.cab)];
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i])) - reference.curve[(size_t) i];
     minimumPhase();
-    for (int k = 0; k < refBins; ++k) phase[(size_t) k] -= shared[(size_t) k] * w[2 * k + 1] + twoPi * (float) (k * refRate / refSize) * CabDesign::leadSeconds;
+    for (int k = 0; k < refBins; ++k) phase[(size_t) k] -= shared[(size_t) k] * w[2 * k + 1] + reference.phase[(size_t) k] + twoPi * (float) (k * refRate / refSize) * CabDesign::leadSeconds;
 
     // What still falls in front of the start is cut off; the curve makes up for what that takes, so each mic keeps its tone.
+    // The later cabs have so little left in their lowest octave that the cut could drown it: there the wave itself is put
+    // right, not only its size. (The first cab stays as sessions know it.)
     wanted = logMag;
+    const int lowBins = in.cab == CabModel::modern4x12 ? 0 : (int) lows.size(), rounds = lowBins > 0 ? 4 : 2;
+    for (int k = 0; k < lowBins; ++k) { lowsWanted[(size_t) k] = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]); lows[(size_t) k] = {}; }
     const float rise = 0.7f * CabDesign::leadSeconds * (float) refRate;
-    for (int round = 0; round < 2; ++round)
+    for (int round = 0; round < rounds; ++round)
     {
         for (int k = 0; k < refBins; ++k)
         {
-            const auto v = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]);
+            auto v = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]);
+            if (k < lowBins) v += lows[(size_t) k];
             w[2 * k] = v.real();
             w[2 * k + 1] = v.imag();
         }
@@ -419,13 +536,22 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
         refFft->performRealOnlyForwardTransform (w, true);
         for (int k = 0; k < refBins; ++k)
         {
-            const float hz = (float) (k * refRate / refSize), part = smoothstep (25.0f, 45.0f, hz) * (1.0f - smoothstep (7000.0f, 11000.0f, hz));
+            const float hz = (float) (k * refRate / refSize), low = k < lowBins ? 1.0f - smoothstep (60.0f, 120.0f, hz) : 0.0f;
+            const float part = smoothstep (25.0f, 45.0f, hz) * (1.0f - smoothstep (7000.0f, 11000.0f, hz)) * (1.0f - low);
+            if (low > 0.0f) lows[(size_t) k] += low * (lowsWanted[(size_t) k] - Cpx (w[2 * k], w[2 * k + 1]));
             const float got = std::log (juce::jmax (1.0e-9f, std::hypot (w[2 * k], w[2 * k + 1])));
             logMag[(size_t) k] += part * juce::jlimit (-0.35f, 0.35f, 0.7f * (wanted[(size_t) k] - got));
         }
     }
 
     // ... read at this rate's bins
+    for (int k = 0; k < lowBins; ++k)
+    {
+        const auto v = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]) + lows[(size_t) k];
+        logMag[(size_t) k] = std::log (juce::jmax (1.0e-9f, std::abs (v)));
+        const float turn = std::arg (v) - phase[(size_t) k];
+        phase[(size_t) k] += turn - twoPi * std::round (turn / twoPi);
+    }
     for (int k = 0; k < bins; ++k)
     {
         const double at = refAt[(size_t) k];

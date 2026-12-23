@@ -22,7 +22,7 @@ juce::StringArray micNames()
 
 const char* cabName (CabModel c)
 {
-    static const char* names[] = { "4x12 Modern" };
+    static const char* names[] = { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass" };
     return names[juce::jlimit (0, (int) CabModel::count - 1, (int) c)];
 }
 
@@ -31,6 +31,27 @@ juce::StringArray cabNames()
     juce::StringArray a;
     for (int i = 0; i < (int) CabModel::count; ++i) a.add (cabName ((CabModel) i));
     return a;
+}
+
+int cabPlace (CabModel c, int speaker) noexcept
+{
+    const int s = juce::jlimit (0, limits::numSpeakers - 1, speaker);
+    if (c == CabModel::chime2x12) return s % 2 == 0 ? 0 : 3;     // upper left, lower right
+    if (c == CabModel::glass2x12) return s % 2 == 0 ? 2 : 1;     // lower left, upper right
+    return s;
+}
+
+CabModel matchingCab (AmpModel m) noexcept
+{
+    switch (m)
+    {
+        case AmpModel::reaper: return CabModel::reaper4x12;
+        case AmpModel::chime:  return CabModel::chime2x12;
+        case AmpModel::glass:  return CabModel::glass2x12;
+        case AmpModel::tight:
+        case AmpModel::count:
+        default:               return CabModel::modern4x12;
+    }
 }
 
 const char* ampName (AmpModel m)

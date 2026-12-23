@@ -25,14 +25,12 @@ struct StackGeometry
     juce::Rectangle<float> cab() const;
     /** The basket's rim: a mic at position 1 sits on it. */
     float rim() const noexcept { return speakerRadius + 6.0f; }
-    /** The speaker nearest to a point. */
-    int nearestSpeaker (juce::Point<float>) const;
 };
 
 /** The stack of pictures 1B - 1E: the head (its top with the handle, the front seen a little from above with lines that
-    flow round its controls, the controls drawn in lines with engraved names) on its 4x12 (top, corners, grille with contour
-    lines, four speakers), the cable from the input over the cab's top down to the floor, and on the Cab view the two mics
-    with their L / R tags. The cab can be split down the middle by a wavy line, each half in its side's colour (1D).
+    flow round its controls, the controls drawn in lines with engraved names) on its cab (top, corners, grille
+    and speakers, each cab with its own front), the cable from the input over the cab's top down to the floor, and on the Cab view the two mics
+    with their L / R tags. The cab can be split down the middle by a wavy line, each half its side's cab (1D).
 
     Built once per size (build()): the big drawings are LineArts rendered once and only composited afterwards. What moves
     (a knob's pointer, a switch, a lamp's light, the cable, a mic) lives in a small LineArt of its own, rebuilt only when its
@@ -100,9 +98,17 @@ public:
 
     /** What the head's controls show (rebuilds only the pieces that changed; true if any did). */
     bool setAmp (const AmpParams&);
-    /** The cab's colours (left half, right half) and whether it is split down the middle. */
-    /** Returns true if that changed anything. */
-    bool setCab (juce::Colour left, juce::Colour right, bool split);
+    /** One side's cab: which drawing, in which colour. */
+    struct CabFace
+    {
+        CabModel model = CabModel::modern4x12;
+        juce::Colour colour;
+        bool operator== (const CabFace&) const = default;
+        /** As a mic's settings have it; an impulse response has no cab of its own and shows the plain one, grey. */
+        static CabFace of (CabModel, bool impulseResponse);
+    };
+    /** The cab: whole, or split down the middle when its sides differ. Returns true if that changed anything. */
+    bool setCab (CabFace left, CabFace right);
     bool isSplit() const noexcept { return split; }
     /** True if that changed the mic. */
     bool setMic (int side, const Mic&);
@@ -126,8 +132,10 @@ public:
     juce::Point<float> tagCentre (int side) const;
     /** The mic's drawing and its tag, to hit. */
     juce::Path micHitArea (int side) const;
-    /** Speaker and position (0..1) for a point the capsule is dragged to, and the angle round the speaker. */
-    void placeFor (juce::Point<float> anchor, int& speaker, float& position, float& angle) const;
+    /** The place on the cab (0..3) where a side's mic stands: a speaker its cab has, on its own half while the cab is split. */
+    int standsAt (int side, int speaker) const noexcept;
+    /** Speaker and position (0..1) for a point a side's capsule is dragged to, and the angle round the speaker. */
+    void placeFor (int side, juce::Point<float> anchor, int& speaker, float& position, float& angle) const;
     /** The head's outline (with its top), to click. */
     juce::Path headOutline() const;
 
@@ -159,7 +167,8 @@ private:
     std::vector<Control> panel;
     juce::AffineTransform toView;
     float fadeFrom = 0.0f, fadeTo = 0.0f;
-    juce::Colour ampColour, cabLeft, cabRight;
+    juce::Colour ampColour;
+    std::array<CabFace, 2> cabs;
     bool split = false, cabBuilt = false;
     AmpParams amp;
     bool ampBuilt = false;
@@ -194,6 +203,8 @@ private:
     void buildGlassFlow();
     void glassPointer (LineArt&, const Control&, float value) const;
     void buildCab();
+    // the cabs (AmpArtCab.cpp)
+    void drawCab (LineArt&, const CabFace&) const;
     void buildCable();
     void buildMic (int side);
     void applyMasks();

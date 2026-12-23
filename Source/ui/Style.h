@@ -14,9 +14,9 @@ void applyTheme();
 juce::Colour lines();
 /** The Tight amp, the 4x12 Modern cab, the EQ, the notch and the global controls. */
 juce::Colour red();
-juce::Colour reaperColour();         // the Reaper amp: a dark green
-juce::Colour chimeColour();          // the Chime amp: copper
-juce::Colour glassColour();          // the Glass amp: ice
+juce::Colour reaperColour();         // the Reaper amp and cab: a dark green
+juce::Colour chimeColour();          // the Chime amp and cab: copper
+juce::Colour glassColour();          // the Glass amp and cab: ice
 juce::Colour driveColour();          // the Drive pedal
 juce::Colour growlColour();
 juce::Colour chugColour();
@@ -34,6 +34,8 @@ juce::Colour ampColour (AmpModel);
 /** What a head is covered in, under its lines. */
 juce::Colour ampFace (AmpModel);
 juce::Colour cabColour (CabModel);
+/** What a cab is covered in, under its lines. */
+juce::Colour cabFace (CabModel);
 juce::Colour pedalColour (PedalId);
 juce::Colour rackColour (RackId);
 juce::Colour partColour (Part);

@@ -25,6 +25,8 @@ public:
     juce::AffineTransform stackToView() const;
     const art::AmpArt& getArt() const noexcept { return art; }
     HotSpot* getControl (const juce::String& paramId, float selectValue = -1.0f) const;
+    /** The place in the row that picks an amp. */
+    HotSpot& getAmpSpot (AmpModel m) const noexcept { return *ampSpots[(size_t) m]; }
     /** The row of amps: how many there are, and where the first one is now (pictures' units, eased). */
     int getNumAmps() const noexcept { return (int) amps.size(); }
     float getRowOffset() const noexcept { return scroll.current; }
@@ -58,6 +60,7 @@ private:
     void showControls();
     void buildRow();
     void placeRow();
+    void bringCab();
     void paintRow (juce::Graphics&);
     static constexpr float rowY = 806.0f, spacing = 162.0f;
     int visible() const noexcept { return 6; }
