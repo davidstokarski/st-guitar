@@ -20,6 +20,8 @@ public:
         /** Between these (along the axis) the hardware shows; `band` is where it is the other way (all it may cover). */
         juce::Range<int> window, band;
         juce::Rectangle<int> bar;
+        int ramp = 34;                              // over which the hardware fades at an end
+        bool alwaysFades = false;                   // the ends fade whether or not there is more (they fade what it stands on, too)
     };
     /** `behind` draws the view behind the hardware, in the view's coordinates (what it fades into). */
     Shelf (Layout, std::function<void (juce::Graphics&)> behind);
@@ -63,7 +65,6 @@ private:
         float grab = 0.0f;
     };
 
-    static constexpr int ramp = 34;                     // over which the hardware fades at an end
     const Layout layout;
     const std::function<void (juce::Graphics&)> behind;
     Bar bar { *this };

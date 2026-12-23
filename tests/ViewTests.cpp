@@ -425,7 +425,9 @@ static test::Suite boardScrolls ("views: the board keeps its size and spacing, a
     auto& board = w.pedals();
     auto& shelf = board.getShelf();
     constexpr float u = art::kMockupUnit;
-    const juce::Range<float> onBoard ((PedalsView::rowCentre - 0.5f * PedalsView::boardW) * u, (PedalsView::rowCentre + 0.5f * PedalsView::boardW) * u);
+    // where nothing fades
+    const juce::Range<float> onBoard (PedalsView::inset * u - 1.0f, (PedalsView::boardW - PedalsView::inset) * u + 1.0f);
+    test::check (std::abs (PedalsView::boardW * u - (float) board.getWidth()) < 1.0f, "the board is as wide as the window");
     test::check (shelf.getReach() <= 0.0f, "one pedal fits: nothing to scroll");
     auto spaced = [&] (const juce::String& what)
     {
@@ -449,8 +451,6 @@ static test::Suite boardScrolls ("views: the board keeps its size and spacing, a
     test::check (shelf.getReach() > 100.0f && std::abs (shelf.getPosition() - shelf.getReach()) < 0.5f, "all of them are longer than the board: it is at the end");
     auto& first = board.getPedal (PedalId::drive);
     test::check (bodyOf (first).getX() < onBoard.getStart(), "the first one has gone off the left end");
-    const auto hidden = juce::Point<float> (onBoard.getStart() - 20.0f, bodyOf (first).getCentreY()).roundToInt();
-    test::check (shelf.getComponentAt (hidden) == nullptr, "what is beyond the board takes no clicks");
 
     // the wheel and the trackpad
     const float end = shelf.getPosition();
@@ -481,7 +481,7 @@ static test::Suite boardScrolls ("views: the board keeps its size and spacing, a
     w.frames (2);
     const float x = bodyOf (first).getCentreX();
     board.lift (PedalId::drive, x);
-    board.dragTo (onBoard.getEnd() - 10.0f);
+    board.dragTo ((float) board.getWidth() - 40.0f);
     w.frames (150);
     test::check (std::abs (shelf.getPosition() - shelf.getReach()) < 1.0f, "held at the right end, the row scrolls on");
     board.drop();

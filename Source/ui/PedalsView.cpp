@@ -71,10 +71,9 @@ void AddPlace::mouseUp (const juce::MouseEvent& e)
 //==============================================================================
 PedalsView::PedalsView (StGuitarProcessor& p, ViewState& v)
     : ViewBase (p, v, View::pedals),
-      shelf (shelfLayout(), [this] (juce::Graphics& g)
+      shelf (shelfLayout(), [] (juce::Graphics& g)
       {
           style::paintBackdrop (g, { 0.0f, (float) -top, 1100.0f, 700.0f });
-          board.paint (g, 0.0f);
       }),
       addPlace ("Add pedal", "Add a pedal to the board", false),
       picker ({ 2, 0.45f, 112, 176, 424, "Every pedal is on the board" })
@@ -106,14 +105,14 @@ Shelf::Layout PedalsView::shelfLayout()
     auto x = [] (float v) { return juce::roundToInt (v * u); };
     auto y = [] (float v) { return juce::roundToInt (v * u) - top; };
     const float left = rowCentre - 0.5f * boardW;
-    return { Shelf::Axis::across, { x (left), x (left + boardW) }, { y (pedalTop - 46.0f), y (pedalTop + PedalUnit::height + PedalUnit::front + 50.0f) },
-             { x (rowCentre - 170.0f), y (858.0f), x (340.0f), 12 } };
+    return { Shelf::Axis::across, { x (left), x (left + boardW) }, { y (pedalTop - 46.0f), y (930.0f) },
+             { x (rowCentre - 170.0f), y (858.0f), x (340.0f), 12 }, x (inset), true };
 }
 
 void PedalsView::buildBoard()
 {
     auto& a = board;
-    constexpr float bw = boardW;
+    constexpr float bw = boardW + 160.0f;                   // its ends lie outside the window
     // the board: a surface the pedals stand on, its front edge showing, a dark shadow under it; grey lines only
     a.clear();
     a.setColour (style::grey());
@@ -270,7 +269,7 @@ void PedalsView::dragTo (float x)
 {
     if (lifted == PedalId::count) return;
     pointer = x;
-    const float scrolled = shelf.getPosition() / u, half = 0.5f * boardW;
+    const float scrolled = shelf.getPosition() / u, half = 0.5f * boardW - 0.4f * inset;
     liftX = juce::jlimit (rowCentre - half, rowCentre + half - PedalUnit::widthOf (lifted), x / u - liftGrab) + scrolled;
     // the place whose spot is nearest to where the pedal is held
     int best = order.placeOf (lifted);

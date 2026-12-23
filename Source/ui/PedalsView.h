@@ -36,8 +36,8 @@ private:
 /** The pedal board (picture 1A): the board in grey lines (no glow) with a dark shadow under it, the pedals standing on it in
     a row, left to right in the order they play (`pedals` in the state), each in its colour and glowing with its level; the
     dashed place after the last one opens pictures of the others, two in a row, to add one at the end of the chain, the hint under the
-    board says what to do. The board keeps its size and the pedals their spacing: a row longer than the board scrolls side to
-    side on it (Shelf).
+    board says what to do. The board runs the whole width of the window and fades out at its edges, with whatever stands
+    there. It keeps its size and the pedals their spacing: a row that is longer scrolls side to side on it (Shelf).
 
     Drag a pedal along the board to move it (the others make room, everything glides); right-click a pedal to take it off.
     Its footswitch, or a double-click on it, turns it on and off, its knobs are the pedal's parameters. */
@@ -73,10 +73,11 @@ public:
     void add (PedalId);
 
     /** The pictures' geometry (their units): the board, the row of pedals and the place after them, the hint. */
-    static constexpr float boardW = 1280.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
+    static constexpr float boardW = 1600.0f, boardY = 596.0f, boardH = 200.0f, boardZ = 24.0f;
     static constexpr float pedalTop = 300.0f, placeH = 400.0f, placeDrop = 52.0f, rowCentre = 800.0f, hintY = 902.0f;
-    /** Between the pedals; the width of the place; how far in from the board's ends a row that scrolls begins and ends. */
-    static constexpr float gap = 50.0f, placeW = 230.0f, inset = 26.0f;
+    /** Between the pedals; the width of the place; how far in from the window's edges a row that scrolls begins and ends:
+        where the fade is over. */
+    static constexpr float gap = 50.0f, placeW = 230.0f, inset = 160.0f;
 
 private:
     static constexpr int numPedals = (int) PedalId::count;

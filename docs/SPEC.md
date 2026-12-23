@@ -145,9 +145,10 @@ and sixteen more of our own.
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one:
   it opens pictures of the pedals that are not on the board (`AddPicker`), two in a row, scrolling, without names; the one under
   the pointer glows, a click adds it, Esc or a click beside them closes them.
-  A double-click on a pedal, beside its controls, turns it on and off, too. The board keeps its size and the pedals their spacing:
+  A double-click on a pedal, beside its controls, turns it on and off, too. The board runs the whole width of the window and fades out over
+  the last 110 px at each edge, with what stands there; it keeps its size and the pedals their spacing:
   what doesn't fit is reached by scrolling side to side (`Shelf`: trackpad, wheel, the bar under the board, or a pedal held at an
-  end) and fades out at the board's ends. Over a knob, up and down turns the knob. Bend's treadle is dragged up to press the toe down.
+  end). Over a knob, up and down turns the knob. Bend's treadle is dragged up to press the toe down.
 - **Amp** (1B): the head, large, over the top of its cab, fading out downwards; every control on it works (knobs, Bright and
   Crunch switches, the High/Low jacks move the cable, the lamps, Standby, Power). Below, the row of amps to click. Each head has
   its own front (`AmpArt::layout`): Reaper's (`AmpArtReaper.cpp`) has cut corners, a window hung with a cloak's folds and a
