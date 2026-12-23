@@ -75,7 +75,7 @@ namespace
     {
         auto& cab = dynamic_cast<CabView&> (e.getViewComponent (View::cab));
         auto& h = cab.getMicHandle (0);
-        const auto from = h.getLocalPoint (&cab, cab.micOnScreen (0)), to = h.getLocalPoint (&cab, cab.speakerOnScreen (2, 0.55f, 40.0f));
+        const auto from = h.getLocalPoint (&cab, cab.micOnScreen (0)), to = h.getLocalPoint (&cab, cab.speakerOnScreen (0, 2, 0.55f, 40.0f));
         h.mouseDown (mouse (h, from, {}, from));
         h.mouseDrag (mouse (h, to, {}, from, 1, true));
         auto& r = cab.getMicHandle (1);
@@ -126,7 +126,7 @@ static test::Suite dragMic ("cab view: dragging a mic sets its speaker and posit
 
     // over the lower left speaker, a little more than half way out
     const auto from = h.getLocalPoint (&cab, cab.micOnScreen (0));
-    const auto to = h.getLocalPoint (&cab, cab.speakerOnScreen (2, 0.6f, 200.0f));
+    const auto to = h.getLocalPoint (&cab, cab.speakerOnScreen (0, 2, 0.6f, 200.0f));
     h.mouseDown (mouse (h, from, {}, from));
     h.mouseDrag (mouse (h, from + (to - from) * 0.5f, {}, from, 1, true));
     h.mouseDrag (mouse (h, to, {}, from, 1, true));
@@ -137,11 +137,11 @@ static test::Suite dragMic ("cab view: dragging a mic sets its speaker and posit
     test::check (juce::roundToInt (test::get (*w.p, ids::mic (0, "speaker"))) == 2, "speaker: " + juce::String (test::get (*w.p, ids::mic (0, "speaker"))));
     test::check (std::abs (test::get (*w.p, ids::mic (0, "pos")) - 0.6f) < 0.02f, "position: " + juce::String (test::get (*w.p, ids::mic (0, "pos"))));
     test::check (std::abs (cab.micAngle (0) - 200.0f) < 1.0f || std::abs (cab.micAngle (0) + 160.0f) < 1.0f, "the angle round the speaker is kept");
-    test::check (cab.micOnScreen (0).getDistanceFrom (cab.speakerOnScreen (2, 0.6f, 200.0f)) < 1.0f, "the mic is drawn where it was dropped");
+    test::check (cab.micOnScreen (0).getDistanceFrom (cab.speakerOnScreen (0, 2, 0.6f, 200.0f)) < 1.0f, "the mic is drawn where it was dropped");
 
     // past the rim it stays on the rim
     const auto start = cab.micOnScreen (0);
-    const auto far = cab.speakerOnScreen (2, 3.0f, 270.0f);
+    const auto far = cab.speakerOnScreen (0, 2, 3.0f, 270.0f);
     auto& h2 = cab.getMicHandle (0);
     drag (h2, h2.getLocalPoint (&cab, start), h2.getLocalPoint (&cab, far));
     w.frames (1);
@@ -618,7 +618,7 @@ static test::Suite otherCabs ("cab view: mics stand only where a cab has a speak
     auto dragTo = [&] (int s, float pos)
     {
         // slowly, as a hand does: the handle moves along under the pointer
-        const auto from = cab.micOnScreen (0), to = cab.speakerOnScreen (s, pos, 200.0f);
+        const auto from = cab.micOnScreen (0), to = cab.speakerOnScreen (0, s, pos, 200.0f);
         const auto down = h.getLocalPoint (&cab, from);
         h.mouseDown (mouse (h, down, {}, down));
         constexpr int steps = 100;
@@ -644,8 +644,8 @@ static test::Suite otherCabs ("cab view: mics stand only where a cab has a speak
     for (int side : { 0, 1 }) test::set (p, ids::cab (side), (float) (int) CabModel::chime2x12);
     test::set (p, ids::mic (0, "speaker"), 2.0f);
     w.frames (2);
-    const auto at = cab.micOnScreen (0), there = cab.speakerOnScreen (0, test::get (p, ids::mic (0, "pos")), cab.micAngle (0));
-    test::check (at.getDistanceFrom (there) < 1.0f, "an empty place: the mic is at the speaker above it");
+    const auto at = cab.micOnScreen (0), there = cab.speakerOnScreen (0, 0, test::get (p, ids::mic (0, "pos")), cab.micAngle (0));
+    test::check (at.getDistanceFrom (there) < 1.0f, "the column's other place: the mic is at its speaker");
     // two cabs: split, each half its own
     test::set (p, ids::cab (1), (float) (int) CabModel::glass2x12);
     w.frames (2);
@@ -653,6 +653,78 @@ static test::Suite otherCabs ("cab view: mics stand only where a cab has a speak
     const int builds = cab.getArt().bigBuilds();
     w.frames (60);
     test::check (cab.getArt().bigBuilds() == builds, "built once");
+});
+
+static test::Suite lowCabs ("cab view: a 2x12 has its speakers side by side and is about half as tall", []
+{
+    Window w (View::cab);
+    auto& p = *w.p;
+    auto& cab = w.cab();
+    auto put = [&] (CabModel l, CabModel r)
+    {
+        test::set (p, ids::cab (0), (float) (int) l);
+        test::set (p, ids::cab (1), (float) (int) r);
+        w.frames (2);
+    };
+    // how far the foot of what is clicked is from where the head stands
+    auto headOff = [&] { return (float) (cab.getHead().getBottom() + cab.getY()) - cab.getArt().geometry().hb * art::kMockupUnit; };
+    put (CabModel::modern4x12, CabModel::modern4x12);
+    const auto tall = cab.getArt().cabGeometry (0);
+    const auto headTall = cab.getHead().getBounds();
+    const float off = headOff();
+    for (auto c : { CabModel::chime2x12, CabModel::glass2x12 })
+    {
+        const juce::String name (cabName (c));
+        put (c, c);
+        const auto low = cab.getArt().cabGeometry (0);
+        const auto& s = low.speakers;
+        test::check (juce::approximatelyEqual (s[0].y, s[1].y) && s[0] == s[2] && s[1] == s[3] && s[1].x - s[0].x > 2.0f * low.rim(), name + ": two speakers next to each other");
+        test::check (juce::approximatelyEqual (low.cw, tall.cw) && juce::approximatelyEqual (low.speakerRadius, tall.speakerRadius) && juce::approximatelyEqual (low.floor, tall.floor), "as wide, the same speakers, on the same floor");
+        test::check (low.ch > 0.5f * tall.ch && low.ch < 0.6f * tall.ch, "about half as tall: " + juce::String (low.ch / tall.ch, 2));
+        for (auto q : s) test::check (juce::Rectangle<float> (low.gx, low.gyc, low.gw, low.ghh).contains (juce::Rectangle<float> (2.0f * low.rim(), 2.0f * low.rim()).withCentre (q)), "inside the grille");
+        test::check (cab.getHead().getY() > headTall.getY() + 100 && std::abs (headOff() - off) < 1.5f, "the head stands on it, and is clicked there");
+        for (int side : { 0, 1 })
+        {
+            const auto at = cab.getMicHandle (side).getBounds().toFloat();
+            test::check (at.expanded (2.0f).contains (cab.micOnScreen (side)), "the mic can be taken where it is drawn");
+        }
+    }
+    // next to a 4x12 it stands on its side, whichever side that is: as tall, both speakers on its half, a mic on either
+    for (auto c : { CabModel::chime2x12, CabModel::glass2x12 })
+        for (int side : { 0, 1 })
+        {
+            const juce::String name = juce::String (cabName (c)) + (side == 0 ? " on the left: " : " on the right: ");
+            put (side == 0 ? c : CabModel::reaper4x12, side == 0 ? CabModel::reaper4x12 : c);
+            const auto& a = cab.getArt();
+            const auto up = a.cabGeometry (side), other = a.cabGeometry (1 - side);
+            test::check (a.isSplit() && up.isUpright() && ! other.isUpright() && juce::approximatelyEqual (up.ch, other.ch) && juce::approximatelyEqual (up.floor, other.floor), name + "on its side, as tall as the 4x12");
+            test::check (cab.getHead().getBounds() == headTall, "the head stands where it does on a 4x12");
+            const float way = side == 0 ? -1.0f : 1.0f;
+            test::check (juce::approximatelyEqual (up.speakers[0].x, up.speakers[3].x) && up.speakers[3].y - up.speakers[0].y > 2.0f * up.rim()
+                         && way * (up.speakers[0].x - up.cx) > up.rim() + 5.0f, "its speakers one over the other, clear of the middle");
+            test::check (std::abs ((side == 0 ? up.cx0 : up.cx0 + up.cw) - (side == 0 ? other.cx0 : other.cx0 + other.cw)) < 0.01f, "its outside where the 4x12's would be");
+            auto& h = cab.getMicHandle (side);
+            for (int place = 0; place < limits::numSpeakers; ++place)
+            {
+                if (! cabHasSpeaker (c, place)) continue;
+                const auto from = cab.micOnScreen (side), to = cab.speakerOnScreen (side, place, 0.3f, 200.0f), down = h.getLocalPoint (&cab, from);
+                h.mouseDown (mouse (h, down, {}, down));
+                for (int i = 1; i <= 100; ++i) h.mouseDrag (mouse (h, h.getLocalPoint (&cab, from + (to - from) * ((float) i / 100.0f)), {}, down, 1, true));
+                h.mouseUp (mouse (h, h.getLocalPoint (&cab, to), {}, down, 1, true));
+                w.frames (2);
+                test::check (juce::roundToInt (test::get (p, ids::mic (side, "speaker"))) == place && cab.micOnScreen (side).getDistanceFrom (to) < 1.0f, "a mic dragged to its place " + juce::String (place));
+            }
+        }
+    // the Amp view's head doesn't move with the cab
+    Window v (View::amp);
+    auto& amp = v.amp();
+    const float stands = amp.getArt().geometry().hb, top = amp.getArt().cabGeometry (0).cy0;
+    const int builds = amp.getArt().bigBuilds();
+    for (int side : { 0, 1 }) test::set (*v.p, ids::cab (side), (float) (int) CabModel::glass2x12);
+    v.frames (2);
+    const auto& low = amp.getArt().cabGeometry (0);
+    test::check (amp.getArt().bigBuilds() == builds + 1 && std::abs (amp.getArt().geometry().hb - stands) < 0.01f && std::abs (low.cy0 - top) < 0.01f
+                 && juce::approximatelyEqual (low.speakers[0].y, low.speakers[1].y), "the Amp view: only the cab is drawn again, its top where it was");
 });
 
 static test::Suite cached ("amp and cab art: built once, not per frame", []

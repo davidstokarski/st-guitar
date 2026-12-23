@@ -115,6 +115,7 @@ AmpView::AmpView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::am
     // wider than elsewhere, as the picture's lines read on the larger head
     o.lineScale = 1.3f;
     o.mics = false;
+    o.headStays = true;
     shownAmp = proc.readSettings().amp;
     art.setAmp (shownAmp);
     art.setCab (AmpArt::CabFace::of (proc.readMic (0).cab, proc.hasImpulseResponse (0)), AmpArt::CabFace::of (proc.readMic (1).cab, proc.hasImpulseResponse (1)));

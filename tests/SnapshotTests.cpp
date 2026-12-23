@@ -17,6 +17,8 @@ namespace
     test::Shot glassC  ("1M_cab_glass", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 3.0f); test::set (p, ids::cab (0), 3.0f); test::set (p, ids::cab (1), 3.0f); });
     test::Shot twoCabs ("1O_cab_chime_glass", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 2.0f); test::set (p, ids::cab (0), 2.0f); test::set (p, ids::cab (1), 3.0f); });
     test::Shot fourCabs ("1P_cab_modern_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::cab (1), 1.0f); });
+    test::Shot oneOfEach ("1T_cab_glass_reaper", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::ampModel, 1.0f); test::set (p, ids::cab (0), 3.0f); test::set (p, ids::cab (1), 1.0f); });
+    test::Shot upright ("1U_amp_modern_chime", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::cab (1), 2.0f); });
     // the docks open, the pointer on one of the pictures
     void pointAt (Dock& d, int item)
     {

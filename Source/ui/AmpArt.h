@@ -5,19 +5,26 @@
 namespace stg::art
 {
 
-/** The numbers of the stack, the head standing on its 4x12 (`stack` in docs/design/mockup/gtr/amp5.mjs), in the pictures' units. */
+/** The numbers of the stack, the head standing on its cab (`stack` in docs/design/mockup/gtr/amp5.mjs), in the pictures' units.
+    A 4x12 is about as tall as it is wide; a 2x12, its two speakers side by side, is as wide and a little over half as tall;
+    next to a 4x12 it stands on its side, as tall as that and a little over half as wide. */
 struct StackGeometry
 {
+    enum class Shape { tall, low, uprightLeft, uprightRight };     // a 4x12; a 2x12; a 2x12 on its side, on the left or the right
+    Shape shape = Shape::tall;
     float cx = 800.0f, floor = 956.0f, hw = 480.0f;           // where it stands, how wide the head is
-    float hh = 0, cw = 0, ch = 0;                              // head height, cab width and height
+    float hh = 0, cw = 0, ch = 0, cabX = 0;                    // head height, cab width, height and middle
     float cx0 = 0, cy0 = 0, hx = 0, hy = 0, hb = 0;            // the cab's and the head's top left, the head's foot
     float fx0 = 0, fw = 0, gy0 = 0, py1 = 0, ky = 0;           // the head's front, its row of controls
     float gx = 0, gyc = 0, gw = 0, ghh = 0;                    // the cab's grille
     float speakerRadius = 0;
-    std::array<juce::Point<float>, 4> speakers {};             // upper left, upper right, lower left, lower right
+    std::array<juce::Point<float>, 4> speakers {};             // upper left, upper right, lower left, lower right; a 2x12
+                                                               // has one to a column (upright: to a row), at both of its places
     static constexpr float topCab = 30.0f, topHead = 22.0f, knobRadius = 7.4f;
 
-    static StackGeometry make (float cx, float floor, float hw);
+    static StackGeometry make (float cx, float floor, float hw, Shape);
+    bool isUpright() const noexcept { return shape == Shape::uprightLeft || shape == Shape::uprightRight; }
+    static bool isTwo (CabModel c) noexcept { return c == CabModel::chime2x12 || c == CabModel::glass2x12; }
     /** x of a control along the front (the pictures number them 0 .. 462). */
     float along (float v) const noexcept { return fx0 + fw * v / 462.0f; }
     /** The head with its top and handle; the cab with its top and feet. */
@@ -46,6 +53,9 @@ public:
         /** Nothing of the cab and the cable below this (pictures' units): the Amp view shows only the cab's top. */
         float cutBelow = 1.0e6f;
         bool mics = true;
+        /** The head stays where it stands on a 4x12, whatever cab is under it (a lower one ends higher up); otherwise the
+            cabs stand on the floor and the head on them. */
+        bool headStays = false;
     };
 
     /** A control on the head's front, as the views bind it. */
@@ -87,7 +97,10 @@ public:
     AmpArt();
     void build (const Options&);
     const Options& options() const noexcept { return opts; }
+    /** The head, and the cabs under it as one. */
     const StackGeometry& geometry() const noexcept { return geo; }
+    /** A side's cab. */
+    const StackGeometry& cabGeometry (int side) const noexcept { return cabGeo[(size_t) side]; }
     const std::vector<Control>& controls() const noexcept { return panel; }
     /** What a model's front has on it, and where. */
     static std::vector<Control> layout (AmpModel, const StackGeometry&);
@@ -107,7 +120,8 @@ public:
         /** As a mic's settings have it; an impulse response has no cab of its own and shows the plain one, grey. */
         static CabFace of (CabModel, bool impulseResponse);
     };
-    /** The cab: whole, or split down the middle when its sides differ. Returns true if that changed anything. */
+    /** The cab: whole, or split down the middle when its sides differ. A 2x12 next to a 4x12
+        stands on its side; with two 2x12s the stack is lower, and the head moves. Returns true if that changed anything. */
     bool setCab (CabFace left, CabFace right);
     bool isSplit() const noexcept { return split; }
     /** True if that changed the mic. */
@@ -132,7 +146,8 @@ public:
     juce::Point<float> tagCentre (int side) const;
     /** The mic's drawing and its tag, to hit. */
     juce::Path micHitArea (int side) const;
-    /** The place on the cab (0..3) where a side's mic stands: a speaker its cab has, on its own half while the cab is split. */
+    /** The place on the cab (0..3) where a side's mic stands: a speaker its cab has, on its own half while the cab is split
+        (an upright 2x12 is all on that half). */
     int standsAt (int side, int speaker) const noexcept;
     /** Speaker and position (0..1) for a point a side's capsule is dragged to, and the angle round the speaker. */
     void placeFor (int side, juce::Point<float> anchor, int& speaker, float& position, float& angle) const;
@@ -164,6 +179,7 @@ private:
 
     Options opts;
     StackGeometry geo;
+    std::array<StackGeometry, 2> cabGeo;
     std::vector<Control> panel;
     juce::AffineTransform toView;
     float fadeFrom = 0.0f, fadeTo = 0.0f;
@@ -182,6 +198,7 @@ private:
     float flowKey = -1.0f;
 
     std::vector<LineArt*> all();
+    void layStack();
     void layPanel();
     void buildHead();
     void buildBody();                                          // the box with its top and handle, rounded corners
@@ -204,7 +221,7 @@ private:
     void glassPointer (LineArt&, const Control&, float value) const;
     void buildCab();
     // the cabs (AmpArtCab.cpp)
-    void drawCab (LineArt&, const CabFace&) const;
+    void drawCab (LineArt&, int side) const;
     void buildCable();
     void buildMic (int side);
     void applyMasks();

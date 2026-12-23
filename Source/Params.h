@@ -178,7 +178,7 @@ juce::StringArray micNames();
 const char* cabName (CabModel);
 juce::StringArray cabNames();
 /** Which of the four places on the front (0 .. 3) a mic set to `speaker` stands at. A 4x12 has a speaker at each; a 2x12 has
-    two, on a diagonal, and a mic set to one of the empty places stands at the speaker in the same column. */
+    two, one to a column (and to a row, when it stands on its side), and a mic set to a column's other place stands at the same speaker. */
 int cabPlace (CabModel, int speaker) noexcept;
 inline bool cabHasSpeaker (CabModel c, int place) noexcept { return cabPlace (c, place) == place; }
 const char* ampName (AmpModel);

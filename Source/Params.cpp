@@ -36,8 +36,8 @@ juce::StringArray cabNames()
 int cabPlace (CabModel c, int speaker) noexcept
 {
     const int s = juce::jlimit (0, limits::numSpeakers - 1, speaker);
-    if (c == CabModel::chime2x12) return s % 2 == 0 ? 0 : 3;     // upper left, lower right
-    if (c == CabModel::glass2x12) return s % 2 == 0 ? 2 : 1;     // lower left, upper right
+    if (c == CabModel::chime2x12) return s % 2 == 0 ? 0 : 3;     // left, right (which place of the column stands for the speaker is part of its sound)
+    if (c == CabModel::glass2x12) return s % 2 == 0 ? 2 : 1;
     return s;
 }
 

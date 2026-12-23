@@ -35,8 +35,8 @@ public:
     juce::Component& getHead() const noexcept;
     /** Where a side's mic aims (its capsule), in this view's coordinates. */
     juce::Point<float> micOnScreen (int side) const;
-    /** A point on a speaker (0..3) at a position (0..1) and an angle round it, in this view's coordinates. */
-    juce::Point<float> speakerOnScreen (int speaker, float position, float angle) const;
+    /** A point on a speaker (0..3) of a side's cab at a position (0..1) and an angle round it, in this view's coordinates. */
+    juce::Point<float> speakerOnScreen (int side, int speaker, float position, float angle) const;
     Dock& getDock() noexcept { return dock; }
     /** Puts a cab on the left side, the right side or both, as the dock does. */
     void chooseCab (CabModel, bool leftSide, bool rightSide);

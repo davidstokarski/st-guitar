@@ -21,7 +21,8 @@ Only these, even where a picture shows more:
 - Cabs, one for each amp, in its colour: **4x12 Modern** (Tight; a large closed-back straight 4x12), **4x12 Reaper** (a compact
   closed 4x12: a tighter low end, a darker top), **2x12 Chime** (open back, two light speakers: little thump, a tall bright double
   peak) and **2x12 Glass** (open back, two heavy speakers: firmer lows, smooth highs). Any amp plays through any cab, each side
-  through its own; or per side an impulse response from a file instead.
+  through its own; or per side an impulse response from a file instead. Of the four places a mic can be set to, a 2x12's two
+  speakers are one per column and row (`cabPlace`); which of the column's two it is belongs to its sound, not to the drawing.
 - Microphones: Dynamic 57, Ribbon 121, Dynamic 421, Large 87, Small 84.
 - EQ: ST EQ's engine and display, drawn like the rest of the window.
 - Rack: Compressor, Delay, Reverb.
@@ -167,8 +168,10 @@ and sixteen more of our own.
   (`AmpArtGlass.cpp`) a window of cut glass whose corners spark, eight skirted knobs, a Bright switch and a jewel. What they share is in
   `AmpArtKit.h`. Squeeze's eight lights on the board show how far it is down.
 - **Cab** (1C, 1D, 1E): the head on its cab in the middle (click the head to go to Amp); each mic drawn on its speaker, dragged
-  over the cab's speakers to set speaker and position, with its L / R tag. The cabs (`AmpArtCab.cpp`) share one outside, so any two
-  can stand as halves, and take the look of their heads: cut corners and a cloak's folds parting round Reaper's speakers, Chime's
+  over the cab's speakers to set speaker and position, with its L / R tag. The cabs (`AmpArtCab.cpp`) are all equally wide, so any two
+  can stand as halves; a 2x12 has its two speakers side by side and is a little over half as tall as a 4x12. Next to a
+  4x12 it stands on its side, as tall as that, both speakers on its half. The stack stands on the floor, so the head is lower on a
+  2x12 (in the Amp view the head stays and the cab hangs from it). They take the look of their heads: cut corners and a cloak's folds parting round Reaper's speakers, Chime's
   lattice bent by the rings of its two, cut glass and sparks on Glass's. A panel each side, in its cab's colour: the mic menu
   (models, then "Impulse response...") joined to its power button (drawn like the menu, never lit), four knobs like
   the amp's (Position, Distance, Level, Pan: value, then the engraved caption; their scale lit up to the value), Room send as a

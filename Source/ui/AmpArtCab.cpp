@@ -1,10 +1,11 @@
 #include "AmpArtKit.h"
 
-/*  The cabs, in the same lines as the heads they belong to, all with the same outside, so that any two make one split cab:
+/*  The cabs, in the same lines as the heads they belong to, all equally wide, so that any two make one split cab; the 4x12s
+    share one outside and so do the 2x12s, two speakers side by side and about half as tall. Next to a 4x12 a 2x12 stands on its side, as tall as that:
     - 4x12 Modern: metal corners, a grille whose lines flow round four speakers;
     - 4x12 Reaper: cut corners, a cloak's folds hanging in front of four speakers with faceted caps;
-    - 2x12 Chime: leather corners and a cord, a lattice of cloth that two speakers on a diagonal bend with their rings;
-    - 2x12 Glass: a bright frame, a grille of cut glass whose corners spark, two speakers on the other diagonal. */
+    - 2x12 Chime: leather corners and a cord, a lattice of cloth that the speakers bend with their rings;
+    - 2x12 Glass: a bright frame, a grille of cut glass whose corners spark. */
 namespace stg::art
 {
 
@@ -152,10 +153,16 @@ namespace
             art.halo (outline, 0.26f, 5.0f * lw, 8.0f);
             if (s.floor + 8.0f >= yMax) return;
             juce::Path floorGlow;
-            floorGlow.addEllipse (s.cx - s.cw * 0.6f, s.floor + 8.0f - 18.0f, s.cw * 1.2f, 36.0f);
+            floorGlow.addEllipse (s.cabX - s.cw * 0.6f, s.floor + 8.0f - 18.0f, s.cw * 1.2f, 36.0f);
             art.halo (floorGlow, 0.22f, 36.0f, 30.0f);
         }
-        void feet() const { for (float x : { s.cx0 + s.cw * 0.08f, s.cx0 + s.cw * 0.84f }) ln (rr (x, s.cy0 + s.ch, s.cw * 0.08f, 9.0f, 3.0f), 0.6f); }
+        /** On its side a cab's inner edge lies under the line down the middle: nothing is put there (sx: 1 = left edge, -1 = right). */
+        bool hidden (float sx) const { return s.shape == (sx > 0.0f ? StackGeometry::Shape::uprightRight : StackGeometry::Shape::uprightLeft); }
+        void feet() const
+        {
+            for (float sx : { 1.0f, -1.0f })
+                if (const float x = sx > 0.0f ? s.cx0 + s.cw * 0.08f : s.cx0 + s.cw * 0.84f; ! hidden (sx)) ln (rr (x, s.cy0 + s.ch, s.cw * 0.08f, 9.0f, 3.0f), 0.6f);
+        }
         /** A round screw on a speaker's rim. */
         void screws (P c, std::initializer_list<float> angles) const
         {
@@ -370,6 +377,7 @@ namespace
         for (int i = 0; i < 4; ++i)
         {
             const float sx = i % 2 == 0 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f, x = sx > 0 ? s.cx0 : s.cx0 + s.cw, y = sy > 0 ? s.cy0 : s.cy0 + s.ch;
+            if (d.hidden (sx)) continue;
             for (float k : { 42.0f, 37.5f })
             {
                 juce::Path p;
@@ -466,6 +474,7 @@ namespace
         for (int i = 0; i < 4; ++i)
         {
             const float sx = i % 2 == 0 ? 1.0f : -1.0f, sy = i < 2 ? 1.0f : -1.0f, x = sx > 0 ? s.cx0 : s.cx0 + s.cw, y = sy > 0 ? s.cy0 : s.cy0 + s.ch;
+            if (d.hidden (sx)) continue;
             d.ln (segment (x, y + sy * 27.0f, x + sx * 27.0f, y), 0.8f);
             d.ln (segment (x, y + sy * 22.0f, x + sx * 22.0f, y), 0.35f);
             d.ln (circle (x + sx * 7.5f, y + sy * 7.5f, 2.0f), 0.7f);
@@ -480,8 +489,8 @@ namespace
         d.ln (roundedBox (g.expanded (2.0f), 5.0f), 0.3f);
         d.ln (roundedBox (g, 4.0f), 0.95f);
         const auto w = g.reduced (4.0f);
-        constexpr int columns = 9, rows = 9;
-        auto at = [&w] (int i, int j)
+        const int columns = s.isUpright() ? 7 : 13, rows = s.isUpright() ? 13 : 7;
+        auto at = [&] (int i, int j)
         {
             const float dx = w.getWidth() / (float) columns, dy = w.getHeight() / (float) rows;
             P p (w.getX() + ((float) i + (j % 2 != 0 ? 0.5f : 0.0f)) * dx, w.getY() + (float) j * dy);
@@ -489,7 +498,12 @@ namespace
             return p;
         };
         auto shown = [&] (P q) { return w.contains (q) && d.clear (q, 5.0f); };
-        auto edge = [&] (P a, P b, float o) { d.ln (keptLine (60, [a, b] (float t) { return a + (b - a) * t; }, shown), o); };
+        auto edge = [&] (P a, P b, float o)
+        {
+            const auto p = keptLine (60, [a, b] (float t) { return a + (b - a) * t; }, shown);
+            const auto size = p.getBounds();
+            if (size.getWidth() + size.getHeight() > 4.0f) d.ln (p, o);          // (no specks left beside a rim)
+        };
         for (int j = 0; j < rows; ++j)
             for (int i = -1; i <= columns; ++i)
             {
@@ -511,10 +525,13 @@ namespace
                         }
                 }
             }
-        for (auto [i, j, r] : { std::tuple { 1, 1, 13.0f }, std::tuple { 3, 3, 9.0f }, std::tuple { 5, 8, 9.0f }, std::tuple { 7, 7, 15.0f }, std::tuple { 4, 5, 10.0f }, std::tuple { 8, 5, 7.0f } })
+        using Spark = std::tuple<int, int, float>;
+        const auto sparks = s.isUpright() ? std::vector<Spark> { { 3, 6, 12.0f }, { 1, 6, 9.0f }, { 6, 7, 9.0f }, { 0, 1, 7.0f }, { 6, 12, 7.0f } }
+                                          : std::vector<Spark> { { 6, 1, 13.0f }, { 6, 5, 11.0f }, { 12, 6, 7.0f }, { 0, 1, 7.0f } };
+        for (auto [i, j, r] : sparks)
         {
             const auto c = at (i, j);
-            if (! d.clear (c, r + 5.0f) || c.y > d.yMax) continue;
+            if (! d.clear (c, r + 5.0f) || ! w.reduced (0.6f * r).contains (c) || c.y > d.yMax) continue;
             const auto p = spark (c, r);
             d.art.fill (p, style::hardwareFace());
             d.ln (p, 0.95f);
@@ -546,11 +563,12 @@ AmpArt::CabFace AmpArt::CabFace::of (CabModel m, bool impulseResponse)
     return { impulseResponse ? CabModel::modern4x12 : m, style::sideColour (m, impulseResponse) };
 }
 
-void AmpArt::drawCab (LineArt& a, const CabFace& cab) const
+void AmpArt::drawCab (LineArt& a, int side) const
 {
+    const auto& cab = cabs[(size_t) side];
     a.clear();
     a.setColour (cab.colour);
-    const Drawing d { a, geo, cab.model, line(), opts.cutBelow };
+    const Drawing d { a, cabGeo[(size_t) side], cab.model, line(), opts.cutBelow };
     switch (cab.model)
     {
         case CabModel::reaper4x12: reaper (d); break;

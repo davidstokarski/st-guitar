@@ -71,9 +71,17 @@ struct CabView::MicHandle : public st::ParameterControl
             const int now = cabPlace (cab, juce::roundToInt (speaker.convertFrom0to1 (speaker.getValue())));
             showContextMenu ([this, now, cab] (juce::PopupMenu& m)
             {
-                const char* names[] = { "Upper left speaker", "Upper right speaker", "Lower left speaker", "Lower right speaker" };
+                using Form = art::StackGeometry::Shape;
+                const auto shape = owner.art.cabGeometry (side).shape;
+                auto nameOf = [shape] (int i) -> juce::String
+                {
+                    if (shape == Form::low) return i % 2 == 0 ? "Left speaker" : "Right speaker";
+                    if (shape != Form::tall) return i < 2 ? "Upper speaker" : "Lower speaker";
+                    const char* names[] = { "Upper left speaker", "Upper right speaker", "Lower left speaker", "Lower right speaker" };
+                    return names[i];
+                };
                 for (int i = 0; i < limits::numSpeakers; ++i)
-                    if (cabHasSpeaker (cab, i)) m.addItem (names[i], true, i == now, [safe = juce::Component::SafePointer<MicHandle> (this), i]
+                    if (cabHasSpeaker (cab, i)) m.addItem (nameOf (i), true, i == now, [safe = juce::Component::SafePointer<MicHandle> (this), i]
                     {
                         if (safe == nullptr) return;
                         safe->speaker.beginChangeGesture();
@@ -254,9 +262,9 @@ juce::Point<float> CabView::micOnScreen (int side) const
     return art.micAnchor (side).transformedBy (fromMockup());
 }
 
-juce::Point<float> CabView::speakerOnScreen (int speaker, float position, float angle) const
+juce::Point<float> CabView::speakerOnScreen (int side, int speaker, float position, float angle) const
 {
-    const auto& g = art.geometry();
+    const auto& g = art.cabGeometry (side);
     const auto c = g.speakers[(size_t) juce::jlimit (0, 3, speaker)];
     return art::polar (c.x, c.y, position * g.rim(), angle).transformedBy (fromMockup());
 }
@@ -266,17 +274,18 @@ void CabView::resized()
     art.setTransform (fromMockup());
     for (int side = 0; side < 2; ++side)
         panels[(size_t) side]->setBounds (MicPanel::frameFor (side).transformedBy (fromMockup()).getSmallestIntegerContainer().expanded (1));
+    placeHandles();
+    dock.place (fromMockup());
+}
+
+/** The head and the mics, to click and drag, where they are drawn: another cab moves them. */
+void CabView::placeHandles()
+{
     auto outline = art.headOutline();
     outline.applyTransform (fromMockup());
     head->setBounds (outline.getBounds().getSmallestIntegerContainer());
     outline.applyTransform (juce::AffineTransform::translation ((float) -head->getX(), (float) -head->getY()));
     head->hit = outline;
-    placeHandles();
-    dock.place (fromMockup());
-}
-
-void CabView::placeHandles()
-{
     for (int side = 0; side < 2; ++side)
     {
         auto& h = *handles[(size_t) side];

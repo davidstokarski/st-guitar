@@ -108,14 +108,19 @@ namespace
 }
 
 //==============================================================================
-StackGeometry StackGeometry::make (float cx, float floor, float hw)
+StackGeometry StackGeometry::make (float cx, float floor, float hw, Shape shape)
 {
     StackGeometry s;
+    s.shape = shape;
+    const bool low = shape == Shape::low, upright = s.isUpright();
     s.cx = cx; s.floor = floor; s.hw = hw;
     s.hh = hw / 2.95f;
-    s.cw = hw * 1.13f;
-    s.ch = s.cw * 0.98f;
-    s.cx0 = cx - s.cw * 0.5f;
+    const float wide = hw * 1.13f, side = 0.55f * wide;         // `side`: the short side of a 2x12
+    s.cw = upright ? side : wide;
+    s.ch = low ? side : wide * 0.98f;
+    // upright it keeps to the outside; its inner edge goes under the line down the middle, its grille ends just before that
+    s.cabX = shape == Shape::uprightLeft ? cx - 0.5f * (wide - side) : shape == Shape::uprightRight ? cx + 0.5f * (wide - side) : cx;
+    s.cx0 = s.cabX - s.cw * 0.5f;
     s.cy0 = floor - s.ch;
     s.hb = s.cy0 - 9.0f;
     s.hy = s.hb - s.hh;
@@ -125,14 +130,14 @@ StackGeometry StackGeometry::make (float cx, float floor, float hw)
     s.gy0 = s.hy + s.hh * 0.094f;
     s.py1 = s.hy + s.hh * 0.92f;
     s.ky = s.hy + s.hh * 0.765f;
-    const float b = s.cw * 0.062f;
+    const float b = wide * 0.062f;
     s.gx = s.cx0 + b;
     s.gyc = s.cy0 + b;
     s.gw = s.cw - 2.0f * b;
     s.ghh = s.ch - 2.0f * b;
-    s.speakerRadius = s.cw * 0.183f;
-    const float ox = s.cw * 0.232f, oy = s.ghh * 0.245f, my = s.cy0 + s.ch * 0.5f;
-    s.speakers = { P (cx - ox, my - oy), P (cx + ox, my - oy), P (cx - ox, my + oy), P (cx + ox, my + oy) };
+    s.speakerRadius = wide * 0.183f;
+    const float ox = upright ? 0.0f : wide * 0.232f, oy = low ? 0.0f : s.ghh * 0.245f, my = s.cy0 + s.ch * 0.5f;
+    s.speakers = { P (s.cabX - ox, my - oy), P (s.cabX + ox, my - oy), P (s.cabX - ox, my + oy), P (s.cabX + ox, my + oy) };
     return s;
 }
 
@@ -225,6 +230,24 @@ bool AmpArt::toggleValue (const AmpParams& a, const juce::String& id) noexcept
     return id == ids::ampBright ? a.bright : id == ids::ampCrunch ? a.crunch : id == ids::glassBright && a.glass.bright;
 }
 
+/** Where the head and both sides' cabs stand. */
+void AmpArt::layStack()
+{
+    using Shape = StackGeometry::Shape;
+    const std::array<bool, 2> two { StackGeometry::isTwo (cabs[0].model), StackGeometry::isTwo (cabs[1].model) };
+    const auto tall = StackGeometry::make (opts.cx, opts.floor, opts.hw, Shape::tall);
+    if (two[0] && two[1])
+    {
+        geo = StackGeometry::make (opts.cx, opts.floor, opts.hw, Shape::low);
+        if (opts.headStays) geo = StackGeometry::make (opts.cx, opts.floor + tall.cy0 - geo.cy0, opts.hw, Shape::low);
+        cabGeo = { geo, geo };
+        return;
+    }
+    geo = tall;
+    for (int side = 0; side < 2; ++side)
+        cabGeo[(size_t) side] = two[(size_t) side] ? StackGeometry::make (opts.cx, opts.floor, opts.hw, side == 0 ? Shape::uprightLeft : Shape::uprightRight) : tall;
+}
+
 /** The controls of the head that is on the cab now; every piece of them is to be drawn again. */
 void AmpArt::layPanel()
 {
@@ -240,7 +263,7 @@ void AmpArt::layPanel()
 void AmpArt::build (const Options& o)
 {
     opts = o;
-    geo = StackGeometry::make (o.cx, o.floor, o.hw);
+    layStack();
     layPanel();
     cableInput = -1;
     ampBuilt = false;
@@ -434,14 +457,14 @@ void AmpArt::buildFlow()
 void AmpArt::buildCab()
 {
     ++bigBuildCount;
-    drawCab (cabArt, cabs[0]);
+    drawCab (cabArt, 0);
     if (cabs[1].model == cabs[0].model)
     {
         cabArtRight = cabArt;                                   // the same drawing in its own colour
         cabArtRight.setColour (cabs[1].colour);
         cabArtRight.release();
     }
-    else drawCab (cabArtRight, cabs[1]);
+    else drawCab (cabArtRight, 1);
     squiggle.clear();
     const auto w = wavyLine();
     squiggle.topStroke (w, style::hardwareFace(), 7.0f);
@@ -467,9 +490,8 @@ juce::Path AmpArt::splitRight() const
     const auto end = p.getCurrentPosition();
     p.lineTo (end.x, s.floor + 62.0f);
     p.lineTo (s.cx + 800.0f, s.floor + 62.0f);
-    p.lineTo (s.cx + 800.0f, s.cy0 - 44.45f);
-    p.lineTo (s.cx + 242.0f * s.cw / 542.4f, s.cy0 - 44.45f);
-    p.lineTo (s.cx + 242.0f * s.cw / 542.4f, s.cy0 - 8.45f);
+    p.lineTo (s.cx + 800.0f, s.cy0 - 70.0f);                   // (behind the head the tops part straight up)
+    p.lineTo (s.cx, s.cy0 - 70.0f);
     p.closeSubPath();
     return p;
 }
@@ -623,6 +645,14 @@ bool AmpArt::setCab (CabFace left, CabFace right)
     if (! cabBuilt) return true;                                // build() draws it
     if (redraw)
     {
+        const float stood = geo.hb;
+        layStack();
+        if (std::abs (stood - geo.hb) > 0.01f)                  // the head stands higher or lower now: all of it is drawn there
+        {
+            const auto keep = opts;
+            build (keep);
+            return true;
+        }
         buildCab();
         for (auto* a : { &cabArt, &cabArtRight, &squiggle }) a->setTransform (toView);
         applyMasks();
@@ -642,7 +672,7 @@ int AmpArt::standsAt (int side, int speaker) const noexcept
 {
     const auto cab = cabs[(size_t) side].model;
     const int place = cabPlace (cab, speaker);
-    if (! split || place % 2 == side) return place;
+    if (! split || place % 2 == side || cabGeo[(size_t) side].isUpright()) return place;
     return cabHasSpeaker (cab, place ^ 1) ? place ^ 1 : cabPlace (cab, side);
 }
 
@@ -664,7 +694,7 @@ void AmpArt::setTarget (int side, int speaker)
     if (speaker >= 0 && speaker < 4)
     {
         piece.target.setColour (piece.state.colour);
-        const auto c = geo.speakers[(size_t) speaker];
+        const auto c = cabGeo[(size_t) side].speakers[(size_t) speaker];
         const auto ring = circle (c.x, c.y, geo.rim());
         piece.target.halo (ring, 0.3f, line (5.0f), 8.0f);
         piece.target.lit (ring, 1.4f);
@@ -698,7 +728,7 @@ void AmpArt::buildMic (int side)
 P AmpArt::micAnchor (int side) const
 {
     const auto& m = mics[(size_t) side].state;
-    const auto c = geo.speakers[(size_t) standsAt (side, m.speaker)];
+    const auto c = cabGeo[(size_t) side].speakers[(size_t) standsAt (side, m.speaker)];
     return polar (c.x, c.y, juce::jlimit (0.0f, 1.0f, m.position) * geo.rim(), m.angle);
 }
 
@@ -723,10 +753,11 @@ juce::Path AmpArt::micHitArea (int side) const
 
 void AmpArt::placeFor (int side, P anchor, int& speaker, float& position, float& angle) const
 {
+    const auto& at = cabGeo[(size_t) side].speakers;
     speaker = standsAt (side, side);
     for (int i = 0; i < limits::numSpeakers; ++i)
-        if (standsAt (side, i) == i && anchor.getDistanceFrom (geo.speakers[(size_t) i]) < anchor.getDistanceFrom (geo.speakers[(size_t) speaker])) speaker = i;
-    const auto d = anchor - geo.speakers[(size_t) speaker];
+        if (standsAt (side, i) == i && anchor.getDistanceFrom (at[(size_t) i]) < anchor.getDistanceFrom (at[(size_t) speaker])) speaker = i;
+    const auto d = anchor - at[(size_t) speaker];
     position = juce::jlimit (0.0f, 1.0f, d.getDistanceFromOrigin() / geo.rim());
     angle = d.getDistanceFromOrigin() < 0.01f ? mics[(size_t) side].state.angle : juce::radiansToDegrees (std::atan2 (d.x, -d.y));
 }
@@ -783,6 +814,7 @@ void AmpArt::applyMasks()
     const LineArt::Mask down = fadeTo > fadeFrom ? fadeDownMask (fadeFrom, fadeTo) : LineArt::Mask {};
     cabArt.setMask (down);
     cabArtRight.setMask (down);
+    squiggle.setMask (down);
     cable.setMask (down);
 }
 

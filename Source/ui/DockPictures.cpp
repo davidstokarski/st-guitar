@@ -117,18 +117,18 @@ DockPicture DockPicture::of (AmpModel model)
 DockPicture DockPicture::of (CabModel model)
 {
     DockPicture m;
-    constexpr float w = 58.0f, h = 58.0f;
+    const bool low = StackGeometry::isTwo (model), faceted = model == CabModel::reaper4x12;
+    const float w = 58.0f, h = low ? 33.0f : 58.0f;                 // a 2x12: two speakers side by side
     const juce::Rectangle<float> box (-w / 2, -h, w, h), grille = box.reduced (4.5f);
-    const bool four = model == CabModel::modern4x12 || model == CabModel::reaper4x12, faceted = model == CabModel::reaper4x12;
     m.size = { w, h };
     m.face = style::cabFace (model);
     m.outline = faceted ? cutCorners (box, 6.5f) : rr (box.getX(), box.getY(), w, h, 5.0f);
     m.line (m.outline, 1.0f);
     m.line (faceted ? cutCorners (grille, 5.0f) : roundedBox (grille, model == CabModel::glass2x12 ? 1.5f : 3.0f), 0.55f);
-    const float r = four ? 10.2f : 11.6f, off = four ? 11.7f : 11.4f;
+    const float r = 10.2f, off = 11.7f;
     std::vector<P> speakers;
     for (int i = 0; i < limits::numSpeakers; ++i)
-        if (cabHasSpeaker (model, i)) speakers.push_back (box.getCentre() + P (i % 2 == 0 ? -off : off, i < 2 ? -off : off));
+        if (cabHasSpeaker (model, i)) speakers.push_back (box.getCentre() + P (i % 2 == 0 ? -off : off, low ? 0.0f : i < 2 ? -off : off));
     auto clear = [&] (P q)
     {
         if (! grille.reduced (1.2f).contains (q)) return false;
@@ -137,7 +137,7 @@ DockPicture DockPicture::of (CabModel model)
     for (auto c : speakers)
     {
         m.line (faceted ? ring (c, r, 8) : circle (c.x, c.y, r), 0.9f);
-        if (! four) m.line (circle (c.x, c.y, 0.72f * r), 0.35f);
+        if (low) m.line (circle (c.x, c.y, 0.72f * r), 0.35f);
         m.line (faceted ? ring (c, 0.36f * r, 6) : circle (c.x, c.y, 0.36f * r), 0.7f);
     }
     if (model == CabModel::chime2x12)
