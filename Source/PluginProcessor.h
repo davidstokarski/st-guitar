@@ -131,12 +131,12 @@ private:
     // for the host, which can't see it: the board, the rack or an impulse response has changed; a preset has been loaded
     std::atomic<bool> restoring { true }, edited { false }, presetLoaded { false };
 
-    /** What setStateInformation was given, put right; nobody changes it after that. */
+    /** What setStateInformation was given, put right; nobody changes it after that (but for `mixed`). */
     struct Session
     {
         juce::ValueTree state;                      // not valid when it has none
         std::unique_ptr<juce::XmlElement> window;   // the rest of it: the window's part
-        bool mixed = false;                         // others set the parameters at the same time: only what it says itself counts
+        mutable std::atomic<bool> mixed { false };  // others set the parameters at the same time: only what it says itself counts
     };
     juce::CriticalSection sessionLock;              // for these three; held for a moment only, never while anyone is called
     std::shared_ptr<const Session> waiting;         // the last one that was set, until the trees have it
@@ -145,6 +145,8 @@ private:
     /** Message thread: gives the trees the session that waits, if one does. */
     void takeSession();
     void handleAsyncUpdate() override { takeSession(); }
+    /** A preset or the other of A/B was put in while a session waits: that one's own values count, not what the parameters are now. */
+    void sessionCounts();
     /** The session that waits, as it would be saved now; none: the trees have everything. */
     std::unique_ptr<juce::XmlElement> waitingSession() const;
     /** Message thread: gives the sound the board and the rack, and the impulse responses, that are in the trees; but while a session
@@ -167,11 +169,13 @@ private:
     /** Writes what the parameters are now over the values. */
     void keepCurrentValues (juce::ValueTree state) const;
     static void turnOldPhasesBack (juce::ValueTree state);
+    /** Puts what was saved while Tight's Gain and the Reaper's Drive had other scales on today's, with the sound it had. */
+    void rescaleOldGains (juce::ValueTree state, const juce::ValueTree& saved) const;
     /** What was saved before a parameter existed: gives that the value that keeps the sound. */
     void fillIn (juce::ValueTree state, const juce::ValueTree& saved, bool isSession) const;
 
     juce::ValueTree chainTree();
-    void openOldPreset();
+    bool openOldPreset();
     std::atomic<bool> couldHold { false };       // when the timer last looked
     std::atomic<float> holdNow { 0.0f };         // as set by anything but undo and redo
     void letGoOfHold();

@@ -25,8 +25,8 @@ namespace
 {
     constexpr int kBlock = 8;                          // knobs ease and coefficients follow per block of this many samples
 
-    constexpr double kPreGainFloor = 3.0e-4;           // what the pre-gain pot passes at 0 (-70 dB: Gain 0 plays clean)
-    constexpr double kPreGainTaper = 5.0;              // Gain 2 is about clean, 5 crunch, 7 and up high gain
+    constexpr double kPreGainFloor = 3.0e-4;           // what the pre-gain pot passes at 0 (-70 dB)
+    constexpr double kPreGainTaper = 5.0;              // at 3 it is about clean, at 5 it crunches, at 7 and up it is high gain
     constexpr double kBrightHz = 3800.0;               // the bright cap's shelf is full above this
 
     /** What stands in front of each stage: the share of the last plate's voltage that gets through, the coupling cap's
@@ -50,11 +50,37 @@ namespace
     constexpr double kSag = 0.25;                      // the headroom at full output: 1 / (1 + kSag)
     constexpr double kOutput = 0.58;                   // the transformer's output into the cab
 
-    double pregain (double gain) noexcept
+    double pregain (double pot) noexcept
     {
-        const double g = juce::jlimit (0.0, 1.0, gain / 10.0);
+        const double g = juce::jlimit (0.0, 1.0, pot / 10.0);
         return kPreGainFloor + (1.0 - kPreGainFloor) * std::pow (g, kPreGainTaper);
     }
+
+    /** What Bright lifts the treble by: +15 dB with the pot at 0, +3 dB at 10. */
+    double brightDb (double pot) noexcept { return 3.0 + 12.0 * std::pow (1.0 - juce::jlimit (0.0, 1.0, pot / 10.0), 1.5); }
+
+    /*  The Gain knob turns that pot (0..10) only where something changes: down to 2.5, where it is clean, and down to 5 with
+        Crunch, which has two stages less. From 5 up, without Crunch, knob and pot are the same. The further down the pot, the
+        less the stages after it give; part of that is made up for in front of Master. */
+    constexpr double kPotLow = 2.5, kPotLowCrunch = 5.0;
+    constexpr double kMakeupDb = 13.0, kMakeupDbCrunch = 15.0;                  // at 0; none where the makeup ends
+
+    double potOf (double knob) noexcept { return knob >= 5.0 ? knob : kPotLow + 0.5 * knob; }
+    double potOfCrunch (double knob) noexcept { return kPotLowCrunch + 0.5 * knob; }
+    /** The makeup in dB, for a pot no lower than the knob turns it. */
+    double makeup (double pot) noexcept { const double x = juce::jmax (0.0, 5.0 - pot) / (5.0 - kPotLow); return kMakeupDb * x * x; }
+    double makeupCrunch (double pot) noexcept { const double x = juce::jmax (0.0, 10.0 - pot) / (10.0 - kPotLowCrunch); return kMakeupDbCrunch * x * x; }
+}
+
+Amp::Knobs Amp::fromBarePot (Knobs old, bool bright, bool crunch) noexcept
+{
+    const double was = juce::jlimit (0.0, 10.0, (double) old.gain), pot = juce::jmax (crunch ? kPotLowCrunch : kPotLow, was);
+    const double knob = crunch ? 2.0 * (pot - kPotLowCrunch) : pot >= 5.0 ? pot : 2.0 * (pot - kPotLow);
+    // Master takes the makeup back, and under the pot's low end, where all is clean, what the pot took away. Bright did more down
+    // there: what it lifted the whole sound by is given back. Master is a square law.
+    const double less = (crunch ? makeupCrunch (pot) : makeup (pot)) + 20.0 * std::log10 (pregain (pot) / pregain (was))
+                        - (bright ? 0.9 * (brightDb (was) - brightDb (pot)) : 0.0);
+    return { (float) knob, (float) (old.master * std::pow (10.0, -less / 40.0)) };
 }
 
 struct Amp::Tubes
@@ -163,12 +189,16 @@ void Amp::reset() noexcept
 void Amp::updateGains() noexcept
 {
     set.input = 1.0 - 0.5 * input.value;
-    set.pre = pregain (gain.value);
-    const double g = juce::jlimit (0.0, 1.0, gain.value / 10.0);
-    set.bright = std::pow (10.0, bright.value * (3.0 + 12.0 * std::pow (1.0 - g, 1.5)) / 20.0);   // +15 dB at Gain 0 .. +3 dB at 10
     set.crunch = crunch.value;
-    const double m = master.value / 10.0;
-    set.master = kMasterMax * m * m;
+    // The pot goes to Crunch's place ahead of the crossfade. The two stages that leave don't hear of it: `hold` gives them what
+    // the pot would pass on without Crunch, or they would distort a clean sound on their way out and in.
+    const double left = 1.0 - crunch.value, lead = 1.0 - left * left * left;
+    const double pot = potOf (gain.value), crunched = potOfCrunch (gain.value), at = pot + lead * (crunched - pot);
+    set.pre = pregain (at);
+    set.hold = pregain (pot) / set.pre;
+    set.bright = std::pow (10.0, bright.value * brightDb (at) / 20.0);
+    const double m = master.value / 10.0, more = makeup (pot);
+    set.master = kMasterMax * m * m * std::pow (10.0, (more + crunch.value * crunch.value * (makeupCrunch (crunched) - more)) / 20.0);
     set.presence = std::pow (1.0 - 0.09 * presence.value, 2.5);         // what is left of the feedback in the highs,
     set.resonance = std::pow (1.0 - 0.097 * resonance.value, 2.4);       // and in the lows
 }
@@ -211,7 +241,7 @@ double Amp::tick (Channel& c, double x, const Glide& g) const noexcept
     v = g.pre * c.bright.highShelf (c.tight.hp (v, gTight), gBright, g.bright);
     const double two = stage (c, 1, v);
     double four = 0.0;
-    if (g.crunch < 1.0) four = stage (c, 3, stage (c, 2, two));
+    if (g.crunch < 1.0) four = stage (c, 3, stage (c, 2, g.hold * two));
     v = stage (c, 4, four + g.crunch * (two - four));
 
     v = power (c, c.splitter.lp (g.master * g.stack.run (c.plateTop.lp (v, gPlate), c.stack), gSplitter), g);
@@ -232,13 +262,15 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
     master.target = juce::jlimit (0.0, 10.0, (double) p.master);
     input.target = p.input == AmpInput::low ? 1.0 : 0.0;
     bright.target = p.bright ? 1.0 : 0.0;
-    crunch.target = p.crunch ? 1.0 : 0.0;
+    crunchSwitch.target = p.crunch ? 1.0 : 0.0;
 
-    if (fresh)
+    const bool wakes = silent && wanted > 0.0f;           // out of standby: the knobs may stand anywhere by now
+    if (fresh || wakes)
     {
         fresh = false;
-        for (auto* e : { &gain, &low, &mid, &high, &presence, &resonance, &master, &input, &bright, &crunch }) e->snap (e->target);
-        standbyGain = wanted;
+        for (auto* e : { &gain, &low, &mid, &high, &presence, &resonance, &master, &input, &bright, &crunchSwitch }) e->snap (e->target);
+        crunch.snap (crunchSwitch.value);
+        if (! wakes) standbyGain = wanted;
         updateGains();
         updateStack();
     }
@@ -264,7 +296,15 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
         const int end = juce::jmin (n, start + kBlock);
         const double inv = 1.0 / (double) (end - start);
         bool gains = false, tone = false;
-        for (auto* e : { &gain, &master, &input, &bright, &crunch, &presence, &resonance }) gains = e->step (ease) || gains;
+        // Another preset's knobs at once: what makes it louder waits for what makes it softer, or both together would be a burst.
+        // Crunch counts too: on, two stages leave, off, they come back. The wait is over when what falls is about 3 dB from
+        // where it goes: a knob that follows a fade is never further behind, so two that are moved against each other go together.
+        const bool falls = gain.value > gain.target + 1.0 || master.value > 1.2 * master.target + 0.3;
+        const bool leaving = crunchSwitch.target > 0.5 && crunch.value < 0.97;
+        if (crunchSwitch.target > 0.5 || ! falls) crunchSwitch.step (2.0 * ease);
+        crunch.target = crunchSwitch.value;
+        for (auto* e : { &gain, &master }) if (e->target <= e->value || ! (falls || leaving)) gains = e->step (ease) || gains;
+        for (auto* e : { &input, &bright, &crunch, &presence, &resonance }) gains = e->step (ease) || gains;
         for (auto* e : { &low, &mid, &high }) tone = e->step (ease) || tone;
 
         // everything the knobs set glides sample by sample from where the last block left it (a step per block would buzz)
@@ -276,6 +316,7 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
             step.pre = (set.pre - now.pre) * inv;
             step.bright = (set.bright - now.bright) * inv;
             step.crunch = (set.crunch - now.crunch) * inv;
+            step.hold = (set.hold - now.hold) * inv;
             step.master = (set.master - now.master) * inv;
             step.presence = (set.presence - now.presence) * inv;
             step.resonance = (set.resonance - now.resonance) * inv;
@@ -293,6 +334,7 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
                 now.pre += step.pre;
                 now.bright += step.bright;
                 now.crunch += step.crunch;
+                now.hold += step.hold;
                 now.master += step.master;
                 now.presence += step.presence;
                 now.resonance += step.resonance;

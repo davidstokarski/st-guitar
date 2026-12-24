@@ -134,8 +134,17 @@ namespace
             t.setProperty ("pedals", p, nullptr);
             t.setProperty ("rack", r, nullptr);
             state.appendChild (t, nullptr);
+            markGains (state);
         };
     }
+}
+
+void markGains (juce::ValueTree state)
+{
+    if (state.getChildWithName (gainsType).isValid()) return;
+    juce::ValueTree mark (gainsType);
+    mark.setProperty ("spread", true, nullptr);
+    state.appendChild (mark, nullptr);
 }
 
 void registerFactoryPresets (st::PresetManager& p)
@@ -163,7 +172,7 @@ void registerFactoryPresets (st::PresetManager& p)
     // Two stages less in the amp and its gain right up: it crunches when the pick digs in. The mics hear the room.
     p.addFactoryPreset ("Crunch Room", "Rhythm",
         gate (-68.0f) + output (-3.3f)
-        + drive (false, 3.8f, 6.2f, 7.4f) + amp (9.5f, 4.8f, 5.6f, 7.0f, 6.4f, 4.6f, 5.5f, true, true)
+        + drive (false, 3.8f, 6.2f, 7.4f) + amp (9.0f, 4.8f, 5.6f, 7.0f, 6.4f, 4.6f, 5.45f, true, true)
         + mic (0, MicModel::dynamic57, 0, 0.2f, 4.0f, 0.0f, -35.0f, -12.0f)
         + mic (1, MicModel::large87, 2, 0.34f, 25.0f, 0.0f, 35.0f, -6.0f)
         + comp (true, -10.0f, 3.0f, 4.0f, 140.0f, 2.5f) + noDelay() + reverb (true, ReverbType::room, 12.0f, 4.0f, 0.9f, 5.5f, 10.0f),
@@ -172,7 +181,7 @@ void registerFactoryPresets (st::PresetManager& p)
     // The amp barely driven, the pedal and a quick compressor hold the picks down; the delay and the plate carry it.
     p.addFactoryPreset ("Clean Space", "Clean",
         Values { { ids::gateOn, 0.0f }, { ids::eqOn, 1.0f } } + output (-5.3f)
-        + squeeze (5.0f, 5.2f, 4.0f, 0.1f, 220.0f, 1.5f) + drive (false, 3.8f, 6.2f, 7.4f) + amp (3.0f, 4.6f, 5.4f, 7.6f, 6.6f, 4.0f, 7.0f, true)
+        + squeeze (5.0f, 5.2f, 4.0f, 0.1f, 220.0f, 1.5f) + drive (false, 3.8f, 6.2f, 7.4f) + amp (1.0f, 4.6f, 5.4f, 7.6f, 6.6f, 4.0f, 4.34f, true)
         + mic (0, MicModel::small84, 0, 0.26f, 12.0f, 0.0f, -35.0f, -8.0f)
         + mic (1, MicModel::ribbon121, 3, 0.4f, 18.0f, 0.0f, 35.0f, -8.0f)
         + comp (true, -26.0f, 3.0f, 0.3f, 180.0f, 12.5f)
@@ -205,7 +214,7 @@ void registerFactoryPresets (st::PresetManager& p)
     // Bright and close: the ribbon on the edge of the cone, a dynamic at the cap, the drive on top of an amp with little gain.
     p.addFactoryPreset ("Ribbon Edge", "Rhythm",
         gate (-62.0f) + output (-7.5f)
-        + drive (true, 3.4f, 6.0f, 6.4f) + amp (4.6f, 4.4f, 5.0f, 6.6f, 6.4f, 5.0f, 6.4f)
+        + drive (true, 3.4f, 6.0f, 6.4f) + amp (4.2f, 4.4f, 5.0f, 6.6f, 6.4f, 5.0f, 6.28f)
         + dryRack (9.3f)
         + mic (0, MicModel::ribbon121, 1, 0.52f, 6.0f, 0.7f, -30.0f, -16.0f)
         + mic (1, MicModel::dynamic57, 2, 0.12f, 1.0f, 0.0f, 30.0f, limits::roomOffDb),
@@ -249,13 +258,13 @@ void registerFactoryPresets (st::PresetManager& p)
 
     // The green head: it is tight by itself, so the pedal waits; the EQ as in Heavy Rhythm.
     p.addFactoryPreset ("Reaper Rhythm", "Rhythm",
-        steep + gate (-62.0f) + output (0.3f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f) + dryRack (2.9f),
+        steep + gate (-62.0f) + output (0.3f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (7.2f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f) + dryRack (2.9f),
         chain ("drive", usual));
 
     // Two takes, hard left and right, each through both cabs. No effects: it stands in a mix as it is.
     p.addFactoryPreset ("Reaper Wide", "Rhythm",
         steep + gate (-60.0f, 10.0f) + doubled (9.0f) + output (-0.9f)
-        + drive (true, 1.0f, 6.4f, 7.6f) + reaper (4.4f, 5.2f, 5.8f, 5.2f, 5.2f, 5.0f) + Values { { ids::cab (1), index (CabModel::modern4x12) } }
+        + drive (true, 1.0f, 6.4f, 7.6f) + reaper (6.34f, 5.2f, 5.8f, 5.2f, 5.2f, 5.0f) + Values { { ids::cab (1), index (CabModel::modern4x12) } }
         + mic (0, MicModel::dynamic57, 0, 0.24f, 1.5f, 0.0f, -30.0f, limits::roomOffDb)
         + mic (1, MicModel::dynamic421, 1, 0.4f, 3.0f, 0.0f, 30.0f, limits::roomOffDb)
         + noComp() + noDelay() + reverb (false, ReverbType::room, 8.0f, 3.0f, 0.7f, 5.5f, 7.0f),
@@ -264,13 +273,13 @@ void registerFactoryPresets (st::PresetManager& p)
     // The same head for a guitar tuned far down: seven semitones lower, doubled, the picks without their boom.
     p.addFactoryPreset ("Reaper Drop", "Rhythm",
         steep + gate (-58.0f, 9.0f) + doubled (8.5f) + output (-1.3f)
-        + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (6.0f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f) + dryRack (3.8f),
+        + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (8.64f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f) + dryRack (3.8f),
         chain ("transpose,chug,drive", usual));
 
     // The green head's lead. The echoes wait: far down while the notes run, up again as soon as one is held or the line stops.
     p.addFactoryPreset ("Ducked Lead", "Lead",
         gate (-58.0f) + output (-3.0f)
-        + drive (true, 1.6f, 5.6f, 7.8f) + reaper (4.6f, 4.4f, 7.0f, 4.8f, 5.0f, 5.0f)
+        + drive (true, 1.6f, 5.6f, 7.8f) + reaper (6.62f, 4.4f, 7.0f, 4.8f, 5.0f, 5.0f)
         + mic (0, MicModel::dynamic57, 0, 0.28f, 2.0f, 0.0f, -20.0f, -14.0f)
         + mic (1, MicModel::ribbon121, 3, 0.45f, 10.0f, 0.0f, 20.0f, limits::roomOffDb)
         + noComp() + delay (true, DelayType::tape, "1/4", 30.0f, 5.4f, 34.0f, true, 3.0f, 60.0f)
@@ -424,7 +433,7 @@ void registerFactoryPresets (st::PresetManager& p)
 
     // Single notes that smear into long, soft trails between the sides and step back while the next one is played.
     p.addFactoryPreset ("Smear Drift", "Ambient",
-        open + output (-2.8f) + squeeze (4.6f, 5.0f, 4.0f, 0.2f, 260.0f, 2.0f) + amp (2.8f, 4.4f, 5.6f, 7.0f, 6.0f, 4.2f, 7.0f, true)
+        open + output (-2.8f) + squeeze (4.6f, 5.0f, 4.0f, 0.2f, 260.0f, 2.0f) + amp (0.6f, 4.4f, 5.6f, 7.0f, 6.0f, 4.2f, 3.92f, true)
         + mic (0, MicModel::large87, 0, 0.3f, 8.0f, 0.0f, -30.0f, limits::roomOffDb)
         + mic (1, MicModel::ribbon121, 3, 0.42f, 14.0f, 0.0f, 30.0f, limits::roomOffDb)
         + noComp() + delay (true, DelayType::smear, "1/4 dotted", 58.0f, 4.8f, 44.0f, true, 7.0f, 35.0f)

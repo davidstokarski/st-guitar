@@ -239,7 +239,7 @@ inline const char* const parameters[] = {
     "pedals_on;Pedals;0.000;;1.000;1.000;off|on",
     "cab_on;Cab;0.000;;1.000;1.000;off|on",
     "rack_on;Effects;0.000;;1.000;1.000;off|on",
-    "reaper_drive;Reaper Drive;0.000;5.000;10.000;5.000;",
+    "reaper_drive;Reaper Drive;0.000;5.000;10.000;7.200;",
     "reaper_low;Reaper Low;0.000;5.000;10.000;5.000;",
     "reaper_mid;Reaper Mid;0.000;5.000;10.000;5.000;",
     "reaper_high;Reaper High;0.000;5.000;10.000;5.000;",

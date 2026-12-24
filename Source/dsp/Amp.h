@@ -10,6 +10,8 @@ namespace stg
     top between them; the passive bass / mid / treble stack; the power amp as a loop, with four tubes in push-pull, their
     transformer, the cab's impedance as their load, and Presence and Resonance in the feedback around them.
     High input (Low = -6 dB); Bright = treble boost before the gain; Crunch = two stages less (looser, less gain).
+    Gain sets the dirt over all of its travel, with Crunch too, and is never lost: part of what a stage that isn't driven leaves
+    missing is made up for in front of Master.
 
     Power is the engine's switch: while the power is off the engine leaves the amp out (the guitar goes straight on to the
     cab) and calls neither process() nor anything else; reset() follows when it comes back on. Standby is handled here: the
@@ -33,6 +35,10 @@ public:
     /** The tone stack's pot positions for the knobs (0..10), after their tapers; and its analog circuit. Any thread. */
     static circuit::ToneStack::Analog toneStack (float low, float mid, float high) noexcept;
 
+    /** Gain (0..10) and Master for the sound two other values gave while Gain still was the bare pot (see the .cpp). Any thread. */
+    struct Knobs { float gain, master; };
+    static Knobs fromBarePot (Knobs, bool bright, bool crunch) noexcept;
+
 private:
     static constexpr int numStages = 5;
     struct Tubes;                                       // the curves, made once for every instance
@@ -55,7 +61,7 @@ private:
     /** What the knobs set, gliding sample by sample from block to block (shared by both channels). */
     struct Glide
     {
-        double input = 1.0, pre = 1.0, bright = 1.0, crunch = 0.0, master = 1.0, presence = 1.0, resonance = 1.0;
+        double input = 1.0, pre = 1.0, bright = 1.0, crunch = 0.0, hold = 1.0, master = 1.0, presence = 1.0, resonance = 1.0;
         circuit::ToneStack stack;
     };
     Glide set;                                          // where the knobs are at the end of the last block
@@ -65,6 +71,7 @@ private:
     double fs = 192000.0;                               // the rate inside
     std::array<circuit::Triode::Rate, numStages> stageRates;
     circuit::Eased gain, low, mid, high, presence, resonance, master, input, bright, crunch;
+    circuit::Eased crunchSwitch;                        // leads crunch, so that this sets off softly
     bool fresh = true, silent = false;
     circuit::Twins twins;
 

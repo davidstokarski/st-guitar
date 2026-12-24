@@ -88,7 +88,7 @@ struct BendParams
 /** The Reaper head's knobs, 0..10: 5 is flat for the four tone knobs, Volume is 6 dB a step. */
 struct ReaperParams
 {
-    float drive = 5.0f, low = 5.0f, mid = 5.0f, high = 5.0f, presence = 5.0f, volume = 5.0f;
+    float drive = 7.2f, low = 5.0f, mid = 5.0f, high = 5.0f, presence = 5.0f, volume = 5.0f;
     bool operator== (const ReaperParams&) const = default;
 };
 

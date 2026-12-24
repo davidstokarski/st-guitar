@@ -6,7 +6,7 @@ namespace stg
 {
 
 /** Reaper, the dark green head: modern, tight and very saturated, with the same punch however hard it is driven. The input is
-    rounded a little, a filter takes the lows out and lifts the mids, Drive (0 to nearly 80 dB) pushes that into a soft-kneed
+    rounded a little, a filter takes the lows out and lifts the mids, Drive (0 to 73 dB) pushes that into a soft-kneed
     clip, a voicing filter puts the weight back, a three-band leveller holds the lows, mids and highs each in their place (it
     lifts what is quiet as much as it holds what is loud: that is the sustain), and a last filter sets the tone. Low, Mid, High
     and Presence come after all of that, so they change the tone and nothing else: 5 is flat, 0 and 10 are 12 dB down and up.
@@ -29,6 +29,8 @@ public:
 
     /** What Drive (0..10) puts in front of the clip, in dB. Any thread. */
     static double driveDb (double knob) noexcept;
+    /** Drive for the sound another value gave while the knob still went up to 79 dB (past 73 dB: the most there is). */
+    static float fromWiderDrive (float knob) noexcept;
 
 private:
     /** A fixed filter section, second order at most. */

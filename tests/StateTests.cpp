@@ -1,4 +1,5 @@
 #include "Harness.h"
+#include <thread>
 
 using namespace stg;
 
@@ -213,6 +214,165 @@ static test::Suite oldPhases ("state: Phase from before the mics were lined up s
     auto d = test::prepared();
     d->setStateInformation (again.getData(), (int) again.getSize());
     test::check (test::get (*d, ids::mic (1, "phase")) > 0.5f, "turned on by hand and saved again, it stays on");
+});
+
+static test::Suite oldGains ("state: Gain and Drive from before they had today's scales open with the sound they had", []
+{
+    struct Case { float gain, master, crunch, drive, gainNow, masterNow, driveNow, bright = 0.0f; };
+    const Case cases[] { { 3.0f, 7.0f, 0.0f, 5.0f, 1.0f, 4.336f, 7.2f }, { 9.5f, 5.5f, 1.0f, 6.0f, 9.0f, 5.453f, 8.64f }, { 7.2f, 4.5f, 0.0f, 9.0f, 7.2f, 4.5f, 10.0f }, { 1.0f, 7.0f, 0.0f, 5.0f, 0.0f, 1.853f, 7.2f, 1.0f } };
+    const auto asBefore = [] (juce::XmlElement& params) { params.removeChildElement (params.getChildByName ("GAINS"), true); };
+    const auto stands = [] (StGuitarProcessor& p, const Case& c, bool now)
+    {
+        const auto at = [&p] (const juce::String& id, float v) { return std::abs (test::get (p, id) - v) < 0.006f; };
+        return at (ids::ampGain, now ? c.gainNow : c.gain) && at (ids::ampMaster, now ? c.masterNow : c.master) && at (ids::reaperDrive, now ? c.driveNow : c.drive);
+    };
+    const auto values = [] (StGuitarProcessor& p) { return juce::String (test::get (p, ids::ampGain), 3) + ", " + juce::String (test::get (p, ids::ampMaster), 3) + ", " + juce::String (test::get (p, ids::reaperDrive), 3); };
+    for (auto& c : cases)
+    {
+        auto a = test::prepared();
+        test::set (*a, ids::ampBright, c.bright);
+        for (auto& [id, v] : std::initializer_list<std::pair<juce::String, float>> { { ids::ampGain, c.gain }, { ids::ampMaster, c.master }, { ids::ampCrunch, c.crunch }, { ids::reaperDrive, c.drive } }) test::set (*a, id, v);
+        juce::MemoryBlock today, old, again;
+        a->getStateInformation (today);
+        auto b = test::prepared();
+        b->setStateInformation (today.getData(), (int) today.getSize());
+        test::check (stands (*b, c, false), "a session of today keeps them: " + values (*b));
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (today.getData(), (int) today.getSize());
+        asBefore (*xml->getChildByName (a->apvts.state.getType()));
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        b->setStateInformation (old.getData(), (int) old.getSize());
+        test::check (stands (*b, c, true), "one from before is moved: " + values (*b));
+        b->getStateInformation (again);
+        auto d = test::prepared();
+        d->setStateInformation (again.getData(), (int) again.getSize());
+        test::runMessages (0.1);
+        test::check (stands (*d, c, true), "and moved once: " + values (*d));
+    }
+
+    {
+        // from before the Reaper
+        auto a = test::prepared();
+        juce::MemoryBlock state;
+        a->getStateInformation (state);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto& params = *xml->getChildByName (a->apvts.state.getType());
+        asBefore (params);
+        params.removeChildElement (params.getChildByAttribute ("id", ids::reaperDrive), true);
+        juce::AudioProcessor::copyXmlToBinary (*xml, state);
+        test::set (*a, ids::reaperDrive, 3.0f);
+        a->setStateInformation (state.getData(), (int) state.getSize());
+        test::check (std::abs (test::get (*a, ids::reaperDrive) - 7.2f) < 0.006f, "without a Drive it gets the default: " + values (*a));
+    }
+
+    // a factory preset is one of today, a user's own may be older
+    auto p = test::prepared();
+    p->presets.loadPreset (0);
+    test::check (std::abs (test::get (*p, ids::ampGain) - 7.2f) < 0.001f && std::abs (test::get (*p, ids::reaperDrive) - 7.2f) < 0.001f, "Init stands at the defaults: " + values (*p));
+    if (! test::homeIsScratch()) return test::skip ("the user's own presets");
+    const auto& c = cases[1];
+    for (auto& [id, v] : std::initializer_list<std::pair<juce::String, float>> { { ids::ampGain, c.gain }, { ids::ampMaster, c.master }, { ids::ampCrunch, c.crunch }, { ids::reaperDrive, c.drive } }) test::set (*p, id, v);
+    test::check (p->presets.saveUserPreset ("Old Gains"), "a preset of the user's");
+    const int index = p->presets.getCurrentIndex();
+    p->presets.loadPreset (0);
+    p->presets.loadPreset (index);
+    test::check (stands (*p, c, false), "one of today keeps them: " + values (*p));
+    const auto path = p->presets.getPresets()[(size_t) index].file;
+    const auto file = juce::XmlDocument::parse (path);
+    asBefore (*file->getFirstChildElement());
+    file->writeTo (path);
+    p->presets.loadPreset (0);
+    p->presets.loadPreset (index);
+    test::check (stands (*p, c, true) && ! p->presets.isModified(), "one from before is moved, and isn't a changed one: " + values (*p));
+    test::runMessages (0.7);
+    p->apvts.copyState();
+    test::check (! p->undoManager.canUndo(), "and nothing of it can be undone");
+
+    // whatever a host saves while it opens is the preset as it was, without the mark, or as it is now, with it
+    struct Watch : juce::ValueTree::Listener
+    {
+        std::function<void()> look;
+        void valueTreeRedirected (juce::ValueTree&) override { look(); }
+        void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { look(); }
+        void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { look(); }
+    } watch;
+    const auto of = [&p] (const juce::String& id) { return (float) p->apvts.state.getChildWithProperty ("id", id)["value"]; };
+    int seen = 0, wrong = 0;
+    bool factory = false;
+    watch.look = [&]
+    {
+        const bool marked = p->apvts.state.getChildWithName ("GAINS").isValid();
+        const float gain = of (ids::ampGain), drive = of (ids::reaperDrive);
+        ++seen;
+        if (factory ? ! marked : std::abs (gain - (marked ? c.gainNow : c.gain)) > 0.006f || std::abs (drive - (marked ? c.driveNow : c.drive)) > 0.006f) ++wrong;
+    };
+    for (bool f : { true, false })
+    {
+        factory = f;
+        p->presets.loadPreset (f ? index : 0);
+        p->apvts.state.addListener (&watch);
+        p->presets.loadPreset (f ? 3 : index);
+        p->apvts.state.removeListener (&watch);
+    }
+    // a host that saves on a thread of its own while a factory preset opens gets the mark with it
+    const auto plain = p->presets.onPresetLoaded;
+    for (int i : { 0, 3 })
+    {
+        bool marked = false;
+        p->presets.onPresetLoaded = [&]
+        {
+            std::thread ([&]
+            {
+                juce::MemoryBlock data;
+                p->getStateInformation (data);
+                const auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+                const auto* params = xml != nullptr ? xml->getChildByName (p->apvts.state.getType()) : nullptr;
+                marked = params != nullptr && params->getChildByName ("GAINS") != nullptr;
+            }).join();
+            plain();
+        };
+        p->presets.loadPreset (i);
+        test::check (marked, "saved while a factory preset opens, it has its mark: " + p->presets.getCurrentName());
+    }
+    p->presets.onPresetLoaded = plain;
+    test::check (! p->presets.getPresets().front().state.getChildWithName ("GAINS").isValid(), "Init itself, the shell's, is left alone");
+
+    // a session that a host restores on a thread of its own just while the preset opens stays the session
+    p->presets.loadPreset (0);
+    juce::MemoryBlock session;
+    {
+        auto a = test::prepared();
+        for (auto& [id, v] : std::initializer_list<std::pair<juce::String, float>> { { ids::ampGain, 8.0f }, { ids::ampMaster, 3.0f }, { ids::reaperDrive, 6.0f } }) test::set (*a, id, v);
+        a->getStateInformation (session);
+    }
+    const auto inner = p->presets.onPresetLoaded;
+    p->presets.onPresetLoaded = [&] { std::thread ([&] { p->setStateInformation (session.getData(), (int) session.getSize()); }).join(); inner(); };
+    p->presets.loadPreset (index);
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);                                             // (here, where messages run, that also takes the session in)
+    test::check (std::abs (test::get (*p, ids::ampGain) - 8.0f) < 0.006f && std::abs (test::get (*p, ids::ampMaster) - 3.0f) < 0.006f && std::abs (test::get (*p, ids::reaperDrive) - 6.0f) < 0.006f,
+                 "a session restored in between is that session: " + values (*p));
+
+    // nor does what the host saves just then get anything from the preset
+    p->presets.loadPreset (0);
+    std::thread ([&] { p->setStateInformation (session.getData(), (int) session.getSize()); }).join();
+    p->presets.onPresetLoaded = [&] { std::thread ([&] { p->getStateInformation (saved); }).join(); inner(); };
+    p->presets.loadPreset (index);
+    p->presets.onPresetLoaded = inner;
+    {
+        auto a = test::prepared();
+        a->setStateInformation (saved.getData(), (int) saved.getSize());
+        test::check (std::abs (test::get (*a, ids::ampGain) - 8.0f) < 0.006f && std::abs (test::get (*a, ids::ampMaster) - 3.0f) < 0.006f && std::abs (test::get (*a, ids::reaperDrive) - 6.0f) < 0.006f,
+                     "a session saved while a preset opens over it is that session: " + values (*a));
+    }
+    p->getStateInformation (saved);
+    p->presets.loadPreset (index);
+
+    test::check (seen > 1 && wrong == 0, "at no moment in between is a state marked wrongly: " + juce::String (wrong) + " of " + juce::String (seen));
+    p->presets.saveUserPreset ("Old Gains");
+    p->presets.loadPreset (0);
+    p->presets.loadPreset (p->presets.getCurrentIndex() == index ? 0 : index);
+    test::check (stands (*p, c, true), "saved again, it stays there: " + values (*p));
+    p->presets.deleteUserPreset (index);
 });
 
 static test::Suite olderSound ("state: what was saved before a parameter existed opens with the sound it had", []

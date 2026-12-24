@@ -453,20 +453,235 @@ static test::Suite brightSuite ("amp: Bright adds treble, more at low Gain", []
               + " dB, Gain 9 " + str (lift[1]) + " dB");
 });
 
-static test::Suite crunchSuite ("amp: Crunch takes a stage out: less gain, looser", []
+static test::Suite crunchSuite ("amp: Crunch takes two stages out: less dirt, looser, about as loud", []
 {
-    float gain[2] {}, lows[2] {};
+    float dirt[2] {}, lows[2] {}, loud[2] {};
     for (int c = 0; c < 2; ++c)
     {
-        Rig rig (48000.0, 1, false, true);
-        rig.ap.crunch = c == 1;
-        rig.ap.gain = 3.0f;
-        const auto r = response (rig, 1.0e-6f);
-        gain[c] = r (800.0, 1250.0);
+        auto rig = [c] (float gain) { auto r = std::make_unique<Rig> (48000.0, 1, false, true); r->ap.crunch = c == 1; r->ap.gain = gain; return r; };
+        const auto r = response (*rig (3.0f), 1.0e-6f);
         lows[c] = r (70.0, 140.0) - r (800.0, 1250.0);
+        dirt[c] = harmonics (rig (7.2f)->run (sine (48000.0, 220.0, 0.05f, 3.0)), 48000.0, 220.0);
+        loud[c] = db (rms (rig (7.2f)->run (guitar (48000.0, 3.0)), 0));
     }
-    measured (gain[0] - gain[1] > 12.0f && lows[1] > lows[0] + 2.0f, "small-signal gain at 1 kHz: " + str (gain[0]) + " dB, with Crunch " + str (gain[1])
-              + " dB; lows against 1 kHz: " + str (lows[0]) + " dB, with Crunch " + str (lows[1]) + " dB");
+    measured (dirt[0] - dirt[1] > 10.0f && lows[1] > lows[0] + 2.0f && std::abs (loud[1] - loud[0]) < 4.0f, "harmonics over the fundamental at Gain 7.2: " + str (dirt[0]) + " dB, with Crunch " + str (dirt[1])
+              + " dB; lows against 1 kHz: " + str (lows[0]) + " dB, with Crunch " + str (lows[1]) + " dB; level " + str (loud[0]) + " dB, with Crunch " + str (loud[1]) + " dB");
+});
+
+static test::Suite travelSuite ("amp: Gain is there from 0 to 10, with Crunch as without: louder and dirtier step by step, never lost", []
+{
+    const double fs = 48000.0;
+    const auto x = guitar (fs, 3.0), note = sine (fs, 220.0, 0.25f, 1.5);
+    for (bool crunch : { false, true })
+    {
+        juce::String s (crunch ? "with Crunch, level" : "level");
+        std::vector<float> level, dirt;
+        for (int g = 0; g <= 10; ++g)
+        {
+            auto rig = [&] { auto r = std::make_unique<Rig> (fs, 1, false, true); r->ap.gain = (float) g; r->ap.crunch = crunch; return r; };
+            level.push_back (db (rms (rig()->run (x), 0)));
+            dirt.push_back (harmonics (rig()->run (note), fs, 220.0));
+            s << " " << str (level.back()) << " (" << str (dirt.back()) << ")";
+        }
+        bool rising = true;
+        for (size_t g = 1; g < level.size(); ++g) rising = rising && level[g] > level[g - 1] - 0.3f && level[g] < level[g - 1] + 4.0f;
+        measured (rising && level[10] - level[0] < 18.0f, s + " dB (and the harmonics over the fundamental of a loud note), Gain 0 .. 10");
+        bool dirtier = true;
+        for (size_t g = 2; g < dirt.size(); ++g) dirtier = dirtier && dirt[g] > dirt[g - 1] + (dirt[g] < -10.0f ? 0.5f : 0.0f);
+        test::check (dirt[0] < -25.0f && dirtier, "clean at the left, and dirtier with each step from 1");
+    }
+});
+
+static test::Suite barePot ("amp: settings from when Gain was the bare pot are given the sound they had", []
+{
+    // level and level of the sample-to-sample difference (the treble), measured in the amp as it was then
+    struct Was { float gain, master; bool bright, crunch; float level, treble; };
+    const Was all[] { { 2.5f, 10.0f, false, false, -22.52f, -30.04f }, { 3.0f, 10.0f, false, false, -15.82f, -23.28f }, { 4.0f, 4.5f, false, false, -21.54f, -28.61f },
+                      { 3.0f, 10.0f, true, false, -10.98f, -17.50f },  { 4.0f, 4.5f, true, false, -19.05f, -25.15f }, { 2.5f, 10.0f, false, true, -53.25f, -60.03f },
+                      { 6.3f, 10.0f, false, true, -15.12f, -21.79f },  { 7.2f, 4.5f, false, true, -24.70f, -31.38f }, { 9.5f, 4.5f, false, true, -18.95f, -25.00f },
+                      { 6.3f, 10.0f, true, true, -12.61f, -18.60f },   { 9.5f, 4.5f, true, true, -18.43f, -24.15f }, { 5.6f, 4.5f, false, false, -17.84f, -23.75f },
+                      { 7.2f, 4.5f, false, false, -17.20f, -22.74f },  { 7.2f, 4.5f, true, false, -16.81f, -22.13f } };
+    // under the pot's low end the sound comes close: as loud, a little less treble with Bright on
+    const Was low[] { { 0.0f, 10.0f, false, false, -35.34f, 0.0f }, { 2.0f, 4.5f, false, false, -42.87f, 0.0f }, { 0.0f, 4.5f, true, false, -38.42f, 0.0f }, { 1.0f, 10.0f, true, false, -25.71f, 0.0f },
+                      { 0.0f, 10.0f, true, true, -54.64f, 0.0f },   { 2.0f, 4.5f, true, true, -65.36f, 0.0f },   { 4.0f, 10.0f, true, true, -29.54f, 0.0f } };
+    const auto x = guitar (48000.0, 2.0);
+    const auto play = [&x] (const Was& w)
+    {
+        auto amp = std::make_unique<Amp>();
+        amp->prepare (48000.0, kMaxChunk);
+        AmpParams p;
+        const auto now = Amp::fromBarePot ({ w.gain, w.master }, w.bright, w.crunch);
+        p.gain = now.gain;
+        p.master = now.master;
+        p.bright = w.bright;
+        p.crunch = w.crunch;
+        auto l = x, r = x;
+        for (size_t at = 0; at < l.size(); at += (size_t) kMaxChunk)
+        {
+            float* io[2] { l.data() + at, r.data() + at };
+            amp->process (io, (int) juce::jmin ((size_t) kMaxChunk, l.size() - at), p);
+        }
+        for (size_t i = l.size(); --i > 0;) r[i] = l[i] - l[i - 1];
+        return std::pair { std::abs (db (rms (l, 0)) - w.level), std::abs (db (rms (r, 0)) - w.treble) };
+    };
+    float worst = 0.0f, near = 0.0f;
+    for (auto& w : all) { const auto [level, treble] = play (w); worst = juce::jmax (worst, level, treble); }
+    for (auto& w : low) near = juce::jmax (near, play (w).first);
+    measured (worst < 0.05f && near < 1.0f, "level and treble within " + str (worst, 3) + " dB, under the pot's low end the level within " + str (near, 2) + " dB");
+    for (float g : { 5.0f, 6.6f, 10.0f })
+    {
+        const auto same = Amp::fromBarePot ({ g, 4.2f }, true, false);
+        test::check (juce::exactlyEqual (same.gain, g) && juce::exactlyEqual (same.master, 4.2f), "from 5 up nothing has moved: " + str (same.gain, 3) + ", " + str (same.master, 3));
+    }
+    for (int switches = 0; switches < 4; ++switches)
+        for (float g = 0.0f; g <= 10.0f; g += 0.1f)
+        {
+            const auto k = Amp::fromBarePot ({ g, 10.0f }, switches > 1, switches % 2 == 1);
+            if (! (k.gain >= 0.0f && k.gain <= 10.0f && k.master >= 0.0f && k.master <= 10.0f)) test::check (false, "off the knobs' travel: " + str (g) + " -> " + str (k.gain, 3) + ", " + str (k.master, 3));
+        }
+});
+
+static test::Suite jumps ("amp: another preset's Gain, Crunch and Master at once are no burst, nor is waking up to them", []
+{
+    const double fs = 48000.0;
+    struct Set { const char* name; float gain, master; bool bright, crunch; };
+    const Set sets[] { { "clean", 1.0f, 4.3f, true, false }, { "rhythm", 7.2f, 4.5f, false, false }, { "crunch", 9.0f, 5.5f, true, true }, { "quiet", 1.24f, 1.75f, false, false }, { "all of it", 10.0f, 1.75f, false, true },
+                       { "high, low Master", 10.0f, 2.0f, false, false }, { "crunch, high Master", 10.0f, 6.0f, false, true } };
+    float worst[2] { -100.0f, -100.0f };
+    juce::String where[2];
+    for (float level : { 0.005f, 0.05f })
+        for (auto& from : sets) for (auto& to : sets)
+            for (int asleep = 0; asleep < 2; ++asleep)
+            {
+                if (&from == &to) continue;
+                Rig rig (fs, 1, false, true);
+                const auto turn = [&rig] (const Set& s) { rig.ap.gain = s.gain; rig.ap.master = s.master; rig.ap.bright = s.bright; rig.ap.crunch = s.crunch; };
+                const auto x = sine (fs, 220.0, level, 0.4);
+                turn (from);
+                const auto a = rig.run (x);
+                if (asleep == 1) { rig.ap.standby = true; rig.run (x); }
+                turn (to);
+                rig.ap.standby = false;
+                const auto b = rig.run (x);
+                const float before = asleep == 1 ? 0.0f : peak (a, a.size() - 2000), after = peak (b, b.size() - 2000), over = db (peak (b)) - db (juce::jmax (before, after));
+                if (over > worst[asleep]) { worst[asleep] = over; where[asleep] = juce::String (from.name) + " to " + to.name + " at " + str (level, 3); }
+            }
+    measured (worst[0] < 2.5f && worst[1] < 1.0f, "at most " + str (worst[0]) + " dB over the louder of the two (" + where[0] + "), out of standby " + str (worst[1]) + " dB (" + where[1] + ")");
+});
+
+static test::Suite arrive ("amp: Gain, Master and Crunch wait for each other, but always get there", []
+{
+    // moved at random, slowly and fast, then left alone: soon it plays what an amp plays whose knobs were there all the time
+    const double fs = 48000.0;
+    juce::Random rng (11);
+    float worst = -200.0f;
+    for (int round = 0; round < 24; ++round)
+    {
+        Rig moved (fs, 1, false, true), there (fs, 1, false, true);
+        const auto x = sine (fs, 220.0, 0.05f, 0.5);
+        const int often = 1 << rng.nextInt (6);                                 // every how many blocks they move
+        auto y = x;
+        for (int start = 0, at = 0; start + kMaxChunk <= (int) y.size(); start += kMaxChunk, ++at)
+        {
+            if (at % often == 0)
+            {
+                moved.ap.gain = 10.0f * rng.nextFloat();
+                moved.ap.master = 10.0f * rng.nextFloat();
+                moved.ap.crunch = rng.nextBool();
+            }
+            auto r = std::vector<float> (y.begin() + start, y.begin() + start + kMaxChunk);
+            moved.process (y.data() + start, r.data(), kMaxChunk);
+        }
+        there.ap = moved.ap;
+        there.run (x);
+        moved.run (x);
+        auto off = moved.run (x);
+        const auto wanted = there.run (x);
+        const size_t tail = off.size() - 4400;                                  // whole turns of the note, both in the same place
+        off.erase (off.begin(), off.begin() + (long) tail);
+        worst = juce::jmax (worst, std::abs (db (peak (off)) - db (peak (wanted, tail))));
+    }
+    measured (worst < 0.1f, "half a second to a second later within " + str (worst, 4) + " dB");
+
+    // Gain up while Master fades down: they go together, there is no hole in between
+    float hole = 200.0f;
+    for (float seconds : { 0.2f, 0.4f, 1.0f })
+        for (bool up : { true, false })
+        {
+            Rig rig (fs, 1, false, true);
+            const auto at = [&rig, up] (float t) { rig.ap.gain = up ? 2.0f + 6.0f * t : 8.0f - 6.0f * t; rig.ap.master = up ? 8.0f - 6.0f * t : 2.0f + 6.0f * t; };
+            const auto x = sine (fs, 440.0, 0.05f, 0.4);
+            at (0.0f);
+            const auto a = rig.run (x);
+            auto y = sine (fs, 440.0, 0.05f, seconds + 0.2);
+            for (int start = 0; start + kMaxChunk <= (int) y.size(); start += kMaxChunk)
+            {
+                at (juce::jmin (1.0f, (float) (start / fs) / seconds));
+                auto r = std::vector<float> (y.begin() + start, y.begin() + start + kMaxChunk);
+                rig.process (y.data() + start, r.data(), kMaxChunk);
+            }
+            const auto b = rig.run (x);
+            const float soft = juce::jmin (peak (a, a.size() - 2000), peak (b, b.size() - 2000));
+            for (size_t from = 0; from + 960 <= y.size() - (size_t) kMaxChunk; from += 960) hole = juce::jmin (hole, db (peak (std::vector<float> (y.begin() + (long) from, y.begin() + (long) from + 960))) - db (soft));
+        }
+    measured (hole > -4.0f, "moved against each other over 0.2 to 1 s: never more than " + str (-hole) + " dB under the softer end");
+});
+
+static test::Suite crunchSwitch ("amp: switching Crunch is no burst", []
+{
+    const double fs = 48000.0;
+    float worst = -100.0f;
+    juce::String where;
+    for (float level : { 0.02f, 0.2f })
+        for (float gain : { 0.0f, 3.0f, 5.0f, 7.2f, 10.0f })
+            for (bool on : { true, false })
+            {
+                Rig rig (fs, 1, false, true);
+                rig.ap.gain = gain;
+                rig.ap.crunch = ! on;
+                const auto x = sine (fs, 220.0, level, 0.6);
+                const auto a = rig.run (x);
+                rig.ap.crunch = on;
+                const auto b = rig.run (x);
+                const float before = peak (a, a.size() - 2000), after = peak (b, b.size() - 2000), over = db (peak (b)) - db (juce::jmax (before, after));
+                if (over > worst) { worst = over; where = "Gain " + str (gain) + (on ? ", on" : ", off"); }
+            }
+    measured (worst < 0.5f, "at most " + str (worst, 2) + " dB over the louder of the two (" + where + ")");
+
+    // a clean note stays clean meanwhile: what lies over 5 times the note, against the note, before, during and after (the amp
+    // alone, nothing in front of it that would take the top away)
+    float dirt = -200.0f;
+    for (float level : { 0.1f, 0.3f })
+        for (float gain : { 0.0f, 1.0f, 2.0f, 3.0f })
+            for (bool on : { true, false })
+            {
+                auto amp = std::make_unique<Amp>();
+                amp->prepare (2.0 * fs, kMaxChunk);
+                AmpParams p;
+                p.gain = gain;
+                p.bright = true;
+                const auto x = sine (2.0 * fs, 440.0, level, 0.5);
+                const auto over = [&] (bool crunch)
+                {
+                    p.crunch = crunch;
+                    auto l = x, r = x;
+                    for (size_t at = 0; at < l.size(); at += (size_t) kMaxChunk)
+                    {
+                        float* io[2] { l.data() + at, r.data() + at };
+                        amp->process (io, (int) juce::jmin ((size_t) kMaxChunk, l.size() - at), p);
+                    }
+                    const float note = peak (l, l.size() / 2);
+                    st::dsp::Biquad cut[3];
+                    for (auto& c : cut) { c.prepare (1); c.setParameters (st::dsp::BiquadType::highPass, 2.0 * fs, 2200.0, 0.707); }
+                    for (auto& v : l) for (auto& c : cut) v = c.processSample (0, v);
+                    return std::pair { peak (l, 1000) / note, peak (l, l.size() * 3 / 4) / note };
+                };
+                const float before = over (! on).second;
+                const auto [during, after] = over (on);
+                const float more = db (during) - db (juce::jmax (before, after, 0.003f));
+                if (more > dirt) { dirt = more; where = "Gain " + str (gain) + (on ? ", on, " : ", off, ") + str (level); }
+            }
+    measured (dirt < 3.0f, "a clean note's overtones while it switches: at most " + str (dirt) + " dB over the more there is before or after (" + where + ")");
 });
 
 static test::Suite toneSuite ("amp: Low, Mid and High each move their own band", []

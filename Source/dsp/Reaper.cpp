@@ -61,8 +61,9 @@ namespace
         { Kind::bell, 516.77, 8.9757, -1.134 },
         { Kind::bell, 33.57, 1.1946, 14.200 } } };
 
-    // Drive: dB in front of the clip at the knob's 0, 0.5, 1 .. 10
-    constexpr std::array<double, 21> kDrive { 0.0, 13.2, 22.0, 29.5, 36.1, 42.3, 47.3, 52.1, 56.3, 60.2, 63.6, 66.6, 69.2, 71.5, 73.5, 74.9, 76.4, 77.4, 78.2, 78.6, 78.7 };
+    // Drive: dB in front of the clip, a point every 0.72 of the knob. It ends where more would mostly lift the noise.
+    constexpr std::array<double, 16> kDrive { 0.0, 13.2, 22.0, 29.5, 36.1, 42.3, 47.3, 52.1, 56.3, 60.2, 63.6, 66.6, 69.2, 71.5, 73.5, 74.9 };
+    constexpr double kDriveStep = 0.72;
     constexpr double kInputDrive = 2.096;              // the input's own gentle clip: how far into it full scale reaches
 
     struct Band { double attack, release, thresholdDb, gainDb; };
@@ -106,7 +107,7 @@ namespace
 double Reaper::driveDb (double knob) noexcept
 {
     // through the table's points, smooth and never falling
-    const double p = juce::jlimit (0.0, 10.0, knob) * 2.0;
+    const double p = juce::jlimit (0.0, 10.0, knob) / kDriveStep;
     const int i = juce::jlimit (0, (int) kDrive.size() - 2, (int) p);
     auto step = [] (int k) { return kDrive[(size_t) k + 1] - kDrive[(size_t) k]; };
     auto slope = [&step] (int k)
@@ -118,6 +119,8 @@ double Reaper::driveDb (double knob) noexcept
     const double t = p - i, s = step (i), a = slope (i), b = slope (i + 1);
     return kDrive[(size_t) i] + t * (a + t * (3.0 * s - 2.0 * a - b + t * (a + b - 2.0 * s)));
 }
+
+float Reaper::fromWiderDrive (float knob) noexcept { return (float) juce::jlimit (0.0, 10.0, knob * 2.0 * kDriveStep); }
 
 void Reaper::prepare (double sampleRate, int)
 {
@@ -277,11 +280,12 @@ void Reaper::process (float* const* x, int n, const AmpParams& p) noexcept
     presence.target = knob (p.reaper.presence);
     volume.target = knob (p.reaper.volume);
 
-    if (fresh)
+    const bool wakes = silent && wanted > 0.0f;           // out of standby: the knobs may stand anywhere by now
+    if (fresh || wakes)
     {
         fresh = false;
         for (auto* e : { &drive, &low, &mid, &high, &presence, &volume }) e->snap (e->target);
-        standbyGain = wanted;
+        if (! wakes) standbyGain = wanted;
         updateGains();
         updateTones();
     }
@@ -310,7 +314,7 @@ void Reaper::process (float* const* x, int n, const AmpParams& p) noexcept
         for (auto* e : { &drive, &volume }) gains = e->step (ease) || gains;
         for (auto* e : { &low, &mid, &high, &presence }) tone = e->step (ease) || tone;
 
-        // the gains glide by ratios (Drive spans 80 dB), the tone's coefficients in straight lines
+        // the gains glide by ratios (Drive spans 73 dB), the tone's coefficients in straight lines
         Glide now = set;
         const Glide from = set;
         double driveRatio = 1.0, volumeRatio = 1.0;

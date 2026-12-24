@@ -743,7 +743,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     }
     {
         auto g = group ("reaper", "Reaper");
-        g->addChild (tenth (ids::reaperDrive, "Reaper Drive", 5.0f));
+        g->addChild (tenth (ids::reaperDrive, "Reaper Drive", 7.2f));
         g->addChild (tenth (ids::reaperLow, "Reaper Low", 5.0f));
         g->addChild (tenth (ids::reaperMid, "Reaper Mid", 5.0f));
         g->addChild (tenth (ids::reaperHigh, "Reaper High", 5.0f));

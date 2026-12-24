@@ -97,7 +97,14 @@ StGuitarProcessor::StGuitarProcessor()
     syncChain (apvts.state);
     syncImpulseResponses (apvts.state);
     presets.loadPreset (1);                        // a new instance starts on the first preset (Heavy Rhythm), not on Init
-    presets.onPresetLoaded = [this, before = presets.onPresetLoaded] { if (before) before(); openOldPreset(); presetLoaded.store (true); };
+    presets.onPresetLoaded = [this, before = presets.onPresetLoaded]
+    {
+        const bool own = openOldPreset();
+        if (before) before();
+        if (own) presets.sessionRestored();        // this is how it was saved: nothing in it is modified
+        presetLoaded.store (true);
+        sessionCounts();                           // (once more, for one that was given while this went on)
+    };
     restoring.store (false);
     startTimerHz (20);
 }
@@ -340,8 +347,22 @@ void StGuitarProcessor::treeChanged (const juce::ValueTree& part)
 
 void StGuitarProcessor::valueTreeRedirected (juce::ValueTree&)
 {
+    if (! restoring.load())
+    {
+        // (Init is the shell's, and all instances share it: it can't carry the mark itself)
+        const auto& all = presets.getPresets();
+        const int now = apvts.state.getProperty ("stPresetIndex", -1);
+        if (juce::isPositiveAndBelow (now, (int) all.size()) && all[(size_t) now].isFactory) markGains (apvts.state);
+        sessionCounts();
+        edited.store (true);
+    }
     syncWithTrees();
-    if (! restoring.load()) edited.store (true);
+}
+
+void StGuitarProcessor::sessionCounts()
+{
+    const juce::ScopedLock sl (sessionLock);
+    if (waiting != nullptr) waiting->mixed.store (true);
 }
 
 void StGuitarProcessor::syncWithTrees (bool chain, bool irs)
@@ -390,6 +411,8 @@ void StGuitarProcessor::setStateInformation (const void* data, int size)
     if (auto* saved = xml->getChildByName (stateType))
     {
         auto& state = session->state = juce::ValueTree::fromXml (*saved);
+        rescaleOldGains (state, state);
+        markGains (state);
         fillIn (state, state, true);
         repair (state);
         turnOldPhasesBack (state);
@@ -490,6 +513,7 @@ void StGuitarProcessor::stateRestored()
 {
     repair (apvts.state);                          // presets, too, are files that can be broken
     turnOldPhasesBack (apvts.state);
+    markGains (apvts.state);
     syncWithTrees();
     applyPendingChanges();
 }
@@ -541,6 +565,27 @@ void StGuitarProcessor::turnOldPhasesBack (juce::ValueTree state)
     state.appendChild (mark, nullptr);
 }
 
+void StGuitarProcessor::rescaleOldGains (juce::ValueTree state, const juce::ValueTree& saved) const
+{
+    if (saved.getChildWithName (gainsType).isValid()) return;
+    const auto was = [&saved] (const juce::String& id, float otherwise)
+    {
+        const auto child = saved.getChildWithProperty (idProperty, id);
+        const float v = child.hasProperty (valueProperty) ? (float) child[valueProperty] : NAN;
+        return std::isfinite (v) ? v : otherwise;
+    };
+    // (on the parameter's own steps: a value between them would be corrected later, and that could be undone)
+    const auto put = [this, &state] (const juce::String& id, float v)
+    {
+        const auto* p = apvts.getParameter (id);
+        setIn (state, id, p->convertFrom0to1 (p->convertTo0to1 (v)));
+    };
+    const auto now = Amp::fromBarePot ({ was (ids::ampGain, 7.2f), was (ids::ampMaster, 4.5f) }, was (ids::ampBright, 0.0f) > 0.5f, was (ids::ampCrunch, 0.0f) > 0.5f);
+    put (ids::ampGain, now.gain);
+    put (ids::ampMaster, now.master);
+    put (ids::reaperDrive, Reaper::fromWiderDrive (was (ids::reaperDrive, 5.0f)));
+}
+
 void StGuitarProcessor::fillIn (juce::ValueTree state, const juce::ValueTree& saved, bool isSession) const
 {
     // The others have a default that changes nothing. (The Doubler is another one now: its old sound can't be had.)
@@ -558,16 +603,26 @@ void StGuitarProcessor::fillIn (juce::ValueTree state, const juce::ValueTree& sa
     }
 }
 
-/** The user's own presets, from before a parameter existed. */
-void StGuitarProcessor::openOldPreset()
+/** The user's own presets, from before a parameter existed or had today's scale. What is put right goes in all at once: a host
+    that saves on another thread meanwhile gets the preset as it was or as it is now. */
+bool StGuitarProcessor::openOldPreset()
 {
     const auto& all = presets.getPresets();
     const int now = presets.getCurrentIndex();
-    if (! juce::isPositiveAndBelow (now, (int) all.size()) || all[(size_t) now].isFactory) return;
-    const auto xml = juce::XmlDocument::parse (all[(size_t) now].file);
-    if (xml == nullptr || xml->getFirstChildElement() == nullptr) return;
-    fillIn (apvts.state, juce::ValueTree::fromXml (*xml->getFirstChildElement()), false);
-    presets.sessionRestored();                                      // this is how it was saved: nothing in it is modified
+    auto state = apvts.copyState();
+    auto saved = state;                                             // (one from another folder isn't in the list)
+    if (juce::isPositiveAndBelow (now, (int) all.size()))
+    {
+        if (all[(size_t) now].isFactory) return false;
+        if (const auto xml = juce::XmlDocument::parse (all[(size_t) now].file); xml != nullptr && xml->getFirstChildElement() != nullptr)
+            saved = juce::ValueTree::fromXml (*xml->getFirstChildElement());
+    }
+    saved = saved.createCopy();
+    rescaleOldGains (state, saved);
+    markGains (state);
+    fillIn (state, saved, false);
+    if (! state.isEquivalentTo (apvts.state)) apvts.replaceState (state);
+    return true;
 }
 
 //==============================================================================

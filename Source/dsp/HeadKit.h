@@ -133,11 +133,12 @@ public:
         std::array<double, Circuit::numKnobs> target {};
         circuit.knobs (p, target);
         for (size_t i = 0; i < target.size(); ++i) knobs[i].target = juce::jlimit (0.0, 10.0, target[i]);
-        if (fresh)
+        const bool wakes = silent && wanted > 0.0f;       // out of standby: the knobs may stand anywhere by now
+        if (fresh || wakes)
         {
             fresh = false;
             for (auto& k : knobs) k.snap (k.target);
-            standbyGain = wanted;
+            if (! wakes) standbyGain = wanted;
             circuit.set (values(), now);
         }
 

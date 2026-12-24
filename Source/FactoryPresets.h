@@ -7,6 +7,10 @@ namespace stg
     whose sounds are meant to ring on. The board and the rack of a preset go in its CHAIN child (see PluginProcessor.h). The order
     is only the menu's: a session finds its preset by name. */
 void registerFactoryPresets (st::PresetManager&);
+
+/** Its child GAINS is in every state since Tight's Gain and the Reaper's Drive have the scales they have now. */
+inline const juce::Identifier gainsType { "GAINS" };
+void markGains (juce::ValueTree state);
 inline const juce::StringArray factoryPresetNames {
     "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Dark Repeats", "Ribbon Edge", "Low Tuned", "Growl Wall", "Octave Below", "Treadle Lead",
     "Reaper Rhythm", "Reaper Wide", "Reaper Drop", "Ducked Lead",

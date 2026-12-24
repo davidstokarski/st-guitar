@@ -240,6 +240,18 @@ static test::Suite cleanStandby ("clean amps: standby fades to silence and back,
         const auto z = rig.run (guitar (fs, 0.5));
         test::check (sound (z) && rms (z, 4800) > 1.0e-3f && std::abs (z[0]) < 1.0e-3f && rig.lamp() >= 1.0f, n + "back, fading in, the lamp lit");
 
+        // woken at other knobs it plays what one plays that fell asleep there (but for the turn of Glass's tremolo)
+        One moved (fs, model), there (fs, model);
+        moved.drive() = moved.volume() = 9.0f;
+        there.drive() = there.volume() = 2.0f;
+        const auto x = sine (fs, 220.0, 0.05f, 0.3);
+        for (auto* o : { &moved, &there }) { o->run (x); o->p.standby = true; o->run (x); o->p.standby = false; }
+        moved.drive() = moved.volume() = 2.0f;
+        auto off = moved.run (x);
+        const auto wanted = there.run (x);
+        for (size_t i = 0; i < off.size(); ++i) off[i] -= wanted[i];
+        test::check (peak (off) < 0.01f * peak (wanted), n + "knobs turned down in standby: no burst on waking, " + str (peak (off) / peak (wanted), 4));
+
         const auto a = guitar (fs, 2.0);
         auto b = a;
         for (size_t i = (size_t) fs; i < b.size(); ++i) b[i] = 0.7f * a[i] + 0.3f * a[i - 37];

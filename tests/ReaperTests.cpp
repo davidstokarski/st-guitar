@@ -1,5 +1,6 @@
 #include "Harness.h"
 #include "HeadRig.h"
+#include "Phrases.h"
 
 using namespace stg;
 using namespace stg::headrig;
@@ -30,6 +31,32 @@ static test::Suite driveSuite ("reaper: Drive adds saturation, not loudness", []
     }
     const auto [quiet, loud] = std::minmax_element (level.begin() + 1, level.end());
     measured (third[2] > third[0] + 6.0f && *loud - *quiet < 4.0f, s + " dB");
+});
+
+static test::Suite travelSuite ("reaper: all of Drive's travel does something: first loudness and dirt, then sustain", []
+{
+    const double fs = 48000.0;
+    test::Phrase one (fs, 5.0);
+    one.pluck (0.05, 64, 1.0);
+    const auto note = one.played (-12.0, -200.0, -200.0), hum = one.hum (-84.0, -98.0);
+    juce::String s ("a note's end against its start, and the noise under it, Drive 0 .. 10:");
+    Samples held, noise;
+    for (int d = 0; d <= 10; ++d)
+    {
+        Rig<Reaper> rig (fs), quiet (fs);
+        rig.p.reaper.drive = quiet.p.reaper.drive = (float) d;
+        const auto y = rig.run (note);
+        const Samples start (y.begin() + (int) (0.1 * fs), y.begin() + (int) (0.4 * fs)), end (y.begin() + (int) (4.0 * fs), y.begin() + (int) (4.5 * fs));
+        held.push_back (db (rms (end)) - db (rms (start)));
+        noise.push_back (db (rms (quiet.run (hum), (size_t) fs)) - db (rms (start)));
+        s << " " << str (held.back()) << " (" << str (noise.back()) << ")";
+    }
+    float least = 100.0f;
+    for (size_t d = 1; d < held.size(); ++d) least = juce::jmin (least, held[d] - held[d - 1]);
+    measured (least > 1.5f && held[10] < -10.0f, s + " dB; at least " + str (least) + " dB a step");
+    test::check (std::abs (Reaper::driveDb (7.2) - 63.6) < 1.0e-4, "the default is where it was, 63.6 dB: " + str ((float) Reaper::driveDb (7.2), 4));
+    test::check (std::abs (Reaper::fromWiderDrive (5.0f) - 7.2f) < 1.0e-5f && std::abs (Reaper::driveDb (Reaper::fromWiderDrive (6.0f)) - 69.2) < 1.0e-4
+                     && juce::exactlyEqual (Reaper::fromWiderDrive (0.0f), 0.0f) && juce::exactlyEqual (Reaper::fromWiderDrive (9.0f), 10.0f), "what the wider knob said is found again");
 });
 
 static test::Suite toneSuite ("reaper: the tone knobs are 12 dB either way, flat at 5; Volume is 6 dB a step", []
@@ -123,6 +150,15 @@ static test::Suite standbySuite ("reaper: standby fades to silence and back, the
     rig.p.standby = false;
     const auto z = rig.run (guitar (fs, 0.5));
     test::check (sound (z) && rms (z, 4800) > 1.0e-3f && std::abs (z[0]) < 1.0e-3f && rig.head.getLamp() >= 1.0f, "back, fading in, the lamp lit");
+
+    // woken at another Drive it plays what one plays that fell asleep there: no burst while the knob is still on its way
+    Rig<Reaper> moved (fs), there (fs);
+    moved.p.reaper.drive = 10.0f;
+    there.p.reaper.drive = 1.0f;
+    const auto x = sine (fs, 220.0, 0.05f, 0.3);
+    for (auto* r : { &moved, &there }) { r->run (x); r->p.standby = true; r->run (x); r->p.standby = false; }
+    moved.p.reaper.drive = 1.0f;
+    test::check (moved.run (x) == there.run (x), "Drive turned down in standby: no burst on waking");
 });
 
 static test::Suite stereoSuite ("reaper: two different channels each sound as they would alone", []
