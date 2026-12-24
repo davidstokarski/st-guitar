@@ -1,5 +1,6 @@
 #pragma once
 #include "../art/Kit.h"
+#include "../art/Drift.h"
 #include "../dsp/Settings.h"
 
 namespace stg::art
@@ -41,7 +42,9 @@ struct StackGeometry
 
     Built once per size (build()): the big drawings are LineArts rendered once and only composited afterwards. What moves
     (a knob's pointer, a switch, a lamp's light, the cable, a mic) lives in a small LineArt of its own, rebuilt only when its
-    value changes. Everything glows with a level: the head with the amp's, each half of the cab and each mic with its side's. */
+    value changes. Everything glows with a level: the head with the amp's, each half of the cab and each mic with its side's.
+    The lines on the head's front move a little while the amp plays (tick()): each head in its own way, the things among them stay
+    where they are. */
 class AmpArt
 {
 public:
@@ -137,6 +140,11 @@ public:
     void setFadeDown (float from, float to);
 
     void paint (juce::Graphics&, const Levels&);
+    /** Time passes: the lines on the head's front move while it sounds. True when flowArea() is to be painted again. */
+    bool tick (double dt, bool sounding) { return drift.tick (dt, sounding); }
+    /** Where those lines are (component coordinates). */
+    juce::Rectangle<int> flowArea() const { return flow.getCover().transformedBy (toView).getSmallestIntegerContainer(); }
+    const Drift& getDrift() const noexcept { return drift; }
 
     // where things are (pictures' units)
     /** Where a side's mic aims (its capsule), the centre of its drawing, its tilt, and the place of its tag. */
@@ -159,7 +167,7 @@ public:
     juce::Colour colour() const noexcept { return ampColour; }
     int bigBuilds() const noexcept { return bigBuildCount; }
     /** Frees every part's images (they come back at the next paint). */
-    void release() { for (auto* a : all()) a->release(); }
+    void release() { for (auto* a : all()) a->release(); drift.release(); }
     /** Bytes of the images of every part. */
     size_t imageBytes() const;
 
@@ -192,6 +200,7 @@ private:
     bool ampBuilt = false;
 
     LineArt head, flow, tube, cabArt, cabArtRight, squiggle, cable;
+    Drift drift;                                               // moves flow, and tube with it
     std::vector<Piece> pointers;                               // the knobs', in the order of `panel`
     std::array<Piece, 2> toggles, rockers;                     // Bright, Crunch (or Glass's Bright); Standby, Power
     std::array<LineArt, 2> lamps;

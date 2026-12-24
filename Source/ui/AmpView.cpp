@@ -279,6 +279,8 @@ void AmpView::tick (double dt)
         repaint();
     }
 
+    if (art.tick (dt, ampLevel > 0.01f)) repaint (art.flowArea());
+
     // the cab under the head (only its top shows)
     const auto ml = proc.readMic (0), mr = proc.readMic (1);
     if (art.setCab (AmpArt::CabFace::of (ml.cab, proc.hasImpulseResponse (0)), AmpArt::CabFace::of (mr.cab, proc.hasImpulseResponse (1)))) repaint();

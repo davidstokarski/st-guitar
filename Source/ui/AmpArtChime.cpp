@@ -165,6 +165,15 @@ void AmpArt::buildChimeFlow()
     tube.halo (bell.body, 0.8f, line (1.6f), 0.6f);
     tube.halo (bell.body, 0.36f, line (6.0f), 8.0f);
     tube.halo (bell.clapper, 0.8f, line (1.6f), 0.6f);
+
+    // the bell's sound runs outwards through cloth and rings, and dies away; the bell itself is still
+    drift.setMotion ({ [w, c] (P q) { return offEdges (w, q, 14.0f, 12.0f) * ease (clearRound - 1.0f, clearRound + 12.0f, q.getDistanceFrom (c)); },
+                       [c] (P q, double t)
+                       {
+                           const auto d = q - c;
+                           const float r = juce::jmax (1.0f, d.getDistanceFromOrigin());
+                           return d * (1.0f * wave (r / 58.0f - Drift::turn (t, 7.0)) * std::exp (-r / 190.0f) / r);
+                       } });
 }
 
 void AmpArt::chimePointer (LineArt& a, const Control& c, float value) const

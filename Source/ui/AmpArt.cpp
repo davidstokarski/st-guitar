@@ -105,6 +105,19 @@ juce::Path underText (float x, float y, float R, const juce::String& text, const
     return all;
 }
 
+float distanceTo (const std::vector<juce::Path>& shapes, juce::Point<float> q)
+{
+    float least = 1.0e6f;
+    for (auto& s : shapes)
+    {
+        if (s.contains (q)) return 0.0f;
+        juce::Point<float> on;
+        s.getNearestPoint (q, on);
+        least = juce::jmin (least, on.getDistanceFrom (q));
+    }
+    return least;
+}
+
 //==============================================================================
 StackGeometry StackGeometry::make (float cx, float floor, float hw, Shape shape)
 {
@@ -172,7 +185,7 @@ size_t AmpArt::imageBytes() const
 {
     size_t total = 0;
     for (auto* a : const_cast<AmpArt*> (this)->all()) total += a->imageBytes();
-    return total;
+    return total + drift.imageBytes();
 }
 
 std::vector<AmpArt::Control> AmpArt::layout (AmpModel model, const StackGeometry& s)
@@ -460,6 +473,14 @@ void AmpArt::buildFlow()
         flow.line (p, 0.4f - 0.12f * std::abs (u - 0.45f), line());
         tube.halo (p, 0.95f, line(), 0.2f);
     }
+    // a slow current: two swells that pass each other, a little later from line to line; none where they part round the controls
+    const float row = s.ky, top = s.gy0, left = s.fx0, wide = s.fw;
+    drift.setMotion ({ [row, top] (P q) { return P (0.0f, ease (16.0f, 62.0f, row - q.y) * (0.55f + 0.45f * ease (0.0f, 24.0f, q.y - top))); },
+                       [left, wide] (P q, double t)
+                       {
+                           const float u = (q.x - left) / wide;
+                           return P (0.0f, 1.5f * wave (1.3f * u - 0.004f * q.y - Drift::turn (t, 11.0)) + 0.8f * wave (2.9f * u + 0.007f * q.y + Drift::turn (t, 8.0)));
+                       } });
 }
 
 void AmpArt::buildCab()
@@ -627,6 +648,10 @@ bool AmpArt::setAmp (const AmpParams& a)
         changed = true;
         flowKey = fk;
         buildFlow();
+        // the two cover the same, with room for how far they move
+        const auto cover = flow.getBounds().getUnion (tube.getBounds()).expanded (4.0f);
+        flow.setCover (cover);
+        tube.setCover (cover);
         flow.setTransform (toView);
         tube.setTransform (toView);
         applyMasks();
@@ -853,9 +878,7 @@ void AmpArt::paint (juce::Graphics& g, const Levels& lv)
 
     // the head and what is on it
     head.paint (g, lv.amp);
-    flow.paint (g, lv.amp);
-    tube.paint (g, lv.amp);
-    tube.paint (g, lv.amp);
+    drift.paint (g, { &flow, &tube, &tube }, lv.amp);
     for (auto& p : pointers) p.art.paint (g, lv.amp);
     for (auto& p : toggles) p.art.paint (g, lv.amp);
     for (auto& p : rockers) p.art.paint (g, lv.amp);

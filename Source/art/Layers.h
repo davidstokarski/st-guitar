@@ -64,12 +64,24 @@ public:
     // ---- showing
     /** How art units map to the component it is painted in (drops the images when it changes). */
     void setTransform (juce::AffineTransform);
+    const juce::AffineTransform& getTransform() const noexcept { return transform; }
+    /** The images cover at least this (art units; clear() forgets it): drawings with the same cover, one that holds the bounds of each,
+        have images of the same size and can be laid into one (layInto). Drops the images when it changes. */
+    void setCover (juce::Rectangle<float>);
+    juce::Rectangle<float> getCover() const noexcept { return cover; }
     /** Draws the layers into images for a pixel scale, unless they are there already. paint() does this when needed. */
     void render (float pixelScale);
     bool isRenderedFor (float pixelScale) const noexcept;
     /** Composites: fills and the lines at rest, the colour layer at 0.55 x level (with the halos, which so read 0.26 x level), the lit
         layer at `lit`, then what is on top and the text. */
     void paint (juce::Graphics&, float level, float lit = 1.0f);
+    /** Lays what paint() shows at a level (with all that is lit) into a picture of the images' size: over what is in it, or in its place.
+        A picture that isn't there yet is made. Only after render(). */
+    void layInto (juce::Image&, float level, bool over) const;
+    /** What the images cover (component pixels), their pixels per component pixel, and how often they have been rendered. */
+    juce::Rectangle<int> getArea() const noexcept { return images.area; }
+    float getImageScale() const noexcept { return images.scale; }
+    juce::int64 getRenderings() const noexcept { return renderings; }
     /** Frees the images (they come back at the next paint). */
     void release();
 
@@ -100,6 +112,8 @@ private:
     std::vector<Op> ops;
     juce::Colour colour { juce::Colours::white };
     juce::AffineTransform transform;
+    juce::Rectangle<float> cover;
+    juce::int64 renderings = 0;
     Mask mask;
 
     struct Images

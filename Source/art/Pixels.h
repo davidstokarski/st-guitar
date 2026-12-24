@@ -14,6 +14,15 @@ inline juce::uint32 part (juce::uint32 p, juce::uint32 share) noexcept
     return ((((p & everyOtherChannel) * share + half) >> 8) & everyOtherChannel) | ((((p >> 8) & everyOtherChannel) * share + half) & ~everyOtherChannel);
 }
 
+/** Between two pixels: `share` (0..256) of the way from a to b. */
+inline juce::uint32 between (juce::uint32 a, juce::uint32 b, juce::uint32 share) noexcept
+{
+    constexpr juce::uint32 half = 0x00800080u;
+    const juce::uint32 rest = 256u - share;
+    return ((((a & everyOtherChannel) * rest + (b & everyOtherChannel) * share + half) >> 8) & everyOtherChannel)
+         | ((((a >> 8) & everyOtherChannel) * rest + ((b >> 8) & everyOtherChannel) * share + half) & ~everyOtherChannel);
+}
+
 /** `p` laid over another one (no channel comes out above 255, whatever its alpha). */
 inline juce::uint32 over (juce::uint32 under, juce::uint32 p) noexcept
 {

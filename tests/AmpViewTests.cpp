@@ -373,6 +373,8 @@ static test::Suite ampValues ("amp view: a touched knob shows its value in place
 {
     Window w (View::amp);
     auto& amp = w.amp();
+    w.p->getEngine().levelOverride.store (0.0f);                // in silence, where the lines on the head stand still
+    w.frames (180);
     auto picture = [&amp] { return amp.createComponentSnapshot (amp.getLocalBounds(), true, 2.0f); };
     auto unlike = [] (const juce::Image& a, const juce::Image& b, juce::Rectangle<int> area, bool inside)
     {
@@ -981,6 +983,60 @@ static test::Suite cached ("amp and cab art: built once, not per frame", []
     a.frames (30);
     test::check (a.amp().getArt().bigBuilds() == reaperBig, "the same on the Reaper head");
     test::check (a.amp().getArt().imageBytes() < (size_t) 64 * 1024 * 1024, "images: " + juce::String ((double) a.amp().getArt().imageBytes() / 1048576.0, 1) + " MB");
+});
+
+static test::Suite moving ("amp and cab views: the lines on the heads move a little while the amp plays, and rest in silence", []
+{
+    for (int m = 0; m < (int) AmpModel::count; ++m)
+    {
+        const juce::String name (ampName ((AmpModel) m));
+        Window w (View::amp, [m] (StGuitarProcessor& p) { test::set (p, ids::ampModel, (float) m); });
+        const auto& art = w.amp().getArt();
+        const auto where = art.flowArea();
+        auto look = [&] { return w.amp().createComponentSnapshot (where, true, 2.0f); };
+        auto unlike = [] (const juce::Image& a, const juce::Image& b)
+        {
+            int n = 0;
+            for (int y = 0; y < a.getHeight(); ++y)
+                for (int x = 0; x < a.getWidth(); ++x) n += std::abs (a.getPixelAt (x, y).getBrightness() - b.getPixelAt (x, y).getBrightness()) > 0.04f ? 1 : 0;
+            return 100.0f * (float) n / (float) (a.getWidth() * a.getHeight());
+        };
+        const int big = art.bigBuilds();
+        const auto before = look();
+        w.frames (3);
+        const auto soon = look();
+        w.frames (120);
+        const auto later = look();
+        const float little = unlike (before, soon), more = unlike (before, later);
+        test::check (more > 1.0f && little < 0.35f * more, name + ": the lines have moved after 2 s (" + juce::String (more, 1) + " % of the front), hardly within 50 ms (" + juce::String (little, 2) + " %)");
+        test::check (art.bigBuilds() == big, name + ": nothing was built again for it");
+
+        juce::Image screen (juce::Image::ARGB, w.e->getWidth() * 2, w.e->getHeight() * 2, true);
+        const auto [drew, part] = test::watch (*w.e, screen, 60, [] (int) {});
+        test::check (drew >= 25 && drew <= 35 && part < 0.3f, name + ": at a steady level " + juce::String (drew) + " of 60 frames draw, " + juce::String (100.0f * part, 0) + " % of the window each");
+        // the glow changes on every frame, the movement on every second one: between them the picture is shown as it is
+        int bends = 0;
+        for (int i = 0; i < 60; ++i)
+        {
+            const double at = art.getDrift().getTime();
+            w.p->getEngine().levelOverride.store (0.4f + 0.3f * std::sin ((float) i * 0.4f));
+            w.frames (1);
+            bends += juce::exactlyEqual (art.getDrift().getTime(), at) ? 0 : 1;
+        }
+        test::check (bends >= 25 && bends <= 35, name + ": while the level changes on all of 60 frames, the lines move on " + juce::String (bends));
+        w.p->getEngine().levelOverride.store (0.0f);
+        const double t = art.getDrift().getTime();
+        w.frames (4 * 60);
+        const double glided = art.getDrift().getTime() - t;
+        const auto still = look();
+        test::check (glided > 0.1 && glided < 2.0, name + ": in silence they glide to a stop (" + juce::String (glided, 2) + " s)");
+        test::check (test::watch (*w.e, screen, 60, [] (int) {}).first == 0 && juce::exactlyEqual (unlike (still, look()), 0.0f), name + ": and then nothing is drawn");
+    }
+    // the head on the Cab view moves, too
+    Window w (View::cab);
+    const double t = w.cab().getArt().getDrift().getTime();
+    w.frames (60);
+    test::check (w.cab().getArt().getDrift().getTime() - t > 0.9, "on the Cab view as well");
 });
 
 static test::Suite frameTime ("amp and cab views: a frame of the window at 2x under 10 ms", []

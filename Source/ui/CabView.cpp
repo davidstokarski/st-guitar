@@ -359,6 +359,7 @@ void CabView::tick (double dt)
         sideLevels = sl;
         dirty = true;
     }
+    if (art.tick (dt, ampLevel > 0.01f)) repaint (art.flowArea());
     // which side has which cab: marked L and R while that isn't the same for both
     for (int i = 0; i < dock.size(); ++i)
     {

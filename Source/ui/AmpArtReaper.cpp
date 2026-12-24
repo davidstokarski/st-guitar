@@ -1,5 +1,4 @@
-#include "AmpArt.h"
-#include "Style.h"
+#include "AmpArtKit.h"
 
 /*  The Reaper head's drawing, in the same lines as Tight's: cut corners instead of round ones, a window hung with a cloak's
     folds, and across it a scythe, which the folds stop short of and which lights up with the level. One input, six knobs on
@@ -358,6 +357,18 @@ void AmpArt::buildReaperFlow()
     tube.halo (scythe.blade, 0.42f, line (3.0f), 5.0f);
     juce::Path inside (scythe.blade);
     tube.halo (inside, 0.20f, line (9.0f), 11.0f);
+
+    // the cloak sways from its upper edge, the scythe hangs still in it
+    drift.setMotion ({ [w, still = std::vector<juce::Path> { scythe.blade, scythe.shaft, name }] (P q)
+                       {
+                           const float v = juce::jlimit (0.0f, 1.0f, (q.y - w.getY()) / w.getHeight());
+                           return P (offEdges (w, q, 16.0f, 1.0f).x * (0.12f + 0.88f * std::pow (v, 1.3f)) * ease (1.0f, 22.0f, distanceTo (still, q)), 0.0f);
+                       },
+                       [w] (P q, double t)
+                       {
+                           const float u = (q.x - w.getX()) / w.getWidth(), v = (q.y - w.getY()) / w.getHeight();
+                           return P (1.7f * wave (1.3f * u - 0.22f * v - Drift::turn (t, 9.0)) + 0.7f * wave (3.1f * u + 0.3f * v + Drift::turn (t, 6.5)), 0.0f);
+                       } });
 }
 
 void AmpArt::reaperPointer (LineArt& a, const Control& c, float value) const

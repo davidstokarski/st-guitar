@@ -164,6 +164,7 @@ void LineArt::setColour (juce::Colour c)
 void LineArt::clear()
 {
     ops.clear();
+    cover = {};
     release();
 }
 
@@ -261,6 +262,13 @@ void LineArt::setTransform (juce::AffineTransform t)
     release();
 }
 
+void LineArt::setCover (juce::Rectangle<float> r)
+{
+    if (r == cover) return;
+    cover = r;
+    release();
+}
+
 void LineArt::release() { images = {}; }
 
 void LineArt::setMask (Mask m)
@@ -292,8 +300,9 @@ void LineArt::render (float pixelScale)
 {
     if (isRenderedFor (pixelScale) || ops.empty()) return;
     images = {};
+    ++renderings;
     images.scale = pixelScale;
-    images.area = getBounds().transformedBy (transform).getSmallestIntegerContainer();
+    images.area = (cover.isEmpty() ? getBounds() : getBounds().getUnion (cover)).transformedBy (transform).getSmallestIntegerContainer();
     if (images.area.isEmpty()) images.area = { 0, 0, 1, 1 };
     const auto toImage = transform.translated ((float) -images.area.getX(), (float) -images.area.getY()).scaled (pixelScale);
     const float unit = scaleOf (transform) * pixelScale;           // image pixels per art unit
@@ -459,6 +468,35 @@ void LineArt::combine()
     images.usedAdded = usedTiles (images.added);
     images.layers = keepLayers;
     if (! keepLayers) images.base = images.tinted = images.lit = images.over = {};
+}
+
+void LineArt::layInto (juce::Image& picture, float level, bool laidOver) const
+{
+    if (! images.shown.isValid()) return;
+    if (! picture.isValid()) picture = juce::Image (juce::Image::ARGB, images.shown.getWidth(), images.shown.getHeight(), true);
+    jassert (picture.getBounds() == images.shown.getBounds());
+    if (picture.getBounds() != images.shown.getBounds()) return;
+    const auto q = (juce::uint32) juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 255.0f), share = q + (q >> 7);
+    // (glows alone show nothing at level 0)
+    const bool rests = ! laidOver || std::any_of (ops.begin(), ops.end(), [] (const Op& o) { return o.layer != Layer::glow; });
+    juce::Image::BitmapData to (picture, juce::Image::BitmapData::readWrite);
+    auto lay = [&to] (const juce::Image::BitmapData& from, const juce::Rectangle<int>& r, auto&& put)
+    {
+        for (int y = r.getY(); y < r.getBottom(); ++y)
+            put (reinterpret_cast<juce::uint32*> (to.getPixelPointer (r.getX(), y)), reinterpret_cast<const juce::uint32*> (from.getPixelPointer (r.getX(), y)), r.getWidth());
+    };
+    const auto all = picture.getBounds();
+    if (rests)
+    {
+        const juce::Image::BitmapData from (images.shown, juce::Image::BitmapData::readOnly);
+        if (laidOver) lay (from, all, [] (juce::uint32* d, const juce::uint32* s, int n) { for (int x = 0; x < n; ++x) d[x] = art::over (d[x], s[x]); });
+        else lay (from, all, [] (juce::uint32* d, const juce::uint32* s, int n) { std::copy (s, s + n, d); });
+    }
+    if (q == 0 || ! images.added.isValid()) return;
+    const juce::Image::BitmapData from (images.added, juce::Image::BitmapData::readOnly);
+    auto tint = [share] (juce::uint32* d, const juce::uint32* s, int n) { for (int x = 0; x < n; ++x) d[x] = art::over (d[x], part (s[x], share)); };
+    if (images.usedAdded.isEmpty()) lay (from, all, tint);
+    else for (auto& r : images.usedAdded) lay (from, r.getIntersection (all), tint);
 }
 
 void LineArt::paint (juce::Graphics& g, float level, float litAmount)

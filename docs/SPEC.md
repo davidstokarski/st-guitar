@@ -324,6 +324,11 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
   `mockup/gtr/amp3.mjs`, `stack` in `amp5.mjs`, `field` in `hw.mjs`, `side` in `ui10.mjs`.
 - Make the fields and paths once per size (message thread or a worker), draw them into cached images (resting layer, colour layer,
   lit layer), and at frame time only composite those with the level's opacity. Never rebuild a field per frame.
+- The lines on the heads' fronts move a little while the amp sounds (`art/Drift.*`), each head in its own way: Tight's current swells,
+  Reaper's cloak sways from its upper edge, Chime's sound runs outwards through cloth and rings, Glass's facets shift, Storm's clouds
+  drift and gusts run down its rain. By about two units at most, in turns of 4 to 15 s; what they flow round (controls, scythe, bell,
+  lightning) and their ends at the frame stay where they are. Nothing is drawn anew for it: the finished picture is bent by a field asked
+  at a coarse grid, some 30 times a second. In silence they glide to a stop, and nothing is drawn.
 
 ## Where things are
 | Files | What |

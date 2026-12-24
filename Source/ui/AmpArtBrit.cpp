@@ -206,6 +206,18 @@ void AmpArt::buildBritFlow()
             y += len + 5.0f + 10.0f * chance (n, 50 + k);
         }
     }
+
+    // the clouds drift to and fro; gusts run down the rain, each drop along its own line; the lightning stands
+    std::vector<juce::Path> still;
+    for (auto& v : bolts) still.push_back (along (v));
+    drift.setMotion ({ [w, still] (P q) { return offEdges (w, q, 14.0f, 9.0f) * ease (1.0f, 13.0f, distanceTo (still, q)); },
+                       [clouds, left = w.getX(), wide = w.getWidth()] (P q, double t)
+                       {
+                           const float u = (q.x - left) / wide, rain = ease (0.0f, 9.0f, q.y - clouds.edge (q.x));
+                           const P cloud (1.6f * wave (2.1f * u - Drift::turn (t, 15.0)), 0.8f * wave (4.3f * u + Drift::turn (t, 11.0)));
+                           const float fall = 1.7f * wave (q.y / 52.0f + 1.7f * wave (0.9f * u) - Drift::turn (t, 4.0));
+                           return cloud * (1.0f - rain) + P (slant, 1.0f) * (fall * rain);
+                       } });
 }
 
 void AmpArt::britPointer (LineArt& a, const Control& c, float value) const
