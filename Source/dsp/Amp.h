@@ -15,8 +15,7 @@ namespace stg
     cab) and calls neither process() nor anything else; reset() follows when it comes back on. Standby is handled here: the
     amp goes silent with a short fade, and the lamps dim.
 
-    Runs inside the oversampled section: prepare() gets the oversampled rate and the longest oversampled block.
-    Owner: `build/amp`. */
+    Runs inside the oversampled section: prepare() gets the oversampled rate and the longest oversampled block. */
 class Amp
 {
 public:
@@ -67,7 +66,7 @@ private:
     std::array<circuit::Triode::Rate, numStages> stageRates;
     circuit::Eased gain, low, mid, high, presence, resonance, master, input, bright, crunch;
     bool fresh = true, silent = false;
-    bool linked = true;                                 // both channels have only ever had the same input: run one, copy it
+    circuit::Twins twins;
 
     // fixed per rate
     std::array<double, numStages> gCouple {}, gGrid {};

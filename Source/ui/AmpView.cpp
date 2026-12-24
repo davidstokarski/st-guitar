@@ -1,4 +1,6 @@
 #include "AmpView.h"
+#include "SpokenPart.h"
+#include "AmpArtKit.h"
 
 namespace stg
 {
@@ -22,6 +24,12 @@ namespace
         return "";
     }
 
+    /** What the names on a head stand on. */
+    juce::Colour behindNames (AmpModel m)
+    {
+        return m == AmpModel::tight ? style::hardwareFace() : style::ampFace (m).brighter (m == AmpModel::glass ? 0.05f : 0.06f);
+    }
+
     juce::String tipFor (const AmpArt::Control& c)
     {
         if (c.paramId == ids::chimeNormal) return "Normal: the volume of the fuller, darker channel; it plays together with Brilliant";
@@ -38,7 +46,7 @@ namespace
         if (c.paramId == ids::glassReverb) return "Reverb: how much comes back from the amp's springs";
         if (c.paramId == ids::glassSpeed) return "Speed: how fast the tremolo turns";
         if (c.paramId == ids::glassDepth) return "Depth: how deep the tremolo goes; 0 is off";
-        if (c.paramId == ids::britInput) return c.value < 0.5f ? "High input: the guitar into the full gain" : "Low input: one stage less, cleaner and quieter";
+        if (c.paramId == ids::britInput) return c.value < 0.5f ? "High input: the guitar into the full gain" : "Low input, one stage less: much cleaner and quieter, turn Master up";
         if (c.paramId == ids::britGain) return "Gain: how hard the preamp is driven; brighter the lower it is";
         if (c.paramId == ids::britLow) return "Low: the tone network's bass";
         if (c.paramId == ids::britMid) return "Mid: the tone network's middle, where the bark is";
@@ -70,7 +78,11 @@ namespace
 /** The button between the head and its cab: a chain, whole and lit while the two are linked, open while they are not. */
 struct AmpView::Link : public juce::Component, public juce::SettableTooltipClient
 {
-    explicit Link (AmpView& o) : owner (o) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    explicit Link (AmpView& o) : owner (o)
+    {
+        setTitle ("Cab linked to the amp");
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
     AmpView& owner;
     LineArt art;
     bool on = false, hover = false, built = false;
@@ -108,9 +120,16 @@ struct AmpView::Link : public juce::Component, public juce::SettableTooltipClien
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (e.mods.isPopupMenu() || ! hitTest (e.x, e.y)) return;
+        if (! e.mods.isPopupMenu() && hitTest (e.x, e.y)) turn();
+    }
+    void turn()
+    {
         owner.view.setCabLinked (! owner.view.cabLinked());
         owner.tick (0.0);
+    }
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return SpokenPart::toggle (*this, [this] { turn(); }, [this] { return owner.view.cabLinked(); });
     }
 };
 
@@ -142,7 +161,10 @@ AmpView::AmpView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::am
         places.push_back ({ (AmpModel) m, c });
         auto& h = *controls.back();
         h.selectValue = c.value;
+        if (kind == HotSpot::Kind::select) h.setTitle (c.value < 0.5f ? "High input" : "Low input");
         h.onChange = [this] { repaint(); };
+        h.onHover = [this, i = values.size()] (bool over) { values[i].over = over; };
+        values.emplace_back();
         addChildComponent (h);
     }
     showControls();
@@ -153,6 +175,7 @@ AmpView::AmpView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::am
     {
         const auto m = (AmpModel) i;
         auto spot = std::make_unique<HotSpot> (proc.param (ids::ampModel), &proc.undoManager, HotSpot::Kind::select, juce::String (ampName (m)) + ": click to play this amp");
+        spot->setTitle (juce::String (ampName (m)) + " amp");
         spot->selectValue = (float) i;
         spot->onChosen = [this] { bringCab(); };
         dock.add (DockPicture::of (m), ampName (m), voiceOf (m), style::ampColour (m), std::move (spot));
@@ -210,6 +233,12 @@ void AmpView::resized()
     dock.place (fromMockup());
 }
 
+void AmpView::release()
+{
+    art.release();
+    link->art.release();
+}
+
 /** While the two are linked, another head brings its own cab, in the same undo step. */
 void AmpView::bringCab()
 {
@@ -233,6 +262,7 @@ void AmpView::tick (double dt)
         }
         repaint();
     }
+    tickValues (dt);
     lamp.setTarget (a.power && ! a.standby ? 1.0f : 0.0f);
     if (lamp.tick (dt, 9.0f)) repaint();
     link->show (view.cabLinked(), style::ampColour (a.model));
@@ -261,6 +291,72 @@ void AmpView::paint (juce::Graphics& g)
     lv.sides = { proc.readMic (0).on ? sideLevels[0] : 0.0f, proc.readMic (1).on ? sideLevels[1] : 0.0f };
     lv.lamp = lamp.current;
     art.paint (g, lv);
+
+    const juce::Graphics::ScopedSaveState s (g);
+    g.addTransform (stackToView());
+    for (size_t i = 0; i < values.size(); ++i)
+        if (values[i].shown.current > 0.004f && controls[i]->isVisible()) paintValue (g, places[i].control, values[i]);
+}
+
+//==============================================================================
+// A knob's value while the pointer is on it or it is being turned: its name gives way to it, where and how the head has its
+// names (on Tight round the foot of the knob, on the others along the plate).
+
+size_t AmpView::indexOf (const HotSpot& h) const
+{
+    size_t i = 0;
+    while (i + 1 < controls.size() && controls[i].get() != &h) ++i;
+    return i;
+}
+
+float AmpView::getValueShown (const HotSpot& h) const { return values[indexOf (h)].shown.current; }
+
+juce::Rectangle<int> AmpView::getValueArea (const HotSpot& h) const
+{
+    const auto c = places[indexOf (h)].control.centre;
+    return juce::Rectangle<float> (c.x - 25.0f, c.y + 1.0f, 50.0f, 27.0f).transformedBy (stackToView()).getSmallestIntegerContainer();
+}
+
+void AmpView::tickValues (double dt)
+{
+    for (size_t i = 0; i < values.size(); ++i)
+    {
+        auto& h = *controls[i];
+        if (h.getKind() != HotSpot::Kind::knob) continue;
+        auto& v = values[i];
+        if (! h.isVisible()) { v.shown.snap (0.0f); v.over = false; continue; }
+        v.shown.setTarget (v.over || h.isDragging() || h.isTurning() || h.isTyping() ? 1.0f : 0.0f);
+        bool changed = v.shown.tick (dt, 16.0f);
+        if (v.shown.target > 0.5f)
+            if (auto text = h.valueText().replace ("-", juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92"))); text != v.text) { v.text = text; changed = true; }
+        if (changed) repaint (getValueArea (h));
+    }
+}
+
+void AmpView::paintValue (juce::Graphics& g, const AmpArt::Control& c, const Value& v) const
+{
+    const float shown = v.shown.current * v.shown.current * (3.0f - 2.0f * v.shown.current);
+    const auto name = captionFont(), font = art::font (5.6f, st::fonts::Weight::semibold, 0.04f);
+    const bool round = shownAmp.model == AmpModel::tight;
+    const float wide = juce::jmax (juce::GlyphArrangement::getStringWidth (name, c.caption.toUpperCase()), juce::GlyphArrangement::getStringWidth (font, v.text));
+
+    // the face over the name, with a soft edge, so that none shows whatever light lies on it
+    constexpr float R = StackGeometry::knobRadius + 10.4f, middle = 1.7f;             // of the letters, over their foot
+    juce::Path along;
+    if (round)
+    {
+        const float half = juce::radiansToDegrees (0.5f * wide / R);
+        along = arc (c.centre.x, c.centre.y, R - middle, 180.0f - half, 180.0f + half);
+    }
+    else along = segment (c.centre.x - 0.5f * wide, c.centre.y + plateBaseline - middle, c.centre.x + 0.5f * wide, c.centre.y + plateBaseline - middle);
+    for (int i = 0; i < 4; ++i)
+    {
+        g.setColour (behindNames (shownAmp.model).withAlpha (shown * (i == 3 ? 1.0f : 0.35f)));
+        g.strokePath (along, juce::PathStrokeType (7.6f - 0.6f * (float) i, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    g.setColour (style::text().withAlpha (shown));
+    if (round) g.fillPath (underText (c.centre.x, c.centre.y, R + 0.3f, v.text, font));
+    else art::drawText (g, v.text, c.centre.x, c.centre.y + plateBaseline + 0.3f, font, juce::Justification::horizontallyCentred);
 }
 
 } // namespace stg

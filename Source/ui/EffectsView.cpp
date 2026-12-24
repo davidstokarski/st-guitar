@@ -14,6 +14,7 @@ EffectsView::EffectsView (StGuitarProcessor& p, ViewState& v)
       {
           style::paintBackdrop (g, { 0.0f, (float) -top, 1100.0f, 700.0f });
           rails.paint (g, 0.0f);
+          paintHint (g);
       }),
       addPlace ("Add effect", "Add an effect to the rack", true),
       picker ({ 1, 0.74f, 530, 102, 400, "Every effect is in the rack" })
@@ -45,7 +46,7 @@ Shelf::Layout EffectsView::shelfLayout()
 {
     auto x = [] (float v) { return juce::roundToInt (v * u); };
     auto y = [] (float v) { return juce::roundToInt (v * u) - top; };
-    return { Shelf::Axis::down, { y (railTop), y (railBottom) }, { x (rackX - 40.0f), x (rackX + rackW + 8.0f) },
+    return { Shelf::Axis::down, { y (railTop), y (railBottom) }, { x (rackX - 40.0f), x (rackX + rackW + 20.0f) },
              { x (rackX + rackW + 24.0f), y (railTop + 20.0f), 12, x (railBottom - railTop - 40.0f) } };
 }
 
@@ -184,9 +185,11 @@ void EffectsView::drop()
     layoutUnits();
 }
 
-void EffectsView::cancelDrag()
+bool EffectsView::closeTopmost() { return picker.closeIfOpen(); }
+
+bool EffectsView::cancelDrag()
 {
-    if (lifted == RackId::count) return;
+    if (lifted == RackId::count) return false;
     const auto id = lifted;
     arrange (proc.getRack(), true);
     lifted = RackId::count;
@@ -194,6 +197,7 @@ void EffectsView::cancelDrag()
     glide[(size_t) id].current = liftY - tops (order)[(size_t) id];
     glide[(size_t) id].setTarget (0.0f);
     layoutUnits();
+    return true;
 }
 
 juce::PopupMenu EffectsView::menuFor (RackId id)
@@ -249,11 +253,7 @@ void EffectsView::add (RackId id)
 void EffectsView::tick (double dt)
 {
     bool moves = false;
-    if (lifted != RackId::count)
-    {
-        if (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)) cancelDrag();
-        else shelf.pull (pointer, dt);
-    }
+    if (lifted != RackId::count) shelf.pull (pointer, dt);
     else if (const auto now = proc.getRack(); ! (now == order))
     {
         // a unit comes into the rack where it will sit
@@ -294,6 +294,11 @@ void EffectsView::tick (double dt)
 void EffectsView::paint (juce::Graphics& g)
 {
     rails.paint (g, 0.0f);
+    paintHint (g);
+}
+
+void EffectsView::paintHint (juce::Graphics& g) const
+{
     const auto at = juce::Point<float> (800.0f, hintY).transformedBy (fromMockup());
     g.setColour (style::textFaint());
     art::drawText (g, "Drag a unit by its ears to change the order. Double-click it to turn it on or off.", at.x, at.y, art::font (13.0f * u, st::fonts::Weight::medium), juce::Justification::horizontallyCentred);

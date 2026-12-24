@@ -18,6 +18,8 @@ public:
     ~EffectsView() override;
     void tick (double dt) override;
     void shown (bool) override;
+    bool closeTopmost() override;
+    void release() override { rails.release(); for (auto& u : units) u->release(); }
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { shelf.scrollBy (w); }
@@ -31,7 +33,7 @@ public:
     void lift (RackId, float y);
     void dragTo (float y);
     void drop();
-    void cancelDrag();
+    bool cancelDrag() override;
     bool isDragging() const noexcept { return lifted != RackId::count; }
     juce::PopupMenu menuFor (RackId);
     /** What the dashed place offers: what isn't there yet, in the order it is shown. */
@@ -69,6 +71,7 @@ private:
     void arrange (const RackOrder&, bool animate);
     void layoutUnits();
     void buildRails();
+    void paintHint (juce::Graphics&) const;
     static Shelf::Layout shelfLayout();
 };
 

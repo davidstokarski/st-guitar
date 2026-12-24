@@ -1,4 +1,5 @@
 #include "PedalsView.h"
+#include "SpokenPart.h"
 
 namespace stg
 {
@@ -13,9 +14,12 @@ namespace
 //==============================================================================
 AddPlace::AddPlace (const juce::String& t, const juce::String& tooltip, bool w) : text (t), wide (w)
 {
+    setTitle (text);
     setTooltip (tooltip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
+
+std::unique_ptr<juce::AccessibilityHandler> AddPlace::createAccessibilityHandler() { return SpokenPart::button (*this, [this] { if (onClick) onClick(); }); }
 
 void AddPlace::place (juce::Rectangle<float> b, const juce::AffineTransform& toParent)
 {
@@ -300,9 +304,11 @@ void PedalsView::drop()
     layoutPedals();
 }
 
-void PedalsView::cancelDrag()
+bool PedalsView::closeTopmost() { return picker.closeIfOpen(); }
+
+bool PedalsView::cancelDrag()
 {
-    if (lifted == PedalId::count) return;
+    if (lifted == PedalId::count) return false;
     const auto id = lifted;
     arrange (proc.getBoard(), true);
     lifted = PedalId::count;
@@ -310,6 +316,7 @@ void PedalsView::cancelDrag()
     glide[(size_t) id].current = liftX - lefts (order)[(size_t) id];
     glide[(size_t) id].setTarget (0.0f);
     layoutPedals();
+    return true;
 }
 
 juce::PopupMenu PedalsView::menuFor (PedalId id)
@@ -369,11 +376,7 @@ void PedalsView::add (PedalId id)
 void PedalsView::tick (double dt)
 {
     bool moves = false;
-    if (lifted != PedalId::count)
-    {
-        if (juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)) cancelDrag();
-        else shelf.pull (pointer, dt);
-    }
+    if (lifted != PedalId::count) shelf.pull (pointer, dt);
     else if (const auto now = proc.getBoard(); ! (now == order))
     {
         // a pedal comes onto the board where it will stand

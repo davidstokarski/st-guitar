@@ -1,4 +1,5 @@
 #pragma once
+#include "ParameterControl.h"
 #include "ViewBase.h"
 #include "Shelf.h"
 
@@ -20,6 +21,12 @@ namespace hw
     juce::Path textOutline (const juce::String&, float x, float baseline, const juce::Font&, juce::Justification);
     /** Engraved lettering's font (hwKit's E: semibold, spaced by `tracking` em). */
     juce::Font engraved (float size, float tracking = 0.16f);
+    /** The captions of knobs, switches and lamps: 9 px high in a window at 100 %, as on the amps. */
+    constexpr float captionSize = 12.5f;
+    juce::Font captionFont();
+    float captionWidth (const juce::String&);
+    /** What the contour lines flow round a caption (its middle and baseline). */
+    art::Feature roundCaption (const juce::String&, float x, float baseline);
     /** Upper-case engraved text. */
     juce::String upper (const juce::String&);
     /** A dashed outline of a path, to be filled (the places to add a pedal or an effect). */
@@ -40,6 +47,7 @@ public:
     /** Art units to the component it is painted in. Drops the image when it changes. */
     void setTransform (juce::AffineTransform);
     void paint (juce::Graphics&, float opacity);
+    void release() { image = {}; }
 
 private:
     Draw draw;
@@ -59,7 +67,8 @@ public:
     void setColour (juce::Colour);
     void add (const juce::String&, float x, float baseline, const juce::Font&, juce::Justification = juce::Justification::horizontallyCentred);
     void setTransform (juce::AffineTransform);
-    void paint (juce::Graphics&, float level);
+    void paint (juce::Graphics&, float level, float opacity = 1.0f);
+    void release() { grey.release(); tint.release(); }
 
 private:
     struct Line { juce::String text; float x, baseline; juce::Font font; juce::Justification just; };
@@ -79,6 +88,7 @@ public:
     using Draw = std::function<void (juce::Graphics&, float level)>;    // draws in the component's coordinates
     /** Drops the pictures (the drawing or what it is drawn with changed). */
     void invalidate() noexcept { scale = 0.0f; }
+    void release() { invalidate(); zero = one = mixed = {}; }
     /** Draws `area` (component coordinates) as it looks at `level`, drawing the two pictures first when needed. */
     void paint (juce::Graphics&, juce::Rectangle<int> area, float level, const Draw&);
     bool isReady() const noexcept { return scale > 0.0f; }
@@ -100,7 +110,7 @@ class Hardware;
     frame) and the family's gestures: drag (up or right), Shift = fine, double-click types a value, Cmd-click (Ctrl on
     Windows) or Alt-click resets, the wheel nudges, right-click gives the menu. A switch flips on a click instead of
     dragging; a choice steps. */
-class HardwareControl : public st::ParameterControl
+class HardwareControl : public ParameterControl
 {
 public:
     enum class Kind { knob, toggle, choice };
@@ -111,7 +121,10 @@ public:
     std::function<void (art::LineArt&, float value01)> drawValue;
     /** A choice: the index under a point (art units), or -1. */
     std::function<int (juce::Point<float>)> choiceAt;
-    /** Where the value is typed (art units); its area when empty. */
+    /** A switch whose lamp doesn't just follow the parameter: what a press does (false: it turns the parameter over, as others
+        do), and whether the lamp burns. */
+    std::function<bool()> onPress, isLit;
+    /** Where the value is typed (art units). */
     juce::Rectangle<float> entryArea;
 
     Kind getKind() const noexcept { return kind; }
@@ -120,15 +133,17 @@ public:
     void setArtArea (juce::Rectangle<float> a) noexcept { artArea = a; }
     /** The plain value (for tests and the views). */
     float getValue01() const noexcept { return normValue; }
-    /** Shows the value in place of the caption (its baseline, art units) while the control is touched. */
+    /** Shows the value in place of the caption (its baseline, art units) while the control is touched, and lets it be typed there.
+        The control grows to hold every value it can show (before the hardware's finish()). */
     void showValueAt (juce::Point<float> artBaseline, float size, float coverWidth = 0.0f);
-    /** It draws its value itself. */
-    void hideValue() noexcept { showsValue = false; }
+    /** What a value shown there covers (art units); empty when it shows none. */
+    juce::Rectangle<float> valueBox (const juce::String& text) const;
     /** Draw again with a new mapping (the hardware was built for another scale). */
     void place();
     void rebuild();
+    void release() { art.release(); }
     /** A switch: turns it over. */
-    void flip() { setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f); }
+    void flip() { if (onPress == nullptr || ! onPress()) setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f); }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -150,6 +165,9 @@ private:
     float position = 0.0f;
     juce::Point<float> last;
     void valueChanged() override;
+    juce::Component& fieldHost() override;
+    void press() override { flip(); }
+    bool isChosen() const override { return isLit != nullptr ? isLit() : ParameterControl::isChosen(); }
     juce::Point<float> toArt (juce::Point<float> local) const;
 };
 
@@ -171,6 +189,7 @@ public:
     void finish();
     HardwareControl& addControl (const juce::String& paramId, HardwareControl::Kind, juce::Rectangle<float> artArea, const juce::String& tooltip);
     std::vector<std::unique_ptr<HardwareControl>>& getControls() noexcept { return controls; }
+    /** (Of two for the same parameter the one that is shown.) */
     HardwareControl* findControl (const juce::String& paramId) const;
 
     /** Art units to this component's pixels. */
@@ -193,6 +212,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
     void paint (juce::Graphics&) override;
+    /** Frees its pictures and its controls' (they come back when it is painted). */
+    void release();
     /** A picture of it, switched on and glowing at `level`, whatever it is doing now (`scale`: pixels per unit of its size). */
     juce::Image takePicture (float scale, float level);
     /** What it draws over the body and its lettering (lights, readouts), local coordinates. */

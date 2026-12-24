@@ -1,6 +1,7 @@
 #include "Harness.h"
 #include "Guitar.h"
 #if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
  #include <filesystem>
  #include <unistd.h>
 #endif
@@ -17,6 +18,7 @@ namespace
     std::vector<S>& suites() { static std::vector<S> v; return v; }
     std::vector<J>& shots()  { static std::vector<J> v; return v; }
     int passed = 0, failed = 0, skips = 0;
+    TestGuitar guitar;                          // what runGuitar plays
     juce::File shotDir;
     juce::String shotFilter;
 }
@@ -26,6 +28,12 @@ void check (bool ok, const juce::String& what)
     if (ok) { ++passed; return; }
     ++failed;
     std::cout << "  FAILED: " << what << std::endl;
+}
+
+void skip (const juce::String& what)
+{
+    ++skips;
+    std::cout << "  SKIPPED: " << what << std::endl;
 }
 
 bool homeIsScratch()
@@ -67,7 +75,6 @@ std::unique_ptr<StGuitarProcessor> prepared (double sampleRate, int blockSize, i
 
 void runGuitar (StGuitarProcessor& p, int blocks, int blockSize)
 {
-    static TestGuitar guitar;
     juce::AudioBuffer<float> b (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), blockSize);
     juce::MidiBuffer midi;
     for (int k = 0; k < blocks; ++k)
@@ -171,6 +178,7 @@ static int run (int argc, char** argv)
         const int f0 = failed, p0 = passed;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         std::cout << s.name << std::endl;
+        guitar = TestGuitar();
         s.run();
         std::cout << "  " << (failed == f0 ? "ok" : "FAILED") << " (" << (passed - p0) << " passed, " << (failed - f0) << " failed, "
                   << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 2) << " s)" << std::endl;
@@ -178,6 +186,16 @@ static int run (int argc, char** argv)
     std::cout << (failed == 0 && ran > 0 ? "ALL PASSED" : "FAILED") << " (" << ran << " suites, " << passed << " checks, " << failed << " failures"
               << (skips > 0 ? ", " + juce::String (skips) + " SKIPPED" : juce::String()) << ")" << std::endl;
     return failed == 0 && ran > 0 ? 0 : 1;
+}
+
+void runMessages (double seconds)
+{
+   #if JUCE_MAC
+    for (const double end = juce::Time::getMillisecondCounterHiRes() + 1000.0 * seconds; juce::Time::getMillisecondCounterHiRes() < end;)
+        CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.005, false);
+   #else
+    juce::ignoreUnused (seconds);
+   #endif
 }
 
 double threadMs()
@@ -189,6 +207,76 @@ double threadMs()
     clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
     return 1000.0 * (double) t.tv_sec + 1.0e-6 * (double) t.tv_nsec;
    #endif
+}
+
+double leastMs (const std::function<void()>& work, int runs)
+{
+    double least = 1.0e9;
+    for (int k = 0; k < runs; ++k)
+    {
+        const double t0 = threadMs();
+        work();
+        least = juce::jmin (least, threadMs() - t0);
+    }
+    return least;
+}
+
+void frameTime (const juce::String& what, double limitMs, int count, const std::function<double (int)>& frame)
+{
+    std::vector<double> least ((size_t) count, 1.0e9), sorted;
+    double median = 1.0e9, first = 0.0;
+    int rounds = 0;
+    for (; rounds < 5 && ! within (median, limitMs); ++rounds)
+    {
+        for (int i = 0; i < count; ++i) least[(size_t) i] = juce::jmin (least[(size_t) i], frame (i));
+        sorted = least;
+        std::sort (sorted.begin(), sorted.end());
+        median = sorted[sorted.size() / 2];
+        if (rounds == 0) first = median;
+    }
+    std::cout << "    " << what << ": " << juce::String (median, 2) << " ms a frame (" << juce::String (sorted.front(), 2) << " to " << juce::String (sorted.back(), 2)
+              << (rounds > 1 ? "; " + juce::String (first, 2) + " at first, " + juce::String (rounds) + " rounds" : juce::String()) << "), limit "
+              << juce::String (limitMs * st::paintTimeSlack(), 0) << std::endl;
+    check (within (median, limitMs), what + ": " + juce::String (median, 2) + " ms a frame, at most " + juce::String (limitMs, 0) + " on a computer with a screen");
+}
+
+namespace
+{
+    /** Stands in for the screen: what is asked to be drawn again since the last time. */
+    struct Asked : juce::CachedComponentImage
+    {
+        juce::RectangleList<int>& area;
+        juce::Rectangle<int> all;
+        Asked (juce::RectangleList<int>& a, juce::Rectangle<int> r) : area (a), all (r) {}
+        void paint (juce::Graphics&) override {}
+        bool invalidateAll() override { area.add (all); return true; }
+        bool invalidate (const juce::Rectangle<int>& r) override { area.add (r.getIntersection (all)); return true; }
+        void releaseResources() override {}
+    };
+}
+
+std::pair<int, float> watch (StGuitarEditor& ed, juce::Image& screen, int frames, const std::function<void (int)>& before)
+{
+    auto& content = ed.getContent();
+    juce::RectangleList<int> area;
+    int drew = 0;
+    double part = 0.0;
+    for (int i = 0; i < frames; ++i)
+    {
+        before (i);
+        content.setCachedComponentImage (new Asked (area, content.getLocalBounds()));
+        area.clear();
+        ed.stepFrame (1.0 / 60.0);
+        content.setCachedComponentImage (nullptr);
+        if (area.isEmpty()) continue;
+        ++drew;
+        for (auto& r : area) part += (double) (r.getWidth() * r.getHeight()) / (double) (ed.getWidth() * ed.getHeight());
+        juce::Graphics g (screen);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        g.reduceClipRegion (area);
+        ed.paintEntireComponent (g, false);
+    }
+    return { drew, (float) (part / juce::jmax (1, drew)) };
 }
 }
 

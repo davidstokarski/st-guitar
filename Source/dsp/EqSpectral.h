@@ -1,5 +1,5 @@
 #pragma once
-#include "Settings.h"
+#include "SpectralFrames.h"
 
 namespace stg
 {
@@ -14,8 +14,9 @@ struct BandMeter
     applied per frequency, each compressed or expanded from its own level. That tames single tones and resonances that come and
     go inside a wide band without touching the rest.
 
-    Runs after the bands (which apply their own gain) as one STFT stage; latency = its frame, always the same while it is
-    prepared. While no band needs it the sound passes through a plain delay instead. It listens to what goes into the bands:
+    Runs after the bands (which apply their own gain) as one stage of overlapping frames (SpectralFrames); its latency is
+    always the same while it is prepared. While no band needs it the sound passes through a plain delay instead. It listens
+    to what goes into the bands:
       - Density: how finely it looks (low = groups of neighbours react together, high = every frequency for itself),
       - Tilt:    3 dB per octave around the band's frequency, so that the softer highs aren't missed,
       - automatic threshold: the average level in the band + 6 dB. */
@@ -50,9 +51,9 @@ private:
         float average = -60.0f, heardFor = 0.0f, attack = 0.5f, release = 0.05f;
     };
 
-    st::dsp::StftProcessor stft;
+    SpectralFrames stft;
     st::dsp::DelayLine plain;
-    st::dsp::LinearSmoother mix;                                // 0 = the plain delay, 1 = the STFT
+    st::dsp::LinearSmoother mix;                                // 0 = the plain delay, 1 = the frames
     bool running = false;
     int filling = 0;
     double fs = 48000.0;
@@ -66,7 +67,10 @@ private:
 
     void design (Band&) noexcept;
     const float* powerOf (Placement) noexcept;
-    void frame() noexcept;
+    /** A frame's work, in SpectralFrames::own pieces: the bands two by two, then all their gains. */
+    void frame (int piece) noexcept;
+    void runBand (int band) noexcept;
+    void applyGains() noexcept;
     void silence (int band) noexcept;
 };
 

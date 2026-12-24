@@ -52,8 +52,7 @@ private:
 
 /** Chime, the copper head: bright, open and quick to answer; clean when it is played softly, singing when it is pushed. Normal
     and Brilliant are its two channels' volumes, Low and High the Brilliant channel's tone, Cut darkens the power amp (0 = open),
-    Volume is how loud it leaves (6 dB a step), after everything. Power is the engine's switch, standby handled here, as in Amp.
-    Owner: `build/amp`. */
+    Volume is how loud it leaves (6 dB a step), after everything. Power is the engine's switch, standby handled here, as in Amp. */
 class Chime : public circuit::Head<ChimeCircuit> {};
 
 } // namespace stg

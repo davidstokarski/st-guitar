@@ -158,6 +158,8 @@ public:
     /** The colour of the head that is on the cab. */
     juce::Colour colour() const noexcept { return ampColour; }
     int bigBuilds() const noexcept { return bigBuildCount; }
+    /** Frees every part's images (they come back at the next paint). */
+    void release() { for (auto* a : all()) a->release(); }
     /** Bytes of the images of every part. */
     size_t imageBytes() const;
 

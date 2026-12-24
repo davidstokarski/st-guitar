@@ -1,4 +1,5 @@
 #include "Layers.h"
+#include "Pixels.h"
 #include "../ui/Style.h"
 
 namespace stg::art
@@ -11,55 +12,61 @@ juce::Font font (float size, st::fonts::Weight w, float tracking)
 
 namespace
 {
-    /** Three box passes of radius r along one line of n pixels (4 channels each), in floats: no rounding between passes. */
-    void boxLine (juce::uint8* p, int n, int stride, int r, std::vector<float>& a, std::vector<float>& b)
+    /** Three box passes of radius r along lines of n pixels (4 channels each), in floats: no rounding between passes. Four
+        lines, `next` bytes apart, go at once; `lines` of them are there. */
+    void boxLines (juce::uint8* p, int n, int stride, int next, int lines, int r, std::vector<float>& a, std::vector<float>& b)
     {
-        a.resize ((size_t) n * 4);
-        b.resize ((size_t) n * 4);
-        for (int i = 0; i < n; ++i)
-            for (int c = 0; c < 4; ++c) a[(size_t) i * 4 + (size_t) c] = (float) p[(size_t) i * (size_t) stride + (size_t) c];
+        constexpr int wide = 16;
+        a.assign ((size_t) (n * wide), 0.0f);
+        b.resize ((size_t) (n * wide));
+        for (int l = 0; l < lines; ++l)
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 4; ++c) a[(size_t) (i * wide + l * 4 + c)] = (float) p[l * next + i * stride + c];
         const float scale = 1.0f / (float) (2 * r + 1);
         for (int pass = 0; pass < 3; ++pass)
         {
-            float sums[4] {};
+            float sums[wide] {};
+            const float* from = a.data();
+            float* to = b.data();
             for (int k = 0; k <= r && k < n; ++k)
-                for (int c = 0; c < 4; ++c) sums[c] += a[(size_t) k * 4 + (size_t) c];
+                for (int c = 0; c < wide; ++c) sums[c] += from[k * wide + c];
             for (int i = 0; i < n; ++i)
             {
-                for (int c = 0; c < 4; ++c) b[(size_t) i * 4 + (size_t) c] = sums[c] * scale;
+                for (int c = 0; c < wide; ++c) to[i * wide + c] = sums[c] * scale;
                 const int add = i + r + 1, rem = i - r;
-                if (add < n) for (int c = 0; c < 4; ++c) sums[c] += a[(size_t) add * 4 + (size_t) c];
-                if (rem >= 0) for (int c = 0; c < 4; ++c) sums[c] -= a[(size_t) rem * 4 + (size_t) c];
+                if (add < n) for (int c = 0; c < wide; ++c) sums[c] += from[add * wide + c];
+                if (rem >= 0) for (int c = 0; c < wide; ++c) sums[c] -= from[rem * wide + c];
             }
             std::swap (a, b);
         }
-        for (int i = 0; i < n; ++i)
-            for (int c = 0; c < 4; ++c)
-                p[(size_t) i * (size_t) stride + (size_t) c] = (juce::uint8) juce::jlimit (0, 255, (int) (a[(size_t) i * 4 + (size_t) c] + 0.5f));
+        for (int l = 0; l < lines; ++l)
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 4; ++c)
+                    p[l * next + i * stride + c] = (juce::uint8) juce::jlimit (0, 255, (int) (a[(size_t) (i * wide + l * 4 + c)] + 0.5f));
     }
 
     float scaleOf (const juce::AffineTransform& t) { return std::sqrt (std::abs (t.getDeterminant())); }
 
-    /** dst = src x q / 255 (premultiplied, so every channel), where `used` says src has something (all if empty). */
-    void scaled (juce::Image& dst, const juce::Image& src, const juce::RectangleList<int>& used, int q)
+    /** dst = `added` x q / 255 over `shown`, where `used` says that `added` has something (all if empty); the rest of dst is
+        `shown` already, or it is made here. */
+    void merge (juce::Image& dst, const juce::Image& shown, const juce::Image& added, const juce::RectangleList<int>& used, int q)
     {
-        if (! dst.isValid() || dst.getBounds() != src.getBounds())
-            dst = juce::Image (juce::Image::ARGB, src.getWidth(), src.getHeight(), true);
-        const juce::Image::BitmapData s (src, juce::Image::BitmapData::readOnly);
-        juce::Image::BitmapData d (dst, juce::Image::BitmapData::writeOnly);
-        if (s.pixelStride != 4 || d.pixelStride != 4) return;
-        const auto k = (juce::uint32) (q * 257);
+        if (! dst.isValid()) dst = shown.createCopy();
+        const juce::Image::BitmapData under (shown, juce::Image::BitmapData::readOnly), top (added, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData to (dst, juce::Image::BitmapData::readWrite);
+        const auto share = (juce::uint32) (q + (q >> 7));
         auto run = [&] (const juce::Rectangle<int>& r)
         {
             for (int y = r.getY(); y < r.getBottom(); ++y)
             {
-                const auto* a = s.getPixelPointer (r.getX(), y);
-                auto* b = d.getPixelPointer (r.getX(), y);
-                for (int i = 0, n = r.getWidth() * 4; i < n; ++i) b[i] = (juce::uint8) (((juce::uint32) a[i] * k + 32768u) >> 16);
+                const auto* a = reinterpret_cast<const juce::uint32*> (under.getPixelPointer (r.getX(), y));
+                const auto* b = reinterpret_cast<const juce::uint32*> (top.getPixelPointer (r.getX(), y));
+                auto* d = reinterpret_cast<juce::uint32*> (to.getPixelPointer (r.getX(), y));
+                for (int x = 0, n = r.getWidth(); x < n; ++x) d[x] = over (a[x], part (b[x], share));
             }
         };
-        if (used.isEmpty()) run (src.getBounds());
-        else for (auto& r : used) run (r.getIntersection (src.getBounds()));
+        if (used.isEmpty()) run (shown.getBounds());
+        else for (auto& r : used) run (r.getIntersection (shown.getBounds()));
     }
 
     /** The tiles of an image that are not empty, merged along rows; empty if most of it is used (it is then drawn whole). */
@@ -129,8 +136,8 @@ void blur (juce::Image& img, float sigma)
     // three box passes of radius r spread like a Gaussian of sigma^2 = r^2 + r
     const int r = juce::jmax (1, juce::roundToInt (std::sqrt (sigma * sigma + 0.25f) - 0.5f));
     std::vector<float> a, b;
-    for (int y = 0; y < d.height; ++y) boxLine (d.getLinePointer (y), d.width, d.pixelStride, r, a, b);
-    for (int x = 0; x < d.width; ++x) boxLine (d.getPixelPointer (x, 0), d.height, d.lineStride, r, a, b);
+    for (int y = 0; y < d.height; y += 4) boxLines (d.getLinePointer (y), d.width, d.pixelStride, d.lineStride, juce::jmin (4, d.height - y), r, a, b);
+    for (int x = 0; x < d.width; x += 4) boxLines (d.getPixelPointer (x, 0), d.height, d.lineStride, d.pixelStride, juce::jmin (4, d.width - x), r, a, b);
 }
 
 void drawText (juce::Graphics& g, const juce::String& s, float x, float baseline, const juce::Font& f, juce::Justification j)
@@ -270,7 +277,7 @@ bool LineArt::isRenderedFor (float pixelScale) const noexcept
 size_t LineArt::imageBytes() const noexcept
 {
     size_t total = 0;
-    for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over, &images.shown, &images.added })
+    for (auto* i : { &images.base, &images.tinted, &images.lit, &images.over, &images.shown, &images.added, &images.merged })
         if (i->isValid()) total += (size_t) i->getWidth() * (size_t) i->getHeight() * 4;
     return total;
 }
@@ -473,20 +480,16 @@ void LineArt::paint (juce::Graphics& g, float level, float litAmount)
     };
     if (combined)
     {
-        put (images.shown, 1.0f);
-        // the colour at the level: a copy of it multiplied by the level, drawn at full opacity (drawing at an opacity
-        // below 1 is many times slower on macOS), made again only when the level changes
+        // with the colour at the level in one picture, which is made again only when the level changes: putting down two, or
+        // one at an opacity below 1, takes much longer
         const int q = juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 255.0f);
-        if (q >= 255) put (images.added, 1.0f);
-        else if (q > 0 && images.added.isValid())
+        const bool coloured = q > 0 && images.added.isValid() && images.shown.isValid();
+        if (coloured && q != images.mergedLevel)
         {
-            if (q != images.addedLevel || ! images.addedAtLevel.isValid())
-            {
-                scaled (images.addedAtLevel, images.added, images.usedAdded, q);
-                images.addedLevel = q;
-            }
-            put (images.addedAtLevel, 1.0f);
+            merge (images.merged, images.shown, images.added, images.usedAdded, q);
+            images.mergedLevel = q;
         }
+        put (coloured ? images.merged : images.shown, 1.0f);
     }
     else
     {

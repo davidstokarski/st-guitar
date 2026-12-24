@@ -98,7 +98,7 @@ private:
         float x = 0.0f, y = 0.0f;
     };
     std::vector<Op> ops;
-    juce::Colour colour { 0xfff2605d };
+    juce::Colour colour { juce::Colours::white };
     juce::AffineTransform transform;
     Mask mask;
 
@@ -112,9 +112,9 @@ private:
         juce::Image shown, added;
         juce::RectangleList<int> usedAdded;       // the parts of `added` (image pixels) with something in them (empty: all)
         bool layers = false;                      // the four layers are there
-        /** `added` already multiplied by the last level painted (images are drawn far faster at full opacity). */
-        juce::Image addedAtLevel;
-        int addedLevel = -1;                      // 0..255
+        /** `shown` with `added` at the last level painted. */
+        juce::Image merged;
+        int mergedLevel = -1;                     // 0..255
     } images;
     bool keepLayers = false;                      // paint has been asked for a lit amount below 1
     void combine();

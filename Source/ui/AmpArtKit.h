@@ -63,13 +63,20 @@ inline void jackSocket (LineArt& a, juce::Point<float> c, float lw)
     a.line (circle (x, fy, 1.2f), 0.3f, lw);
 }
 
+/** The names on the heads. */
+inline juce::Font captionFont() { return font (4.7f, st::fonts::Weight::medium, 0.1f); }
+/** Letters engraved round the bottom of a control at radius R, standing towards its middle (centred under it). */
+juce::Path underText (float x, float y, float R, const juce::String&, const juce::Font&);
+/** The line under the controls on a plate that the names stand on. */
+constexpr float plateBaseline = 20.6f;
+
 /** The names on the plate, all on one line; a jack's above it, the cable hangs below. */
 inline void plateCaptions (LineArt& a, const std::vector<AmpArt::Control>& panel, juce::Colour ink)
 {
     for (auto& c : panel)
         if (c.caption.isNotEmpty())
-            a.text (c.caption.toUpperCase(), c.centre.x, c.centre.y + (c.kind == AmpArt::Control::Kind::jack ? -10.0f : 20.6f),
-                    font (4.7f, st::fonts::Weight::medium, 0.1f), ink, juce::Justification::horizontallyCentred);
+            a.text (c.caption.toUpperCase(), c.centre.x, c.centre.y + (c.kind == AmpArt::Control::Kind::jack ? -10.0f : plateBaseline),
+                    captionFont(), ink, juce::Justification::horizontallyCentred);
 }
 
 inline void lampLight (LineArt& a, juce::Point<float> c, float r, juce::Colour colour)

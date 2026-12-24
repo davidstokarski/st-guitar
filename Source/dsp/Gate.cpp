@@ -12,6 +12,14 @@ namespace
     constexpr int kLearnAfterMs = 120;         // below the threshold for this long = noise, not a gap between notes
     constexpr float kAttackRiseDb = 9.0f;      // this much louder than any moment of the last 25 ms = a pick attack
     constexpr int kAttackBuckets = 4;          // x 5 ms
+    constexpr float kNew = 1.41f;              // 3 dB louder than any moment of the 200 ms before: a new note, however soft
+    constexpr float kStop = 0.32f;             // 10 dB softer than those: a hand on the strings
+    constexpr float kReopenDb = 4.0f;          // this far over the threshold a stage opens again, new note or not
+    constexpr float kFadeDbPerSecond = 50.0f;  // a dying note's end
+    constexpr double kCreepMs = 20.0;          // opening for a slow swell: at once would be a click
+    constexpr float kClearDb = 7.0f;           // the threshold stands at least this far over the noise: past the knee
+    constexpr int kBucketsPerSlot = 20;
+    constexpr float kStillDb = 1.5f;           // what stands still moves no more than this
     // Used until something has been learned: typical single-coil buzz, erring towards removing less.
     constexpr std::array<float, Gate::numStages> kDefaultOffsetDb { 0.0f, 4.0f, 7.0f, 10.0f, 14.0f, 18.0f };
 
@@ -41,37 +49,44 @@ void Gate::prepare (double sampleRate)
     }
 
     openCoeff = onePoleCoeff (0.1, fs);
+    creepCoeff = onePoleCoeff (kCreepMs, fs);
+    fade = (float) std::pow (10.0, -kFadeDbPerSecond / (20.0 * fs));
     closeCoeff = onePoleCoeff (settings.releaseMs, fs);
-    learnDown = onePoleCoeff (150.0, 1000.0);
-    learnUp = onePoleCoeff (2500.0, 1000.0);
+    downCoeff = onePoleCoeff (150.0, 1000.0);
     energyCoeff = onePoleCoeff (15.0, fs);
     bucketLength = juce::jmax (1, juce::roundToInt (fs * 0.005));
     tickLength = juce::jmax (1, juce::roundToInt (fs * 0.001));
     frameLength = juce::jmax (1, juce::roundToInt (fs * 0.004));
     history.setFrameRate (fs / (double) frameLength);
     listenAmount.prepare (fs, 10.0);
+    twins.prepare (fs);
     reset();
 }
 
 void Gate::reset() noexcept
 {
-    bucketCount = bucketIndex = tickCount = frameCount = 0;
+    bucketCount = bucketIndex = pastIndex = tickCount = frameCount = 0;
     frameIn = frameOut = frameDet = 0.0f;
     energyIn = energyOut = 0.0;
-    twins = true;
+    twins.reset();
     for (auto& c : ch)
     {
         c.blocker = 0.0;
         for (auto& d : c.detector) d.fill (0.0);
         c.low.fill (0.0);
         for (auto& b : c.buckets) b.fill (0.0f);
-        c.level.fill (0.0f);
+        for (auto& b : c.past) b.fill (0.0f);
+        for (auto* v : { &c.level, &c.lately, &c.shut, &c.slotSum }) v->fill (0.0f);
+        c.stopped.fill (false);
+        c.creeping.fill (false);
+        c.slotIndex = c.slotCount = c.bucketsInSlot = 0;
         c.recentDb.fill (kMinusInfDb);
         c.quietMs = 0;
         c.attackBuckets = 0;
         updateThresholds (c);
         c.gain = c.target;      // start closed: no burst of noise when playback starts
     }
+    both = ! agree();           // in what they have learned
     listenAmount.setCurrentAndTarget (settings.listen ? 1.0f : 0.0f);
     open.store (ch[0].gain[0], std::memory_order_relaxed);
 }
@@ -82,7 +97,12 @@ void Gate::take (const GateParams& p) noexcept
     if (! juce::exactlyEqual (p.releaseMs, settings.releaseMs)) closeCoeff = onePoleCoeff (p.releaseMs, fs);
     settings = p;
     listenAmount.setTarget (p.listen ? 1.0f : 0.0f);
-    if (gainsChanged) for (auto& c : ch) updateThresholds (c);
+    if (gainsChanged)
+        for (auto& c : ch)
+        {
+            c.shut.fill (0.0f);      // it makes up its mind anew
+            updateThresholds (c);
+        }
 
     if (! profileRestored.exchange (false, std::memory_order_acquire)) return;
     for (size_t i = 0; i < numChannels; ++i)
@@ -92,15 +112,18 @@ void Gate::take (const GateParams& p) noexcept
         updateThresholds (ch[i]);
         publish ((int) i);
     }
+    both = both || ! agree();
 }
 
 //==============================================================================
 void Gate::updateThresholds (Channel& c) noexcept
 {
+    const float lift = c.learned ? juce::jlimit (0.0f, mostLiftDb, c.noiseDb[0] + kClearDb - settings.thresholdDb) : 0.0f;
+    c.shown = fastDbToGain (-lift);
     for (size_t k = 0; k < numStages; ++k)
     {
         const float offset = c.learned ? juce::jlimit (0.0f, kMaxOffsetDb, c.noiseDb[0] - c.noiseDb[k]) : kDefaultOffsetDb[k];
-        c.thresholdDb[k] = settings.thresholdDb - offset;
+        c.thresholdDb[k] = settings.thresholdDb + lift - offset;
         updateTarget (c, (int) k);
     }
 }
@@ -108,37 +131,85 @@ void Gate::updateThresholds (Channel& c) noexcept
 void Gate::updateTarget (Channel& c, int stage) noexcept
 {
     const auto k = (size_t) stage;
-    if (c.attackBuckets > 0) { c.target[k] = 1.0f; return; }
-    const float below = juce::jlimit (0.0f, 1.0f, (c.thresholdDb[k] - fastGainToDb (c.level[k])) / kneeDb);
-    const float amount = below * below * (3.0f - 2.0f * below) * settings.strength;
-    c.target[k] = amount > 0.0f ? fastDbToGain (-rangeDb[k] * amount) : 1.0f;
+    if (c.attackBuckets > 0) return;                              // held open
+    const float level = c.level[k], lately = c.lately[k];
+    const bool stops = level < kStop * lately, isNew = level > kNew * lately;
+    const float over = fastGainToDb (stops ? level : juce::jmax (level, lately)) - c.thresholdDb[k];
+    float shut = juce::jlimit (0.0f, 1.0f, -over / kneeDb);
+    if (! isNew && over < kReopenDb) shut = juce::jmax (shut, c.shut[k]);
+    c.shut[k] = shut;
+    c.stopped[k] = shut > 0.0f && (stops || c.stopped[k]);
+    c.creeping[k] = ! isNew;
+
+    const float range = shut < 1.0f || k > 0 ? rangeDb[k] * shut * shut * (3.0f - 2.0f * shut) : closedDb;
+    const float down = range * settings.strength;
+    c.target[k] = down > 0.0f ? fastDbToGain (-down) : 1.0f;
+}
+
+void Gate::openAll (Channel& c) noexcept
+{
+    c.shut.fill (0.0f);
+    c.stopped.fill (false);
+    c.creeping.fill (false);
+    c.target.fill (1.0f);
+    c.gain.fill (1.0f);
 }
 
 void Gate::detectAttack (Channel& c) noexcept
 {
     const float now = fastGainToDb (c.level[0]);
-    if (now < settings.thresholdDb || now < smallest (c.recentDb) + kAttackRiseDb) return;
+    if (now < c.thresholdDb[0] || now < smallest (c.recentDb) + kAttackRiseDb) return;
     c.attackBuckets = kAttackBuckets;
-    c.target.fill (1.0f);
-    c.gain.fill (1.0f);   // at once: the signal is only as loud as the threshold here, so the step is inaudible
+    openAll (c);         // at once: the signal is only as loud as the threshold here, so the step is inaudible
 }
 
-void Gate::learn (int channel) noexcept
+/** Every millisecond: what is quieter than the noise it knows, and stays there, is the noise now. */
+void Gate::learnDown (int channel) noexcept
 {
     auto& c = ch[(size_t) channel];
     const float full = fastGainToDb (c.level[0]);
-    if (full >= settings.thresholdDb || full < kSilenceDb) { c.quietMs = 0; return; }
+    if (! c.learned || full >= settings.thresholdDb || full < kSilenceDb) { c.quietMs = 0; return; }
     // a steep fall is the edge of an empty region (or a hand on the strings), not noise
     if (full < largest (c.recentDb) - 4.0f) { c.quietMs = juce::jmin (c.quietMs, kLearnAfterMs - 30); return; }
     if (++c.quietMs < kLearnAfterMs) return;
 
-    // Follow the floor: down quickly, up slowly, so the tail of a note hardly moves it and the pause after it corrects it.
+    bool changed = false;
+    for (size_t k = 0; k < numStages; ++k)
+        if (const float now = fastGainToDb (c.level[k]); now < c.noiseDb[k])
+        {
+            c.noiseDb[k] += downCoeff * (now - c.noiseDb[k]);
+            changed = true;
+        }
+    if (! changed) return;
+    updateThresholds (c);
+    publish (channel);
+}
+
+/** At the end of 100 ms: what has stood still for a second in every stage is the noise, even a little over the threshold. A
+    string dies away faster, or its highs do. */
+void Gate::learnSteady (int channel) noexcept
+{
+    auto& c = ch[(size_t) channel];
+    auto& now = c.slots[(size_t) c.slotIndex];
+    for (size_t k = 0; k < numStages; ++k) now[k] = c.slotSum[k] / (float) kBucketsPerSlot;
+    c.slotSum.fill (0.0f);
+    c.bucketsInSlot = 0;
+    c.slotIndex = (c.slotIndex + 1) % numSlots;
+    c.slotCount = juce::jmin (numSlots, c.slotCount + 1);
+    if (c.slotCount < numSlots || now[0] < kSilenceDb || now[0] > settings.thresholdDb + mostLiftDb) return;
+    Stages mean {};
     for (size_t k = 0; k < numStages; ++k)
     {
-        const float now = fastGainToDb (c.level[k]);
-        auto& n = c.noiseDb[k];
-        n = c.learned ? n + (now - n) * (now < n ? learnDown : learnUp) : now;
+        float low = 0.0f, high = kMinusInfDb;
+        for (auto& s : c.slots)
+        {
+            low = juce::jmin (low, s[k]);
+            high = juce::jmax (high, s[k]);
+            mean[k] += s[k] / (float) numSlots;
+        }
+        if (high - low > (k == 0 ? kStillDb : 1.5f * kStillDb)) return;
     }
+    c.noiseDb = mean;
     c.learned = true;
     updateThresholds (c);
     publish (channel);
@@ -194,7 +265,8 @@ float Gate::run (Channel& c, float x) noexcept
 
         float& g = c.gain[k];
         const float t = c.target[k];
-        g += (t - g) * (t > g ? openCoeff : closeCoeff);
+        if (t > g) g += (t - g) * (c.creeping[k] ? creepCoeff : openCoeff);
+        else g = juce::jmax (g + (t - g) * closeCoeff, c.stopped[k] ? 0.0f : g * fade);
         if (std::abs (t - g) < 1.0e-5f) g = t;   // lands exactly, so an open stage is exactly transparent
 
         if (k == 0) { y *= (double) g; continue; }
@@ -209,6 +281,7 @@ void Gate::endBucket (int channels) noexcept
 {
     bucketCount = 0;
     bucketIndex = (bucketIndex + 1) % numBuckets;
+    pastIndex = (pastIndex + 1) % numPast;
     for (int n = 0; n < channels; ++n)
     {
         auto& c = ch[(size_t) n];
@@ -216,10 +289,14 @@ void Gate::endBucket (int channels) noexcept
         if (c.attackBuckets > 0 && --c.attackBuckets == 0) updateThresholds (c);
         for (size_t k = 0; k < numStages; ++k)
         {
+            c.past[k][(size_t) pastIndex] = c.buckets[k][(size_t) bucketIndex];
+            c.lately[k] = largest (c.past[k]);
             c.buckets[k][(size_t) bucketIndex] = 0.0f;
-            const float held = largest (c.buckets[k]);
-            if (! juce::exactlyEqual (held, c.level[k])) { c.level[k] = held; updateTarget (c, (int) k); }
+            c.level[k] = largest (c.buckets[k]);
+            updateTarget (c, (int) k);
+            c.slotSum[k] += fastGainToDb (c.level[k]);
         }
+        if (++c.bucketsInSlot >= kBucketsPerSlot) learnSteady (n);
     }
 }
 
@@ -235,15 +312,22 @@ void Gate::endFrame() noexcept
     frameIn = frameOut = frameDet = 0.0f;
 }
 
+/** Whether the second channel has nothing of its own left. The same input alone does not tell: in a pause both sides of a
+    stereo guitar are silent, and shut, but each has learned its own noise. */
+bool Gate::agree() const noexcept
+{
+    if (ch[0].learned != ch[1].learned) return false;
+    for (size_t k = 0; k < numStages; ++k)
+        if (std::abs (ch[0].gain[k] - ch[1].gain[k]) > 0.001f || std::abs (ch[0].noiseDb[k] - ch[1].noiseDb[k]) > 0.1f) return false;
+    return true;
+}
+
 void Gate::process (float* const* x, int count, const GateParams& p) noexcept
 {
     take (p);
-    if (twins && ! std::equal (x[0], x[0] + count, x[1]))   // a mono guitar comes in as two equal channels: one runs, the
-    {                                                       // other is a copy (bit for bit what it would be)
-        twins = false;
-        ch[1] = ch[0];
-    }
-    const int nc = twins ? 1 : 2;
+    if (twins.part (x, count) && ! both) ch[1] = ch[0];
+    both = ! twins.linked() || (both && ! agree());
+    const int nc = both ? 2 : 1;
     for (int i = 0; i < count; ++i)
     {
         const float listen = listenAmount.getNext();
@@ -256,7 +340,7 @@ void Gate::process (float* const* x, int count, const GateParams& p) noexcept
 
             frameIn = juce::jmax (frameIn, std::abs (in));               // the display shows the gated level, also while listening
             frameOut = juce::jmax (frameOut, std::abs (wet));
-            frameDet = juce::jmax (frameDet, c.level[0]);
+            frameDet = juce::jmax (frameDet, c.shown * c.level[0]);
             energyIn += energyCoeff * ((double) in * in - energyIn);
             energyOut += energyCoeff * ((double) wet * wet - energyOut);
         }
@@ -264,8 +348,8 @@ void Gate::process (float* const* x, int count, const GateParams& p) noexcept
         if (++tickCount >= tickLength)
         {
             tickCount = 0;
-            for (int n = 0; n < nc; ++n) learn (n);
-            if (twins && ch[0].learned)
+            for (int n = 0; n < nc; ++n) learnDown (n);
+            if (! both && ch[0].learned)
             {
                 ch[1].noiseDb = ch[0].noiseDb;
                 ch[1].learned = true;
@@ -279,7 +363,7 @@ void Gate::process (float* const* x, int count, const GateParams& p) noexcept
                 sharedGain[k].store (nc > 1 ? juce::jmax (ch[0].gain[k], ch[1].gain[k]) : ch[0].gain[k], std::memory_order_relaxed);
         }
     }
-    if (twins) std::copy_n (x[0], count, x[1]);
+    if (! both) std::copy_n (x[0], count, x[1]);
     // the filters' tails (an idle track feeds exact zeros)
     for (auto& c : ch)
     {

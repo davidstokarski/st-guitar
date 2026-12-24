@@ -63,7 +63,7 @@ private:
     all at once. Gain is the one volume such an amp has; Bright keeps the top when Gain is low; Low, Mid and High are the
     passive network (the mids are scooped until Mid is turned up); Reverb is how much comes back from the springs; Speed and
     Depth are the tremolo's; Volume is how loud it leaves (6 dB a step), after everything. Power is the engine's switch, standby
-    handled here, as in Amp. Owner: `build/amp`. */
+    handled here, as in Amp. */
 class Glass : public circuit::Head<GlassCircuit> {};
 
 } // namespace stg

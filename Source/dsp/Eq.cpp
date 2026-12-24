@@ -421,7 +421,7 @@ void Eq::process (float* const* x, int n, const EqParams& p) noexcept
             if (most > std::bit_cast<uint32_t> (limit))
                 for (int i = 0; i < k; ++i) c[i] = std::isfinite (c[i]) ? juce::jlimit (-limit, limit, c[i]) : 0.0f;
         }
-        impl->process (y, k, p, soloBand.load (std::memory_order_relaxed), soloTrigger.load (std::memory_order_relaxed));
+        impl->process (y, k, p, p.aids ? soloBand.load (std::memory_order_relaxed) : -1, soloTrigger.load (std::memory_order_relaxed));
     }
 }
 

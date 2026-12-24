@@ -1,4 +1,5 @@
 #include "Harness.h"
+#include "Guitar.h"
 #include <ui/AmpView.h>
 #include <ui/CabView.h>
 
@@ -40,7 +41,36 @@ namespace
     test::Shot ember   ("1Z_pedals_ember", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("soft,drive")); });
     test::Shot cab     ("1C_cab",     [] (StGuitarProcessor& p) { test::showView (p, View::cab); });
     test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::showView (p, View::eq); });
-    test::Shot effects ("1G_effects", [] (StGuitarProcessor& p) { test::showView (p, View::effects); });
+    /** Every unit of the rack on and at its defaults, as drawn (the preset a new instance starts on plays without the delay). */
+    void rackAtWork (StGuitarProcessor& p)
+    {
+        for (auto* prm : p.getParameters())
+            if (auto* q = dynamic_cast<juce::AudioProcessorParameterWithID*> (prm))
+                for (auto* unit : { "cmp_", "dly_", "rev_", "cho_" })
+                    if (q->paramID.startsWith (unit)) q->setValueNotifyingHost (q->getDefaultValue());
+    }
+    test::Shot effects ("1G_effects", [] (StGuitarProcessor& p) { test::showView (p, View::effects); rackAtWork (p); });
+    // the kinds of delay and reverb, each with what only it has
+    void rackWith (StGuitarProcessor& p, ChorusMode c, DelayType d, ReverbType r)
+    {
+        test::showView (p, View::effects);
+        rackAtWork (p);
+        p.setRack (rackFromText ("chorus,delay,reverb"));
+        test::set (p, ids::chorusMode, (float) c);
+        test::set (p, ids::delayType, (float) d);
+        test::set (p, ids::reverbType, (float) r);
+    }
+    test::Shot springs ("3V_effects_spring", [] (StGuitarProcessor& p)
+    {
+        rackWith (p, ChorusMode::ensemble, DelayType::reverse, ReverbType::spring);
+        test::set (p, ids::delaySync, 0.0f);
+    });
+    test::Shot ducking ("3W_effects_shimmer_ducking", [] (StGuitarProcessor& p)
+    {
+        rackWith (p, ChorusMode::classic, DelayType::smear, ReverbType::shimmer);
+        test::set (p, ids::delayDuck, 70.0f);
+        test::set (p, ids::reverbDuck, 70.0f);
+    }, [] (StGuitarEditor& e) { test::set (e.getViewState().processor(), ids::reverbHold, 1.0f); });
     // the bar's other states: gate off (grey), doubler on (red), bypassed (dimmed), 4x in the footer
     test::Shot states ("2A_bar_states", [] (StGuitarProcessor& p)
     {
@@ -66,6 +96,82 @@ namespace
         test::set (p, ids::mic (0, "on"), 0.0f);
         test::set (p, ids::mic (1, "on"), 0.0f);
     });
+    /** Plays a riff for so many frames of the window. */
+    void playRiff (StGuitarEditor& e, int frames, float level)
+    {
+        e.driveFramesManually();
+        auto& p = e.getViewState().processor();
+        juce::AudioBuffer<float> b (2, 800);
+        juce::MidiBuffer midi;
+        const double sr = p.getSampleRateOrDefault();
+        double t = 0.0, phase = 0.0, since = 9.0;
+        for (int k = 0; k < frames; ++k)
+        {
+            for (int i = 0; i < b.getNumSamples(); ++i, t += 1.0 / sr)
+            {
+                const double beat = std::fmod (t, 2.4);
+                since += 1.0 / sr;
+                for (double hit : { 0.0, 0.3, 0.6, 0.75, 0.9, 1.2, 1.8 }) if (std::abs (beat - hit) < 0.5 / sr) since = 0.0;
+                phase += 82.4 / sr;
+                double x = 0.0;
+                for (int h = 1; h < 12; ++h) x += std::sin (juce::MathConstants<double>::twoPi * phase * h) * std::exp (-since / (beat < 1.2 ? 0.06 : 0.28) * (1.0 + 0.12 * h)) / h;
+                b.setSample (0, i, level * (float) x);
+                b.setSample (1, i, level * (float) x);
+            }
+            p.processBlock (b, midi);
+            e.stepFrame (1.0 / 60.0);
+        }
+    }
+    /** Strums the test guitar for so many frames of the window; at level 0 it rests. One side: only the left input plays. */
+    void strum (StGuitarEditor& e, int frames, float level = 1.0f, bool oneSide = false)
+    {
+        e.driveFramesManually();
+        auto& p = e.getViewState().processor();
+        TestGuitar guitar;
+        juce::AudioBuffer<float> b (2, 800);
+        juce::MidiBuffer midi;
+        for (int k = 0; k < frames; ++k)
+        {
+            guitar.render (b, p.getSampleRateOrDefault());
+            b.applyGain (level);
+            if (oneSide) b.clear (1, 0, b.getNumSamples());
+            p.processBlock (b, midi);
+            e.stepFrame (1.0 / 60.0);
+        }
+    }
+    // the Doubler's panel over the guitar
+    void doubled (StGuitarEditor& e, int frames, float level = 1.0f)
+    {
+        e.getDoublerPanel().setOpen (true);
+        strum (e, frames, level);
+    }
+    test::Shot doublerOn   ("4D_doubler_panel", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::doublerOn, 1.0f); }, [] (StGuitarEditor& e) { doubled (e, 160); });
+    // over the names on each of the other amps
+    std::function<void (StGuitarProcessor&)> doublerOver (int model)
+    {
+        return [model] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, (float) model); test::set (p, ids::doublerOn, 1.0f); };
+    }
+    void doubledBriefly (StGuitarEditor& e) { doubled (e, 160); }
+    test::Shot doublerReaper ("4D_doubler_over_reaper", doublerOver (1), doubledBriefly);
+    test::Shot doublerChime  ("4D_doubler_over_chime", doublerOver (2), doubledBriefly);
+    test::Shot doublerGlass  ("4D_doubler_over_glass", doublerOver (3), doubledBriefly);
+    test::Shot doublerStorm  ("4D_doubler_over_storm", doublerOver (4), doubledBriefly);
+    test::Shot doublerNear ("4E_doubler_loose_narrow", [] (StGuitarProcessor& p) { test::showView (p, View::effects); test::set (p, ids::doublerOn, 1.0f); test::set (p, ids::doublerTime, 18.0f); test::set (p, ids::doublerLoose, 90.0f); test::set (p, ids::doublerWidth, 35.0f); }, [] (StGuitarEditor& e) { doubled (e, 168); });
+    test::Shot doublerRest ("4F_doubler_at_rest", [] (StGuitarProcessor& p) { test::showView (p, View::cab); test::set (p, ids::doublerOn, 1.0f); }, [] (StGuitarEditor& e) { doubled (e, 200, 0.0f); });
+    test::Shot doublerOff  ("4G_doubler_off", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e) { doubled (e, 160); });
+    // the bar: "Set Input Level" while it listens and once it is done; what is lit when something is wrong with the level or the
+    // guitar is not what is heard
+    test::Shot inputListens ("4K_input_level", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::inputChannel, 1.0f); },
+                             [] (StGuitarEditor& e) { e.getBar().inputLevel.start(); playRiff (e, 160, 0.06f); });
+    test::Shot inputFound   ("4L_input_level_found", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); },
+                             [] (StGuitarEditor& e) { e.getBar().inputLevel.start(); playRiff (e, 300, 0.06f); });
+    // the tuner before the first note
+    test::Shot tunerWaits   ("3U_tuner_waiting", [] (StGuitarProcessor& p) { test::showView (p, View::effects); p.getEngine().tunerOpen.store (true); },
+                             [] (StGuitarEditor& e) { playRiff (e, 300, 0.0f); });
+    test::Shot marks        ("4M_bar_marks", [] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::gateListen, 1.0f); test::set (p, ids::inputGain, 9.0f); p.getEngine().tunerOpen.store (true); },
+                             [] (StGuitarEditor& e) { playRiff (e, 80, 0.4f); });
+    // the guitar in one input: Auto says which, and the label names it
+    test::Shot oneSided     ("4N_input_left_now", [] (StGuitarProcessor& p) { test::showView (p, View::amp); }, [] (StGuitarEditor& e) { strum (e, 240, 1.0f, true); });
     // mid-fade from the amp to the cab
     test::Shot fade ("2B_crossfade", [] (StGuitarProcessor& p) { test::showView (p, View::amp); },
                      [] (StGuitarEditor& e) { e.driveFramesManually(); e.getViewState().setView (View::cab); e.stepFrame (0.05); });

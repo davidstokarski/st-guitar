@@ -341,18 +341,12 @@ test::Suite sCost ("pedals: what each costs", []
         a->t.semitones = -5;
         a->b.position = 0.7f;
         const auto in = plucked (96000.0, 2.0, { 61.7, 92.5, 123.5 }, 0.3, 0.3);
-        double best = 1.0e9;
-        for (int k = 0; k < 3; ++k)
-        {
-            const double from = test::threadMs();
-            through (in, [&] (float** x, int n, int) { a->process (which, x, n); });
-            best = juce::jmin (best, (test::threadMs() - from) / 2.0);
-        }
+        const double best = 0.5 * test::leastMs ([&] { through (in, [&] (float** x, int n, int) { a->process (which, x, n); }); });
         std::cout << "  " << pedalNames[which] << " " << num (best, 2) << " ms per second" << std::endl;
         total += best;
     }
    #if ! JUCE_DEBUG
-    check (total < 70.0, "the seven together: " + num (total) + " ms per second of sound");
+    check (test::within (total, 70.0), "the seven together: " + num (total) + " ms per second of sound");
    #endif
 });
 

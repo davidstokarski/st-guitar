@@ -1,4 +1,6 @@
 #include "Cab.h"
+#include "CabFile.h"
+#include <semaphore>
 
 namespace stg
 {
@@ -14,10 +16,13 @@ namespace
     struct Mailbox
     {
         void clear() noexcept { shared.store (1); writing = 0; reading = 2; }
-        void put (const T& v) noexcept
+        /** Returns false while the last one is still waiting: whoever takes it takes this one instead. */
+        bool put (const T& v) noexcept
         {
             slots[(size_t) writing] = v;
-            writing = shared.exchange (writing | kFresh, std::memory_order_acq_rel) & 3;
+            const int was = shared.exchange (writing | kFresh, std::memory_order_acq_rel);
+            writing = was & 3;
+            return (was & kFresh) == 0;
         }
         bool take (T& v) noexcept
         {
@@ -35,86 +40,105 @@ namespace
 
     //==============================================================================
     /** One input, one impulse response, no latency. The first P samples of the response run as a plain filter, the samples
-        up to Q in partitions of P through the FFT, everything after Q in partitions of Q (long responses of files cost little
-        that way). New responses come from one other thread without locks and are faded in over the old one; both hear the
-        same past, so nothing drops out while they change. */
+        up to 2 Q in partitions of P through the FFT, everything after that in partitions of Q (long responses of files cost
+        little that way). The partitions of Q add to the block after the next, so their work has the length of a block: it is
+        done in pieces, one per P samples, and no chunk has to do it all.
+
+        New responses come from one other thread without locks. What one adds to the sound that plays right now is worked out
+        in the same pieces, then it is faded in over the old one; both hear the same past, so nothing drops out.
+
+        How much of the past is kept goes by the longest response so far, not by the longest there may be: a second at 192 kHz
+        is more than a megabyte, and designs need a tenth of it. The writer brings the longer ring along with the response. */
     class Convolution
     {
     public:
-        /** P and Q powers of two, Q a multiple of P. maxLength: of the responses. Allocates. */
-        void prepare (int partition, int bigPartition, int maxLength, int fadeSamples)
+        /** P and Q powers of two, Q a multiple of P. maxLength: of the responses. `ahead` (P / 2 plus a multiple of P): how far
+            into its first blocks it starts, so that two of them don't work in the same chunk. Allocates. */
+        void prepare (int partition, int bigPartition, int maxLength, int fadeSamples, int ahead)
         {
             P = partition;
-            Q = juce::jmax (2 * P, bigPartition);
-            midMax = Q / P - 1;
-            lateMax = juce::jmax (0, (maxLength + Q - 1) / Q - 1);
-            strideP = 2 * (P + 1);
-            strideQ = 2 * (Q + 1);
+            Q = bigPartition;
+            startAt = ahead;
+            midMax = 2 * Q / P - 1;
+            lateMax = juce::jmax (0, (maxLength + Q - 1) / Q - 2);
+            ringQ = 1;
+            ringMade.store (1);
+            strideP = 2 * P;
+            strideQ = 2 * Q;
             fadeLength = juce::jmax (1, (fadeSamples + P - 1) / P) * P;
             const auto order = [] (int n) { return juce::roundToInt (std::log2 ((double) n)); };
-            fftP = std::make_unique<juce::dsp::FFT> (order (2 * P));
-            fftQ = std::make_unique<juce::dsp::FFT> (order (2 * Q));
-            writerP = std::make_unique<juce::dsp::FFT> (order (2 * P));
-            writerQ = std::make_unique<juce::dsp::FFT> (order (2 * Q));
+            fftP = fftForAudio (order (2 * P));
+            fftQ = fftForAudio (order (2 * Q));
+            writerP = fftForAudio (order (2 * P));
+            writerQ = fftForAudio (order (2 * Q));
             for (auto& s : slots)
             {
                 s.head.assign ((size_t) P, 0.0f);
                 s.mid.assign ((size_t) (midMax * strideP), 0.0f);
-                s.late.assign ((size_t) juce::jmax (1, lateMax * strideQ), 0.0f);
+                s.late = {};
+                s.past = {};
                 s.midParts = s.lateParts = 0;
             }
             shared.store (2);
-            writerSlot = 3; active = 0; previous = 1;
+            writerSlot = 3;
+            for (auto& v : voices)
+            {
+                v.mid.assign ((size_t) P, 0.0f);
+                for (auto& l : v.late) l.assign ((size_t) Q, 0.0f);
+            }
+            now.slot = 0;
+            before.slot = 1;
+            coming = false;
             histP.assign ((size_t) (2 * P), 0.0f);
             histQ.assign ((size_t) (2 * Q), 0.0f);
             pastP.assign ((size_t) (midMax * strideP), 0.0f);
-            pastQ.assign ((size_t) juce::jmax (1, lateMax * strideQ), 0.0f);
-            for (auto* v : { &midOut, &midBefore }) v->assign ((size_t) P, 0.0f);
-            for (auto* v : { &lateOut, &lateBefore }) v->assign ((size_t) Q, 0.0f);
-            workP.assign ((size_t) (4 * P), 0.0f);
-            workQ.assign ((size_t) (4 * Q), 0.0f);
+            pastQ.assign ((size_t) (ringQ * strideQ), 0.0f);
             sumP.assign ((size_t) strideP, 0.0f);
             sumQ.assign ((size_t) strideQ, 0.0f);
-            writerWork.assign ((size_t) (4 * Q), 0.0f);
+            writerWork.assign ((size_t) (2 * Q), 0.0f);
             clearPast();
         }
 
-        int capacity() const noexcept { return (lateMax + 1) * Q; }
+        int capacity() const noexcept { return (lateMax + 2) * Q; }
 
-        /** Audio thread: forgets the past and any fade; a response that waits is taken over at once. */
+        /** Audio thread: forgets the past and any fade; the last response that came is taken over at once. */
         void reset() noexcept
         {
             clearPast();
-            if ((shared.load (std::memory_order_acquire) & kFresh) != 0)
-                active = shared.exchange (active, std::memory_order_acq_rel) & 3;
+            if (coming) { std::swap (now.slot, before.slot); std::swap (now.slot, next.slot); coming = false; }
+            if (hasNews())
+            {
+                now.slot = shared.exchange (now.slot, std::memory_order_acq_rel) & 3;
+                lengthen (slots[(size_t) now.slot]);
+            }
         }
 
-        /** One other thread at a time: hands over a new response (cut to capacity()). */
+        /** One other thread at a time: hands over a new response (cut to capacity()). Allocates when its length is another one
+            than the last ones had: designs are short, and only the files that are long take the room of long ones. */
         void write (const float* ir, int length)
         {
             auto& s = slots[(size_t) writerSlot];
             length = juce::jlimit (0, capacity(), length);
             for (int i = 0; i < P; ++i) s.head[(size_t) i] = i < length ? ir[i] : 0.0f;
 
-            auto spectra = [this] (const float* from, int count, int size, juce::dsp::FFT& f, float* to)
+            // (the scale of all three transforms is in the response)
+            auto spectra = [&] (int start, int parts, int size, st::dsp::RealFft& f, float* to)
             {
-                std::fill (writerWork.begin(), writerWork.begin() + 4 * size, 0.0f);
-                std::copy_n (from, count, writerWork.begin());
-                f.performRealOnlyForwardTransform (writerWork.data(), true);
-                for (int k = 0; k <= size; ++k) { to[k] = writerWork[(size_t) (2 * k)]; to[size + 1 + k] = writerWork[(size_t) (2 * k + 1)]; }
+                const float scale = f.forwardScale() * f.forwardScale() * f.inverseScale();
+                for (int p = 0; p < parts; ++p, start += size, to += 2 * size)
+                {
+                    std::fill (writerWork.begin(), writerWork.begin() + 2 * size, 0.0f);
+                    juce::FloatVectorOperations::copyWithMultiply (writerWork.data(), ir + start, scale, juce::jmin (size, length - start));
+                    f.forwardUnscaled (writerWork.data(), to, to + size);
+                }
             };
-            s.midParts = juce::jlimit (0, midMax, (length - P + P - 1) / P);
-            for (int p = 0; p < s.midParts; ++p)
-            {
-                const int start = (p + 1) * P;
-                spectra (ir + start, juce::jmin (P, length - start), P, *writerP, s.mid.data() + p * strideP);
-            }
-            s.lateParts = juce::jlimit (0, lateMax, (length - Q + Q - 1) / Q);
-            for (int p = 0; p < s.lateParts; ++p)
-            {
-                const int start = (p + 1) * Q;
-                spectra (ir + start, juce::jmin (Q, length - start), Q, *writerQ, s.late.data() + p * strideQ);
-            }
+            s.midParts = juce::jlimit (0, midMax, (length - 1) / P);
+            spectra (P, s.midParts, P, *writerP, s.mid.data());
+            s.lateParts = juce::jlimit (0, lateMax, (length - 1) / Q - 1);
+            if (const auto room = (size_t) (s.lateParts * strideQ); s.late.size() != room) s.late = std::vector<float> (room);
+            spectra (2 * Q, s.lateParts, Q, *writerQ, s.late.data());
+            if (s.lateParts >= ringMade.load (std::memory_order_acquire)) s.past = std::vector<float> ((size_t) ((s.lateParts + 1) * strideQ));
+            else s.past = {};
             writerSlot = shared.exchange (writerSlot | kFresh, std::memory_order_acq_rel) & 3;
         }
 
@@ -124,224 +148,249 @@ namespace
             for (int pos = 0; pos < n;)
             {
                 // a new response starts with a partition, so that the plain filter and the partitions always belong together
-                if (fillP == 0 && fadeLeft == 0 && (shared.load (std::memory_order_acquire) & kFresh) != 0)
+                if (coming && fillP == 0 && next.ready[0] && next.ready[1])
                 {
-                    const int fresh = shared.exchange (previous, std::memory_order_acq_rel) & 3;
-                    previous = active;
-                    active = fresh;
+                    std::swap (before, now);
+                    std::swap (now, next);
+                    coming = false;
                     fadeLeft = fadeLength;
-                    std::swap (midOut, midBefore);
-                    std::swap (lateOut, lateBefore);
-                    makeMid (slots[(size_t) active], midOut);
-                    makeLate (slots[(size_t) active], lateOut);
+                    makeMid (now);
                 }
 
                 const int m = juce::jmin (n - pos, P - fillP);
-                float* now = histP.data() + P + fillP;
-                std::copy_n (in + pos, m, now);
+                float* x = histP.data() + P + fillP;
+                std::copy_n (in + pos, m, x);
                 std::copy_n (in + pos, m, histQ.data() + Q + fillQ);
 
                 float* d = out + pos;
-                render (slots[(size_t) active], midOut, lateOut, now, d, m);
+                render (now, x, d, m);
                 if (fadeLeft > 0)
                 {
-                    float before[kMaxChunk];
-                    render (slots[(size_t) previous], midBefore, lateBefore, now, before, m);
+                    float old[kMaxChunk];
+                    render (before, x, old, m);
                     const float stepAngle = 0.5f * juce::MathConstants<float>::pi / (float) fadeLength;
                     for (int i = 0; i < m; ++i)
                     {
                         const float s = std::sin (stepAngle * (float) (fadeLeft - i - 1));      // weight of the old one
-                        d[i] += s * s * (before[i] - d[i]);
+                        d[i] += s * s * (old[i] - d[i]);
                     }
                     fadeLeft -= m;
                 }
                 fillP += m;
                 fillQ += m;
                 pos += m;
-                if (fillP == P) { fillP = 0; nextP(); }
-                if (fillQ == Q) { fillQ = 0; nextQ(); }
+                if (fillP == P)
+                {
+                    fillP = 0;
+                    nextP();
+                    if (fillQ == Q) { fillQ = 0; nextQ(); }
+                    else workOnLate();
+                }
             }
         }
 
-        bool isFading() const noexcept { return fadeLeft > 0 || (shared.load (std::memory_order_acquire) & kFresh) != 0; }
+        bool isFading() const noexcept { return fadeLeft > 0 || coming || hasNews(); }
 
     private:
         struct Slot
         {
             std::vector<float> head;                 // the first P samples
-            std::vector<float> mid;                  // [partition][re: P + 1, im: P + 1]: from P to Q
-            std::vector<float> late;                 // [partition][re: Q + 1, im: Q + 1]: from Q on
+            std::vector<float> mid;                  // [partition][re: P, im: P]: from P to 2 Q (im[0] is the real bin P)
+            std::vector<float> late;                 // [partition][re: Q, im: Q]: from 2 Q on
+            std::vector<float> past;                 // a ring as long as `late` needs, if the one in use is shorter
             int midParts = 0, lateParts = 0;         // in use
         };
-        int P = 64, Q = 1024, midMax = 0, lateMax = 0, strideP = 0, strideQ = 0, fadeLength = 1;
-        std::unique_ptr<juce::dsp::FFT> fftP, fftQ, writerP, writerQ;
+        /** A response that plays, and what its partitions add to the sound. */
+        struct Voice
+        {
+            int slot = 0;
+            std::vector<float> mid;                  // to the block of P that plays
+            std::array<std::vector<float>, 2> late;  // to the block of Q that plays, and to the one after it
+            std::array<bool, 2> ready {};
+        };
+        static constexpr int partsAtOnce = 12;       // of Q, in one piece of work: a second takes 4 pieces and the block has 16 for all
+
+        int P = 64, Q = 1024, startAt = 0, midMax = 0, lateMax = 0, ringQ = 1, strideP = 0, strideQ = 0, fadeLength = 1;
+        std::shared_ptr<st::dsp::RealFft> fftP, fftQ, writerP, writerQ;
         std::array<Slot, 4> slots;
-        std::atomic<int> shared { 2 };
-        int writerSlot = 3, active = 0, previous = 1;
+        std::atomic<int> shared { 2 }, ringMade { 1 };           // ringMade: blocks in the ring in use, which only grows
+        int writerSlot = 3;
 
         // audio thread
+        std::array<Voice, 3> voices;
+        Voice &now = voices[0], &before = voices[1], &next = voices[2];      // before: while it fades; next: while `coming`
+        bool coming = false;
         std::vector<float> histP, histQ;             // the last block and the one being filled
         std::vector<float> pastP, pastQ;             // rings of the input's spectra
         int newestP = 0, newestQ = 0, knownP = 0, knownQ = 0, fillP = 0, fillQ = 0, fadeLeft = 0;
-        std::vector<float> midOut, midBefore;        // what the partitions add to the current block of P (new and old response)
-        std::vector<float> lateOut, lateBefore;      // ... and to the current block of Q
-        std::vector<float> workP, workQ, sumP, sumQ;
+        std::vector<float> sumP, sumQ;
+        Voice* working = nullptr;                    // the piece of work that has begun: whose, for which block, how far
+        int workingOn = 0, partsDone = 0;
 
         // writer
         std::vector<float> writerWork;
+
+        bool hasNews() const noexcept { return (shared.load (std::memory_order_acquire) & kFresh) != 0; }
 
         void clearPast() noexcept
         {
             std::fill (histP.begin(), histP.end(), 0.0f);
             std::fill (histQ.begin(), histQ.end(), 0.0f);
-            for (auto* v : { &midOut, &midBefore, &lateOut, &lateBefore }) std::fill (v->begin(), v->end(), 0.0f);
-            newestP = newestQ = knownP = knownQ = fillP = fillQ = fadeLeft = 0;  // the rings count as empty: nothing to clear
+            for (auto& v : voices)
+            {
+                std::fill (v.mid.begin(), v.mid.end(), 0.0f);
+                for (auto& l : v.late) std::fill (l.begin(), l.end(), 0.0f);
+                v.ready = { true, true };
+            }
+            newestP = newestQ = knownP = knownQ = fadeLeft = 0;      // the rings count as empty: nothing to clear
+            fillP = startAt % P;
+            fillQ = startAt;
+            working = nullptr;
         }
 
-        void render (const Slot& s, const std::vector<float>& mid, const std::vector<float>& late, const float* now, float* d, int m) noexcept
+        void render (const Voice& v, const float* x, float* d, int m) noexcept
         {
-            const float* a = mid.data() + fillP;
-            const float* b = late.data() + fillQ;
+            const float* a = v.mid.data() + fillP;
+            const float* b = v.late[0].data() + fillQ;
             for (int i = 0; i < m; ++i) d[i] = a[i] + b[i];
-            const float* h = s.head.data();
-            for (int k = 0; k + 3 < P; k += 4)          // four taps at a time
+            const float* h = slots[(size_t) v.slot].head.data();
+            for (int k = 0; k + 7 < P; k += 8, h += 8)      // eight taps at a time
             {
-                const float h0 = h[k], h1 = h[k + 1], h2 = h[k + 2], h3 = h[k + 3];
-                const float* x = now - k;
-                for (int i = 0; i < m; ++i) d[i] += h0 * x[i] + h1 * x[i - 1] + h2 * x[i - 2] + h3 * x[i - 3];
+                const auto h0 = four (h[0]), h1 = four (h[1]), h2 = four (h[2]), h3 = four (h[3]), h4 = four (h[4]), h5 = four (h[5]), h6 = four (h[6]), h7 = four (h[7]);
+                const float* p = x - k;
+                int i = 0;
+                for (; i + 3 < m; i += 4)
+                {
+                    const float* q = p + i;
+                    store4 (d + i, load4 (d + i) + h0 * load4 (q) + h1 * load4 (q - 1) + h2 * load4 (q - 2) + h3 * load4 (q - 3)
+                                       + h4 * load4 (q - 4) + h5 * load4 (q - 5) + h6 * load4 (q - 6) + h7 * load4 (q - 7));
+                }
+                for (; i < m; ++i)
+                    for (int t = 0; t < 8; ++t) d[i] += h[t] * p[i - t];
             }
+        }
+
+        /** Takes over the longer ring a response has brought, with what is known of the past. */
+        void lengthen (Slot& s) noexcept
+        {
+            const int longer = (int) s.past.size() / strideQ;
+            if (longer <= ringQ) return;
+            for (int p = 0; p < knownQ; ++p)
+            {
+                const int from = newestQ - p;
+                std::copy_n (pastQ.data() + (from < 0 ? from + ringQ : from) * strideQ, strideQ, s.past.data() + (knownQ - 1 - p) * strideQ);
+            }
+            newestQ = juce::jmax (0, knownQ - 1);
+            std::swap (pastQ, s.past);
+            ringQ = longer;
+            ringMade.store (longer, std::memory_order_release);
+        }
+
+        /** The spectrum of the last two blocks, into the ring. */
+        static void hear (std::vector<float>& hist, int size, st::dsp::RealFft& f, float* x) noexcept
+        {
+            f.forwardUnscaled (hist.data(), x, x + size);
+            std::copy (hist.begin() + size, hist.end(), hist.begin());
         }
 
         void nextP() noexcept
         {
-            if (midMax > 0)
-            {
-                newestP = newestP + 1 == midMax ? 0 : newestP + 1;
-                knownP = juce::jmin (midMax, knownP + 1);
-                std::copy (histP.begin(), histP.end(), workP.begin());
-                std::fill (workP.begin() + 2 * P, workP.end(), 0.0f);
-                fftP->performRealOnlyForwardTransform (workP.data(), true);
-                float* x = pastP.data() + newestP * strideP;
-                for (int k = 0; k <= P; ++k) { x[k] = workP[(size_t) (2 * k)]; x[P + 1 + k] = workP[(size_t) (2 * k + 1)]; }
-            }
-            std::copy (histP.begin() + P, histP.end(), histP.begin());
-            makeMid (slots[(size_t) active], midOut);
-            if (fadeLeft > 0) makeMid (slots[(size_t) previous], midBefore);
+            newestP = newestP + 1 == midMax ? 0 : newestP + 1;
+            knownP = juce::jmin (midMax, knownP + 1);
+            hear (histP, P, *fftP, pastP.data() + newestP * strideP);
+            makeMid (now);
+            if (fadeLeft > 0) makeMid (before);
         }
 
+        /** A block of Q is full: what was worked out for the next one plays now. */
         void nextQ() noexcept
         {
-            if (lateMax > 0)
+            while (! (now.ready[1] && (fadeLeft == 0 || before.ready[1]))) workOnLate();      // (long done)
+            working = nullptr;
+            for (auto& v : voices)
             {
-                newestQ = newestQ + 1 == lateMax ? 0 : newestQ + 1;
-                knownQ = juce::jmin (lateMax, knownQ + 1);
-                std::copy (histQ.begin(), histQ.end(), workQ.begin());
-                std::fill (workQ.begin() + 2 * Q, workQ.end(), 0.0f);
-                fftQ->performRealOnlyForwardTransform (workQ.data(), true);
-                float* x = pastQ.data() + newestQ * strideQ;
-                for (int k = 0; k <= Q; ++k) { x[k] = workQ[(size_t) (2 * k)]; x[Q + 1 + k] = workQ[(size_t) (2 * k + 1)]; }
+                std::swap (v.late[0], v.late[1]);
+                v.ready = { v.ready[1], false };
             }
-            std::copy (histQ.begin() + Q, histQ.end(), histQ.begin());
-            makeLate (slots[(size_t) active], lateOut);
-            if (fadeLeft > 0) makeLate (slots[(size_t) previous], lateBefore);
+            newestQ = newestQ + 1 == ringQ ? 0 : newestQ + 1;
+            knownQ = juce::jmin (ringQ, knownQ + 1);
+            if (lateMax > 0) hear (histQ, Q, *fftQ, pastQ.data() + newestQ * strideQ);
         }
 
-        /** Sums partitions * past spectra and returns the second half of the inverse (overlap-save): what they add to the
-            block that starts now. */
-        static void accumulate (const float* past, const float* parts, int count, int newest, int ringSize, int size, int stride,
-                                float* sum, std::vector<float>& work, juce::dsp::FFT& f, std::vector<float>& out) noexcept
+        /** The next piece of what the partitions of Q have to do, the responses that play first. */
+        void workOnLate() noexcept
         {
-            if (count == 0) { std::fill (out.begin(), out.end(), 0.0f); return; }
-            const int half = size + 1;
-            std::fill (sum, sum + stride, 0.0f);
-            float* __restrict yr = sum;
-            float* __restrict yi = sum + half;
-            for (int p = 0; p < count; ++p)
+            if (! coming && fadeLeft == 0 && hasNews())
             {
-                const int at = newest - p < 0 ? newest - p + ringSize : newest - p;
-                const float* xr = past + at * stride;
-                const float* xi = xr + half;
-                const float* hr = parts + p * stride;
-                const float* hi = hr + half;
-                for (int k = 0; k < half; ++k)
+                next.slot = shared.exchange (before.slot, std::memory_order_acq_rel) & 3;
+                lengthen (slots[(size_t) next.slot]);
+                next.ready = {};
+                coming = true;
+            }
+            if (working == nullptr)
+            {
+                if (! now.ready[1]) { working = &now; workingOn = 1; }
+                else if (fadeLeft > 0 && ! before.ready[1]) { working = &before; workingOn = 1; }
+                else if (coming && ! (next.ready[0] && next.ready[1])) { working = &next; workingOn = next.ready[0] ? 1 : 0; }
+                else return;
+                partsDone = 0;
+                std::fill (sumQ.begin(), sumQ.end(), 0.0f);
+            }
+            // the block that plays hears what ended before the last one
+            const auto& s = slots[(size_t) working->slot];
+            const int skip = 1 - workingOn, parts = juce::jmin (s.lateParts, knownQ - skip), upTo = juce::jmin (parts, partsDone + partsAtOnce);
+            add (pastQ, ringQ, newestQ - skip, s.late, partsDone, upTo, Q, sumQ.data());
+            partsDone = juce::jmax (partsDone, upTo);
+            if (partsDone < parts) return;
+            auto& out = working->late[(size_t) workingOn];
+            if (parts > 0) fftQ->inverseSecondHalfUnscaled (sumQ.data(), sumQ.data() + Q, out.data());
+            else std::fill (out.begin(), out.end(), 0.0f);
+            working->ready[(size_t) workingOn] = true;
+            working = nullptr;
+        }
+
+        void makeMid (Voice& v) noexcept
+        {
+            const auto& s = slots[(size_t) v.slot];
+            const int parts = juce::jmin (s.midParts, knownP);
+            if (parts == 0) { std::fill (v.mid.begin(), v.mid.end(), 0.0f); return; }
+            std::fill (sumP.begin(), sumP.end(), 0.0f);
+            add (pastP, midMax, newestP, s.mid, 0, parts, P, sumP.data());
+            fftP->inverseSecondHalfUnscaled (sumP.data(), sumP.data() + P, v.mid.data());
+        }
+
+        /** sum += the input's spectra x the partitions `from` to `to`; the first partition belongs to the block `newest`. */
+        static void add (const std::vector<float>& past, int ring, int newest, const std::vector<float>& parts, int from, int to, int size, float* sum) noexcept
+        {
+            const auto x = [&] (int p) { const int at = newest - p; return past.data() + (at < 0 ? at + ring : at) * 2 * size; };
+            const auto h = [&] (int p) { return parts.data() + p * 2 * size; };
+            int p = from;
+            for (; p + 3 < to; p += 4) multiply<4> ({ x (p), x (p + 1), x (p + 2), x (p + 3) }, { h (p), h (p + 1), h (p + 2), h (p + 3) }, size, sum);
+            for (; p < to; ++p)        multiply<1> ({ x (p) }, { h (p) }, size, sum);
+        }
+
+        template <size_t num>
+        static void multiply (const std::array<const float*, num> x, const std::array<const float*, num> h, int size, float* __restrict yr) noexcept
+        {
+            float* __restrict yi = yr + size;
+            float dc = yr[0], top = yi[0];
+            for (size_t p = 0; p < num; ++p) { dc += x[p][0] * h[p][0]; top += x[p][size] * h[p][size]; }
+            for (int k = 0; k < size; ++k)
+            {
+                float re = yr[k], im = yi[k];
+                for (size_t p = 0; p < num; ++p)
                 {
-                    yr[k] += xr[k] * hr[k] - xi[k] * hi[k];
-                    yi[k] += xr[k] * hi[k] + xi[k] * hr[k];
+                    const float xr = x[p][k], xi = x[p][k + size], hr = h[p][k], hi = h[p][k + size];
+                    re += xr * hr - xi * hi;
+                    im += xr * hi + xi * hr;
                 }
+                yr[k] = re;
+                yi[k] = im;
             }
-            for (int k = 0; k <= size; ++k) { work[(size_t) (2 * k)] = yr[k]; work[(size_t) (2 * k + 1)] = yi[k]; }
-            for (int k = 1; k < size; ++k) { work[(size_t) (2 * (2 * size - k))] = yr[k]; work[(size_t) (2 * (2 * size - k) + 1)] = -yi[k]; }
-            f.performRealOnlyInverseTransform (work.data());
-            std::copy (work.begin() + size, work.begin() + 2 * size, out.begin());
-        }
-
-        void makeMid (const Slot& s, std::vector<float>& out) noexcept
-        {
-            accumulate (pastP.data(), s.mid.data(), juce::jmin (s.midParts, knownP), newestP, midMax, P, strideP, sumP.data(), workP, *fftP, out);
-        }
-
-        void makeLate (const Slot& s, std::vector<float>& out) noexcept
-        {
-            accumulate (pastQ.data(), s.late.data(), juce::jmin (s.lateParts, knownQ), newestQ, lateMax, Q, strideQ, sumQ.data(), workQ, *fftQ, out);
+            yr[0] = dc;                              // two real bins
+            yi[0] = top;
         }
     };
-
-    //==============================================================================
-    /** A windowed sinc as a table, for resampling the responses of files (worker). */
-    struct Sinc
-    {
-        static constexpr int zeros = 24, steps = 512;
-        std::vector<float> table;
-
-        Sinc()
-        {
-            auto bessel = [] (double x) { double sum = 1.0, term = 1.0; for (int k = 1; k < 40; ++k) { term *= (x * 0.5 / k) * (x * 0.5 / k); sum += term; } return sum; };
-            constexpr double beta = 9.0;
-            const double norm = bessel (beta);
-            table.resize ((size_t) (zeros * steps + 2));
-            for (size_t i = 0; i < table.size(); ++i)
-            {
-                const double x = (double) i / steps, r = juce::jmin (1.0, x / zeros);
-                const double sinc = i == 0 ? 1.0 : std::sin (kPi * x) / (kPi * x);
-                table[i] = (float) (sinc * bessel (beta * std::sqrt (1.0 - r * r)) / norm);
-            }
-        }
-
-        float at (double x) const noexcept
-        {
-            x = std::abs (x) * steps;
-            const auto i = (size_t) x;
-            if (i >= (size_t) (zeros * steps)) return 0.0f;
-            const float t = (float) (x - (double) i);
-            return table[i] + t * (table[i + 1] - table[i]);
-        }
-    };
-
-    /** A file's response at another rate (band-limited to the lower of the two). Returns the samples written. */
-    int resample (const ImpulseResponse& file, double rate, float* out, int maxOut)
-    {
-        static const Sinc sinc;
-        const auto& in = file.samples;
-        const int n = (int) in.size();
-        const double from = juce::jlimit (8000.0, 768000.0, file.sampleRate);
-        const double ratio = rate / from;
-        const int count = juce::jlimit (0, maxOut, (int) std::ceil (n * ratio));
-        if (std::abs (ratio - 1.0) < 1.0e-9)
-        {
-            std::copy_n (in.data(), count, out);
-            return count;
-        }
-        const double cut = juce::jmin (1.0, ratio), reach = Sinc::zeros / cut;
-        for (int o = 0; o < count; ++o)
-        {
-            const double t = o / ratio;
-            const int a = juce::jmax (0, (int) std::ceil (t - reach)), b = juce::jmin (n - 1, (int) std::floor (t + reach));
-            double sum = 0.0;
-            for (int k = a; k <= b; ++k) sum += (double) in[(size_t) k] * sinc.at (cut * (t - k));
-            out[o] = (float) (cut * sum);
-        }
-        return count;
-    }
 
     /** Where the parameters start (their defaults): the left side a Dynamic 57 close on the cap edge, the right side a Ribbon
         121 further out on the cone. */
@@ -368,7 +417,7 @@ struct Cab::Impl : private juce::Thread
         const auto d = defaultCab();
         for (int i = 0; i < limits::numSides; ++i) sides[(size_t) i].sent = CabDesignInput::from (d.mics[(size_t) i], d.head);
     }
-    ~Impl() override { stopThread (4000); }
+    ~Impl() override { stop(); }
 
     enum class Made { nothing, design, file };
 
@@ -381,6 +430,11 @@ struct Cab::Impl : private juce::Thread
         LinearSmoother outL, outR, sendL, sendR;
         bool asleep = false;                         // off and faded out: not run
 
+        // two takes: half of what they differ by, which one channel has more of the middle and the other less
+        Convolution apart;
+        LinearSmoother outApart, sendApart;
+        bool together = true;                        // one guitar: not run
+
         // from the audio thread to the worker
         Mailbox<CabDesignInput> mailbox;
         std::atomic<bool> busy { false };
@@ -389,12 +443,12 @@ struct Cab::Impl : private juce::Thread
         CabDesignInput wanted;
         Made made = Made::nothing;
         CabDesignInput madeInput;
-        std::shared_ptr<const ImpulseResponse> madeFile;
+        CabFile file;                                // the last file it was given, read
         std::atomic<const ImpulseResponse*> playing { nullptr };    // what was made, for isDesigning(): the file, or nullptr
         std::atomic<bool> designed { false };                        // ... or a design
     };
 
-    double fs = 48000.0;
+    double fs = 0.0;
     int designLength = 0;
     std::array<Side, limits::numSides> sides;
     bool fresh = true;
@@ -405,41 +459,55 @@ struct Cab::Impl : private juce::Thread
 
     // the worker's (and prepare's, while the worker stands still)
     CabDesigner designer;
-    std::vector<float> ir;
+
+    std::counting_semaphore<> work { 0 };            // wakes the worker, which sleeps while there is nothing to do; the audio thread can release it
+    std::atomic<bool> offline { false };             // rendering: the sound waits for its responses
+    juce::WaitableEvent done;                        // ... with this
 
     //==============================================================================
+    /** The worker looks up every few milliseconds, whatever it does, so it is always waited for: a thread that is killed takes
+        the locks it holds along. */
+    void stop()
+    {
+        signalThreadShouldExit();
+        work.release();
+        stopThread (-1);
+    }
+
     void prepare (double sampleRate, const CabParams& p)
     {
-        stopThread (4000);
-        fs = sampleRate;
-        const int factor = fs < 50000.0 ? 1 : fs < 100000.0 ? 2 : 4;      // the same partitions in time at every rate
-        const int partition = 64 * factor, big = 1024 * factor;
-        designLength = (int) std::ceil (CabDesign::responseSeconds * fs);
-        designer.prepare (fs, designLength);
-        const int longest = (int) std::ceil ((limits::maxIrSeconds + CabDesign::leadSeconds) * fs) + 1;
-        for (auto& s : sides)
+        stop();
+        if (! juce::exactlyEqual (fs, sampleRate))
         {
-            s.convolution.prepare (partition, big, juce::jmax (longest, designLength), (int) (fs * 0.025));
-            for (auto* g : { &s.outL, &s.outR, &s.sendL, &s.sendR }) g->prepare (fs, 20.0);
-            s.mailbox.clear();
-            s.busy.store (false);
-            s.made = Made::nothing;
-            s.madeFile.reset();
-            s.playing.store (nullptr);
-            s.designed.store (false);
-            s.asleep = false;
+            fs = sampleRate;
+            const int factor = fs < 50000.0 ? 1 : fs < 100000.0 ? 2 : fs < 200000.0 ? 4 : 8;     // the same partitions in time at every rate
+            const int partition = kMaxChunk * factor, big = 16 * partition;
+            designLength = (int) std::ceil (CabDesign::responseSeconds * fs);
+            designer.prepare (fs, designLength);
+            const int longest = (int) std::ceil ((limits::maxIrSeconds + CabDesign::leadSeconds) * fs) + 1;
+            for (int i = 0; i < limits::numSides; ++i)
+            {
+                auto& s = sides[(size_t) i];
+                // (what the second take adds has its work a quarter of a block away from the rest)
+                const int ahead = i * (big + partition) / 2;
+                s.convolution.prepare (partition, big, juce::jmax (longest, designLength), (int) (fs * 0.025), ahead);
+                s.apart.prepare (partition, big, juce::jmax (longest, designLength), (int) (fs * 0.025), ahead + 4 * partition + partition / 4);
+                for (auto* g : { &s.outL, &s.outR, &s.sendL, &s.sendR, &s.outApart, &s.sendApart }) g->prepare (fs, 20.0);
+                s.made = Made::nothing;
+                s.playing.store (nullptr);
+                s.designed.store (false);
+            }
         }
-        ir.assign ((size_t) sides[0].convolution.capacity(), 0.0f);
 
-        // the first responses, at once
+        // the first responses, at once (what a side has already stays)
         for (int i = 0; i < limits::numSides; ++i)
         {
             auto& s = sides[(size_t) i];
+            s.mailbox.clear();
             s.sent = s.wanted = CabDesignInput::from (p.mics[(size_t) i], p.head);
             update (i);
-            s.convolution.reset();
         }
-        fresh = true;
+        reset();
         startThread (juce::Thread::Priority::normal);
     }
 
@@ -457,7 +525,7 @@ struct Cab::Impl : private juce::Thread
 
     void reset() noexcept
     {
-        for (auto& s : sides) { s.convolution.reset(); s.asleep = false; }
+        for (auto& s : sides) { s.convolution.reset(); s.apart.reset(); s.asleep = false; s.together = true; }
         fresh = true;
     }
 
@@ -467,7 +535,7 @@ struct Cab::Impl : private juce::Thread
             const juce::ScopedLock sl (filesLock);
             files[(size_t) side] = std::move (file);
         }
-        notify();
+        work.release();
     }
 
     std::shared_ptr<const ImpulseResponse> getFile (int side) const
@@ -488,26 +556,30 @@ struct Cab::Impl : private juce::Thread
         bool worked = false;
         if (file != nullptr)
         {
-            if (s.made != Made::file || s.madeFile != file)
+            if (s.made != Made::file || s.playing.load() != file.get())
             {
-                const int n = designer.align (ir.data(), resample (*file, fs, ir.data(), (int) ir.size()), (int) ir.size());
-                std::fill (ir.begin() + n, ir.end(), 0.0f);
-                designer.normalise (ir.data(), n);
-                s.convolution.write (ir.data(), juce::jmax (1, n));
-                s.made = Made::file;
-                s.madeFile = file;
-                s.playing.store (file.get());
-                s.designed.store (false);
-                worked = true;
+                s.made = Made::nothing;
+                s.playing.store (nullptr);
+                const bool known = s.file.get() == file.get() || s.file.read (file);
+                std::vector<float> ir ((size_t) s.convolution.capacity());
+                if (const int n = known ? s.file.write (fs, ir.data(), (int) ir.size()) : -1; n >= 0)      // (or it was asked to stop)
+                {
+                    for (auto* v : { &s.convolution, &s.apart }) v->write (ir.data(), n);
+                    s.made = Made::file;
+                    s.playing.store (file.get());
+                    s.designed.store (false);
+                    worked = true;
+                }
             }
         }
         else if (s.made != Made::design || ! (s.madeInput == s.wanted))
         {
+            std::vector<float> ir ((size_t) designLength);
             designer.design (s.wanted, ir.data());
-            s.convolution.write (ir.data(), designLength);
+            for (auto* c : { &s.convolution, &s.apart }) c->write (ir.data(), designLength);
             s.made = Made::design;
             s.madeInput = s.wanted;
-            s.madeFile.reset();
+            s.file.clear();
             s.playing.store (nullptr);
             s.designed.store (true);
             worked = true;
@@ -520,12 +592,14 @@ struct Cab::Impl : private juce::Thread
     {
         while (! threadShouldExit())
         {
+            work.acquire();
+            while (work.try_acquire()) {}            // all that was asked meanwhile, in one go
             const auto start = juce::Time::getMillisecondCounterHiRes();
             bool worked = false;
-            for (int i = 0; i < limits::numSides; ++i) worked = update (i) || worked;
+            for (int i = 0; i < limits::numSides && ! threadShouldExit(); ++i) worked = update (i) || worked;
+            done.signal();
             // a design every 20 ms or so while a knob turns is plenty, and leaves the machine alone
-            const int pause = worked ? juce::jlimit (2, 20, 20 - (int) (juce::Time::getMillisecondCounterHiRes() - start)) : 6;
-            wait (pause);
+            if (worked && ! offline.load()) wait (juce::jlimit (1, 20, 20 - (int) (juce::Time::getMillisecondCounterHiRes() - start)));
         }
     }
 
@@ -544,13 +618,45 @@ struct Cab::Impl : private juce::Thread
     }
 
     //==============================================================================
-    void process (float* const* x, int n, const CabParams& p, float* const* send, std::array<float, limits::numSides>& levels) noexcept
+    /** Asks the worker for what the sides are to play. While rendering the sound waits for it, and a side that moves takes its
+        next step when the last one has faded in: so a render hangs on the sound alone, not on how fast the machine is. */
+    void ask (const CabParams& p) noexcept
     {
-        float mono[kMaxChunk], y[kMaxChunk];
+        const bool waits = offline.load (std::memory_order_relaxed);
+        for (int i = 0; i < limits::numSides; ++i)
+        {
+            auto& s = sides[(size_t) i];
+            const auto& m = p.mics[(size_t) i];
+            if (waits && ! fresh && (s.asleep ? ! m.on : s.convolution.isFading())) continue;
+            if (const auto want = CabDesignInput::from (m, p.head); ! (want == s.sent))
+            {
+                s.sent = want;
+                if (s.mailbox.put (want)) work.release();
+            }
+        }
+        if (! waits) return;
+        for (const auto end = juce::Time::getMillisecondCounterHiRes() + 5000.0; isThreadRunning() && isDesigning() && juce::Time::getMillisecondCounterHiRes() < end;) done.wait (5);
+        if (fresh) for (auto& s : sides) { s.convolution.reset(); s.apart.reset(); }
+    }
+
+    void process (float* const* x, int n, const CabParams& p, float* const* send, bool twoTakes, std::array<float, limits::numSides>& levels) noexcept
+    {
+        ask (p);
+        float mono[kMaxChunk], y[kMaxChunk], half[kMaxChunk], z[kMaxChunk];
         for (int i = 0; i < n; ++i)
         {
-            const float v = 0.5f * (x[0][i] + x[1][i]);
+            const float v = 0.5f * (x[0][i] + x[1][i]), d = 0.5f * (x[0][i] - x[1][i]);
             mono[i] = std::isfinite (v) ? v : 0.0f;
+            half[i] = std::isfinite (d) ? d : 0.0f;
+        }
+        // of two takes both sides get the middle of the mics, brought to what the mics give together where they are panned
+        float middle = 1.0f;
+        if (twoTakes)
+        {
+            float a = 0.0f, b = 0.0f;
+            for (const auto& m : p.mics)
+                if (m.on) { const auto [l, r] = equalPowerPan (m.pan); a += dbToGain (m.levelDb) * l; b += dbToGain (m.levelDb) * r; }
+            if (a + b > 0.0f) middle = std::sqrt (2.0f * (a * a + b * b)) / (a + b);
         }
         std::fill_n (x[0], n, 0.0f);
         std::fill_n (x[1], n, 0.0f);
@@ -561,19 +667,14 @@ struct Cab::Impl : private juce::Thread
         {
             auto& s = sides[(size_t) index];
             const auto& m = p.mics[(size_t) index];
-            if (const auto want = CabDesignInput::from (m, p.head); ! (want == s.sent))
-            {
-                s.sent = want;
-                s.mailbox.put (want);
-            }
-
             const float level = m.on ? dbToGain (m.levelDb) * (m.phase ? -1.0f : 1.0f) : 0.0f;
-            const auto [gl, gr] = equalPowerPan (m.pan);
-            const float room = m.on && m.roomOn ? dbToGain (m.roomDb) : 0.0f;
-            const float targets[4] { level * gl, level * gr, level * gl * room, level * gr * room };
-            LinearSmoother* gains[4] { &s.outL, &s.outR, &s.sendL, &s.sendR };
+            auto [gl, gr] = equalPowerPan (m.pan);
+            if (twoTakes) gl = gr = 0.5f * (gl + gr) * middle;
+            const float room = m.on && m.roomOn ? dbToGain (m.roomDb) : 0.0f, apart = twoTakes ? level * gl : 0.0f;
+            const float targets[6] { level * gl, level * gr, level * gl * room, level * gr * room, apart, apart * room };
+            LinearSmoother* gains[6] { &s.outL, &s.outR, &s.sendL, &s.sendR, &s.outApart, &s.sendApart };
             bool moving = false, sounding = false;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 6; ++k)
             {
                 if (fresh) gains[k]->setCurrentAndTarget (targets[k]);
                 else gains[k]->setTarget (targets[k]);
@@ -590,9 +691,17 @@ struct Cab::Impl : private juce::Thread
             {
                 s.convolution.reset();
                 s.asleep = false;
+                s.together = true;
             }
 
             s.convolution.process (mono, y, n);
+            const bool one = ! twoTakes && ! s.outApart.isSmoothing();
+            if (! one)
+            {
+                if (s.together) s.apart.reset();          // until now they did not differ
+                s.apart.process (half, z, n);
+            }
+            s.together = one;
             float power = 0.0f;
             for (int i = 0; i < n; ++i) power += y[i] * y[i];
             if (moving)
@@ -616,6 +725,15 @@ struct Cab::Impl : private juce::Thread
                     send[1][i] += v * d;
                 }
             }
+            if (! one)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float a = z[i] * s.outApart.getNext(), b = z[i] * s.sendApart.getNext();
+                    x[0][i] += a;
+                    x[1][i] -= a;
+                    send[0][i] += b;
+                    send[1][i] -= b;
+                }
             // before the pan: the pan's gains are of equal power
             const float gain = std::sqrt (s.outL.getCurrent() * s.outL.getCurrent() + s.outR.getCurrent() * s.outR.getCurrent());
             levels[(size_t) index] = n > 0 ? gain * std::sqrt (power / (float) n) : 0.0f;
@@ -642,6 +760,8 @@ void Cab::prepare (double sampleRate, const CabParams& startWith)
     rms.fill (0.0f);
 }
 
+void Cab::setOffline (bool isOffline) noexcept { impl->offline.store (isOffline, std::memory_order_relaxed); }
+
 void Cab::reset() noexcept
 {
     impl->reset();
@@ -658,9 +778,9 @@ std::shared_ptr<const ImpulseResponse> Cab::getImpulseResponse (int side) const
     return impl->getFile (juce::jlimit (0, limits::numSides - 1, side));
 }
 
-void Cab::process (float* const* x, int n, const CabParams& p, float* const* roomSend) noexcept
+void Cab::process (float* const* x, int n, const CabParams& p, float* const* roomSend, bool twoTakes) noexcept
 {
-    impl->process (x, n, p, roomSend, rms);
+    impl->process (x, n, p, roomSend, twoTakes, rms);
 }
 
 bool Cab::isDesigning() const noexcept { return impl->isDesigning(); }

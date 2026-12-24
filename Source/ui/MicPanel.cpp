@@ -14,6 +14,8 @@ namespace
     const char* const kDialIds[] = { "pos", "dist", "level", "pan" };
     const char* const kDialNames[] = { "Position", "Distance", "Level", "Pan" };
 
+    const char* const micTip = "The microphone on this side's speaker, or an impulse response from a file (or drop one on this side)";
+
     juce::Path chevron (float cx, float cy)
     {
         juce::Path p;
@@ -44,14 +46,10 @@ namespace
         if (u.isNotEmpty()) a.text (u, left + wv + space, baseline, uf, unitInk);
     }
 
-    /** Text cut to a width with an ellipsis. */
-    juce::String fit (const juce::String& s, const juce::Font& f, float width)
-    {
-        if (juce::GlyphArrangement::getStringWidth (f, s) <= width) return s;
-        auto t = s;
-        while (t.isNotEmpty() && juce::GlyphArrangement::getStringWidth (f, t + "...") > width) t = t.dropLastCharacters (1);
-        return t.trimEnd() + "...";
-    }
+    juce::String forMenu (const juce::String& s) { return MicPanel::shortened (s, [] (const juce::String& t) { return t.length() <= 60; }); }
+
+    const juce::String folderKey = "impulseResponseFolder";     // in the settings every ST plug-in shares
+    const char* fileKey (int side) { return side == 0 ? "irFileL" : "irFileR"; }
 
     /** Clears rounded boxes (blurred) out of a mask, where text and controls sit over the lines behind. */
     LineArt::Mask clearing (std::vector<juce::Rectangle<float>> areas, juce::AffineTransform toLocal, float units)
@@ -107,7 +105,7 @@ MicPanel::MicPanel (StGuitarProcessor& p, ViewState& v, int s) : proc (p), view 
     on.snap (mic.on ? 1.0f : 0.0f);
     setAlpha (0.42f + 0.58f * on.current);
 
-    micMenu = &add (ids::mic (side, "model"), HotSpot::Kind::menu, "The microphone on this side's speaker, or an impulse response from a file");
+    micMenu = &add (ids::mic (side, "model"), HotSpot::Kind::menu, micTip);
     micMenu->onMenu = [this] { showMicMenu(); };
     power = &add (ids::mic (side, "on"), HotSpot::Kind::toggle, "Turns this side on or off");
     const char* tips[] = { "Where the microphone points: from the middle of the cap to the edge of the cone (or drag the mic on the cab)",
@@ -241,12 +239,22 @@ void MicPanel::refresh()
 
     // the mic (or the impulse response) and its power: one control, a line between them
     const auto name = ir ? proc.getImpulseResponseName (side) : juce::String (micName (mic.model));
+    if (const auto file = ir ? name : juce::String(); file != micMenu->standIn)
+    {
+        micMenu->standIn = file;
+        micMenu->onStep = ir ? [this] (int up)
+        {
+            const int turn = micMenu->getTurn();
+            if (stepFile (-up, turn != fileTurn)) fileTurn = turn;
+        } : std::function<void (int)>();
+        micMenu->setTooltip (ir ? file + ": an impulse response from a file. The wheel goes to the folder's other files" : juce::String (micTip));
+    }
     rebuild (menu, stamp + name, [&] (LineArt& a)
     {
         const float ty = y + kMenuY, dx = X + W - kPowerW;
         lineBox (a, { X, ty, W, kMenuH }, 12.0f, false);
         const auto nf = font (16.0f);
-        a.text (fit (name, nf, dx - 30.0f - (X + 16.0f)), X + 16.0f, ty + 26.0f, nf, style::text());
+        a.text (shortened (name, [&nf, width = dx - 30.0f - (X + 16.0f)] (const juce::String& t) { return juce::GlyphArrangement::getStringWidth (nf, t) <= width; }), X + 16.0f, ty + 26.0f, nf, style::text());
         a.line (chevron (dx - 18.0f, ty + 20.0f), 0.85f);
         fadingLineDown (a, dx, ty + 5.0f, ty + kMenuH - 5.0f, 0.55f);
         const float pc = dx + kPowerW * 0.5f - 0.5f, pcy = ty + kMenuH * 0.5f + 1.0f;
@@ -346,7 +354,12 @@ void MicPanel::showMicMenu()
     m.addSeparator();
     if (ir)
     {
-        m.addItem (100, proc.getImpulseResponseName (side), true, true);
+        m.addItem (100, forMenu (proc.getImpulseResponseName (side)), true, true);
+        for (auto [id, step, what] : { std::tuple { 103, -1, "Previous" }, std::tuple { 104, 1, "Next" } })
+        {
+            const auto file = fileBeside (step);
+            m.addItem (id, file == juce::File() ? juce::String (what) + " file" : juce::String (what) + ": " + forMenu (file.getFileNameWithoutExtension()), file != juce::File());
+        }
         m.addItem (101, "Another impulse response...");
         m.addItem (102, "Remove impulse response");
     }
@@ -358,6 +371,7 @@ void MicPanel::showMicMenu()
         if (id >= 1 && id <= (int) MicModel::count)
         {
             if (self.proc.hasImpulseResponse (self.side)) self.proc.clearImpulseResponse (self.side);
+            else self.proc.beginUndoStep ("Microphone");
             auto& p = self.proc.param (ids::mic (self.side, "model"));
             p.beginChangeGesture();
             p.setValueNotifyingHost (p.convertTo0to1 ((float) (id - 1)));
@@ -365,6 +379,7 @@ void MicPanel::showMicMenu()
         }
         else if (id == 101) self.chooseImpulseResponse();
         else if (id == 102) self.proc.clearImpulseResponse (self.side);
+        else if (id == 103 || id == 104) self.stepFile (id == 103 ? -1 : 1);
         self.refresh();
     });
 }
@@ -372,18 +387,91 @@ void MicPanel::showMicMenu()
 void MicPanel::chooseImpulseResponse()
 {
     chooser = std::make_unique<juce::FileChooser> ("Impulse response for the " + juce::String (side == 0 ? "left" : "right") + " side",
-                                                   juce::File(), "*.wav;*.aif;*.aiff");
+                                                   getFolder(), "*.wav;*.bwf;*.aif;*.aiff");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [safe = juce::Component::SafePointer<MicPanel> (this)] (const juce::FileChooser& fc)
     {
-        if (safe == nullptr) return;
-        const auto file = fc.getResult();
-        if (! file.existsAsFile()) return;
-        if (! safe->proc.loadImpulseResponse (safe->side, file))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Impulse response",
-                                                    "\"" + file.getFileName() + "\" can't be read as an impulse response (a wav or aiff file).");
-        safe->refresh();
+        if (safe != nullptr && fc.getResult() != juce::File()) safe->playFile (fc.getResult());
     });
+}
+
+//==============================================================================
+juce::String MicPanel::shortened (const juce::String& s, const std::function<bool (const juce::String&)>& fits)
+{
+    if (fits (s)) return s;
+    for (int keep = s.length() - 1; keep > 2; --keep)
+    {
+        const auto t = s.substring (0, keep - keep / 2).trimEnd() + "..." + s.getLastCharacters (keep / 2).trimStart();
+        if (fits (t)) return t;
+    }
+    return "...";
+}
+
+bool MicPanel::loadFile (const juce::File& file, bool ownUndoStep)
+{
+    if (const auto read = proc.loadImpulseResponse (side, file, ownUndoStep); read.failed())
+    {
+        if (onProblem) onProblem (read.getErrorMessage());
+        return false;
+    }
+    proc.uiState.setProperty (fileKey (side), file.getFullPathName(), nullptr);
+    st::userSettings::setString (folderKey, file.getParentDirectory().getFullPathName());
+    if (onProblem) onProblem ({});
+    refresh();
+    return true;
+}
+
+void MicPanel::playFile (const juce::File& file)
+{
+    if (! loadFile (file)) return;
+    auto& plays = proc.param (ids::mic (side, "on"));
+    if (plays.getValue() >= 0.5f) return;
+    plays.beginChangeGesture();
+    plays.setValueNotifyingHost (1.0f);
+    plays.endChangeGesture();
+    proc.apvts.copyState();                                 // into the file's undo step
+}
+
+juce::File MicPanel::getFolder() const
+{
+    for (const auto& path : { proc.uiState.getProperty (fileKey (side)).toString().upToLastOccurrenceOf (juce::File::getSeparatorString(), false, false),
+                              st::userSettings::getString (folderKey, {}) })
+        if (juce::File::isAbsolutePath (path) && juce::File (path).isDirectory()) return juce::File (path);
+    return {};
+}
+
+/** The folder's impulse responses by name, and which of them plays (-1: none). It is known by its name too: the state's own,
+    which an undo or a preset may have changed. */
+juce::Array<juce::File> MicPanel::filesHere (int& now) const
+{
+    now = -1;
+    const auto folder = getFolder();
+    if (folder == juce::File()) return {};
+    auto files = folder.findChildFiles (juce::File::findFiles | juce::File::ignoreHiddenFiles, false);
+    files.removeIf ([] (const juce::File& f) { return ! isImpulseFile (f) || f.getFileName().startsWithChar ('.'); });
+    juce::File::NaturalFileComparator byName (false);
+    files.sort (byName);
+    const auto name = proc.getImpulseResponseName (side), path = proc.uiState.getProperty (fileKey (side)).toString();
+    for (int i = 0; i < files.size(); ++i)
+        if (files[i].getFileNameWithoutExtension() == name && (now < 0 || files[i].getFullPathName() == path)) now = i;
+    return files;
+}
+
+juce::File MicPanel::fileBeside (int step) const
+{
+    int now = 0;
+    const auto files = filesHere (now);
+    return now < 0 ? juce::File() : files[now + step];
+}
+
+bool MicPanel::stepFile (int step, bool ownUndoStep)
+{
+    int now = 0;
+    const auto files = filesHere (now);
+    if (now < 0) return false;
+    for (int i = now + step; juce::isPositiveAndBelow (i, files.size()); i += step)
+        if (loadFile (files[i], ownUndoStep)) return true;
+    return false;
 }
 
 } // namespace stg

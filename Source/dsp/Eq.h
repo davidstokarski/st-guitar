@@ -5,11 +5,11 @@ namespace stg
 {
 
 /** The EQ after the cab: ST AG's port of ST EQ's engine in its zero-latency form, without the profile layer. Eight bands:
-    analog-matched filters, dynamics, depth, stereo placement, and spectral dynamics (which adds latency while a band uses it:
-    the processor re-times the chain through Engine::setSpectral).
+    analog-matched filters, dynamics, depth, stereo placement, and spectral dynamics (which adds latency while a band is
+    set to it: Engine::change re-times the chain).
 
-    The engine calls process() only while the EQ is on (it fades the switch itself); reset() follows when it comes back on.
-    Owner: `build/fx`. */
+    The engine calls process() only while the EQ is on (it fades the switch itself) or has the spectral stage, whose delay
+    stays; reset() follows when it comes back on. */
 class Eq
 {
 public:

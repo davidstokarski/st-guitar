@@ -115,6 +115,25 @@ static test::Suite sum ("eq view: the line is what the EQ does", []
     v.setRange (12.0f);
 });
 
+static test::Suite scale ("eq view: the scale keeps clear of the box with its range", []
+{
+    Window w;
+    auto& v = w.view();
+    for (float range : { 3.0f, 6.0f, 12.0f, 24.0f })
+    {
+        v.setRange (range);
+        w.frames (20);
+        // round the lower right corner of the box, where the uppermost number would come
+        const auto box = v.rangeBoxArea();
+        const auto picture = v.createComponentSnapshot (v.getLocalBounds(), true, 2.0f);
+        const auto corner = juce::Rectangle<float>::leftTopRightBottom (box.getRight() + 1.5f, box.getY(), v.displayArea().getRight() - 7.0f, box.getBottom() + 3.0f);
+        float most = 0.0f;
+        for (int y = juce::roundToInt (2.0f * corner.getY()); y < juce::roundToInt (2.0f * corner.getBottom()); ++y)
+            for (int x = juce::roundToInt (2.0f * corner.getX()); x < juce::roundToInt (2.0f * corner.getRight()); ++x) most = juce::jmax (most, picture.getPixelAt (x, y).getBrightness());
+        check (most < 0.2f, juce::String (range) + " dB: nothing runs into the box (" + juce::String (most, 2) + ")");
+    }
+});
+
 //==============================================================================
 static test::Suite dynamics ("eq view: the dynamics as the engine does them", []
 {
@@ -287,7 +306,7 @@ static test::Suite bands ("eq view: adding, choosing and removing bands", []
     st::testing::click (v, v.handle (0));
     w.frames (5);
     check (state.eqBand() == 0, "a click on a handle chooses its band");
-    v.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+    w.ed->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
     check (state.eqBand() == -1, "Escape lets go of it");
 
     // the typed values of a handle: double-click, Tab to the next
@@ -354,6 +373,18 @@ static test::Suite panelControls ("eq view: the band's panel", []
     check (near (w.band (3, "dyn_range"), 0.0f, 0.01f), "Cmd-click on the ring clears the range");
     drag (gain, ring, ring + juce::Point<float> (0.0f, 25.0f));
     check (w.band (3, "dyn_range") < -2.0f && w.band (3, "dyn_on") > 0.5f, "dragging the ring down gives a range below: " + juce::String (w.band (3, "dyn_range")));
+    // one undo step, with the switch it turns on, and without what changed right before it
+    setBand (*w.p, 3, "dyn_range", 0.0f);
+    setBand (*w.p, 3, "dyn_on", 0.0f);
+    w.frames (2);
+    w.p->beginUndoStep ("Depth");
+    setBand (*w.p, 3, "depth", 40.0f);
+    const float depth = w.band (3, "depth");
+    drag (gain, ring, ring + juce::Point<float> (0.0f, 25.0f));
+    w.p->apvts.copyState();
+    w.p->undoManager.undo();
+    check (near (w.band (3, "dyn_range"), 0.0f, 0.01f) && w.band (3, "dyn_on") < 0.5f, "undo takes the range and its switch back");
+    check (near (w.band (3, "depth"), depth, 0.01f), "but nothing before them: " + juce::String (w.band (3, "depth")));
     st::testing::doubleClick (gain, ring);
     if (auto* field = newestField (gain); field != nullptr)
     {
@@ -409,6 +440,35 @@ static test::Suite panelControls ("eq view: the band's panel", []
         const auto body = panel.bodyInView(), display = v.displayArea();
         check (display.reduced (4.0f).contains (body), "band " + juce::String (b + 1) + ": the panel stays inside the display");
         check (! body.contains (v.handle (b)), "and its handle stays above it");
+        check (! body.intersects (v.penArea()) && ! body.intersects (v.analyserArea()), "and the buttons at the display's left stay free");
+    }
+
+    // the light behind a lit switch fades out inside the button; what is clicked is the icon
+    for (auto* button : { panel.power.get(), panel.dynamics.get() })
+    {
+        const auto picture = [button] { return button->createComponentSnapshot (button->getLocalBounds(), false, 2.0f); };
+        button->isLit = [] { return true; };
+        button->tick (0.0);
+        const auto lit = picture();
+        int edge = 0;
+        for (int i = 0; i < lit.getWidth(); ++i)
+            for (int at : { 0, lit.getHeight() - 1 }) edge = juce::jmax (edge, (int) lit.getPixelAt (i, at).getAlpha(), (int) lit.getPixelAt (at, i).getAlpha());
+        check (lit.getPixelAt (lit.getWidth() / 2 + 14, lit.getHeight() / 2).getAlpha() > 20 && edge <= 3, "its light is round and soft: " + juce::String (edge) + " at the edge");
+        const auto middle = button->getLocalBounds().getCentre();
+        check (button->hitTest (middle.x, middle.y) && button->hitTest (middle.x + 9, middle.y) && ! button->hitTest (middle.x + 14, middle.y), "and only the icon's place takes a click");
+    }
+
+    // the names in the menu keep off its arrow
+    for (int i = 0; i < shapeNames.size(); ++i)
+    {
+        setBand (*w.p, 5, "shape", (float) i);
+        w.frames (3);
+        const auto menu = panel.shape->createComponentSnapshot (panel.shape->getLocalBounds(), false, 4.0f);
+        const float unit = 4.0f * art::kMockupUnit;
+        float most = 0.0f;
+        for (int y = juce::roundToInt (18.0f * unit); y < juce::roundToInt (32.0f * unit); ++y)
+            for (int x = juce::roundToInt (109.5f * unit); x < juce::roundToInt (112.0f * unit); ++x) most = juce::jmax (most, menu.getPixelAt (x, y).getBrightness());
+        check (most < 0.35f, shapeNames[i] + " ends before the arrow (" + juce::String (most, 2) + ")");
     }
 });
 
@@ -438,6 +498,134 @@ static test::Suite drawing ("eq view: what is drawn again", []
 });
 
 //==============================================================================
+static test::Suite turning ("eq view: the wheel on a band is one step, and turns what the keys say", []
+{
+    Window w;
+    auto& v = w.view();
+    auto& undo = w.p->undoManager;
+    w.ed->getViewState().setEqBand (1);
+    w.frames (20);
+    int begun = 0, ended = 0;
+    struct Gestures : juce::AudioProcessorParameter::Listener
+    {
+        int &begun, &ended;
+        Gestures (int& b, int& e) : begun (b), ended (e) {}
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool starting) override { ++(starting ? begun : ended); }
+    } gestures (begun, ended);
+    // a swipe of `points` (512 are the whole travel), then the momentum that comes after it
+    auto swipe = [&] (float points, int mods)
+    {
+        auto turn = [&] (float d, bool inertial) { v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (1), 1, mods), juce::MouseWheelDetails { 0.0f, d / 512.0f, false, true, inertial }); };
+        for (int i = 0; i < 16; ++i) { turn (points / 16.0f, false); w.frames (1); }
+        for (int i = 0; i < 10; ++i) { turn (points / 8.0f, true); w.frames (1); }
+        w.frames (20);
+    };
+    for (auto& [suffix, mods, points, change] : { std::tuple<const char*, int, float, float> { "gain", juce::ModifierKeys::commandModifier, 32.0f, 3.0f },
+                                                  { "dyn_range", juce::ModifierKeys::altModifier, -64.0f, -6.0f } })
+    {
+        auto& p = w.p->param (ids::band (1, suffix));
+        const float was = w.band (1, suffix), q = w.band (1, "q");
+        begun = ended = 0;
+        p.addListener (&gestures);
+        undo.clearUndoHistory();
+        swipe (points, mods);
+        p.removeListener (&gestures);
+        check (near (w.band (1, suffix), was + change, 0.05f), juce::String (suffix) + " follows the fingers: " + juce::String (w.band (1, suffix) - was, 2) + " dB");
+        check (begun == 1 && ended == 1, "as one gesture: " + juce::String (begun) + " begun, " + juce::String (ended) + " ended");
+        check (undo.undo() && near (w.band (1, suffix), was, 0.01f) && ! undo.canUndo(), "and one step to undo");
+        check (juce::exactlyEqual (w.band (1, "q"), q), "Q stays");
+    }
+    const float q = w.band (1, "q");
+    swipe (62.2f, 0);                                                          // an octave of the 8.2
+    check (near (w.band (1, "q") / q, 2.0f, 0.05f), "without a key it is Q, in octaves: " + juce::String (w.band (1, "q") / q, 2) + " times");
+    w.ed->getViewState().setEqBand (0);
+    const float slope = w.band (0, "slope");
+    w.frames (20);
+    v.mouseMove (st::testing::mouseEvent (v, {}));
+    for (int i = 0; i < 12; ++i) v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (0)), juce::MouseWheelDetails { 0.0f, 0.02f, false, true, false });
+    check (near (w.band (0, "slope"), slope + 1.0f, 0.01f), "a cut takes one step of its slope for a swipe: " + juce::String (w.band (0, "slope") - slope));
+    w.frames (20);
+
+    // values typed at a handle are read like everywhere else
+    auto type = [&] (int field, const char* text)
+    {
+        v.typeValue (1, field);
+        if (auto* f = newestField (v); f != nullptr) { f->setText (text, false); f->onReturnKey(); }
+    };
+    type (0, "1,5k");
+    check (near (w.band (1, "freq"), 1500.0f, 1.0f), "\"1,5k\": " + juce::String (w.band (1, "freq")) + " Hz");
+    type (1, "-3,5");
+    check (near (w.band (1, "gain"), -3.5f, 0.01f), "\"-3,5\": " + juce::String (w.band (1, "gain")) + " dB");
+    type (2, "Q 2,5");
+    check (near (w.band (1, "q"), 2.5f, 0.01f), "\"Q 2,5\": " + juce::String (w.band (1, "q")));
+    const float hz = w.band (1, "freq");
+    undo.clearUndoHistory();
+    for (auto* nothing : { "", "abc", "-" }) type (0, nothing);
+    check (juce::exactlyEqual (w.band (1, "freq"), hz) && ! undo.canUndo(), "nothing to read leaves it as it was");
+});
+
+//==============================================================================
+namespace
+{
+    /** How many of 1000 pixels of the EQ differ from the window drawn as a whole by more than `by` (of 255). */
+    float unlikeWhole (Window& w, const juce::Image& screen, int by)
+    {
+        juce::Image whole (juce::Image::ARGB, screen.getWidth(), screen.getHeight(), true);
+        {
+            juce::Graphics g (whole);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            w.ed->paintEntireComponent (g, false);
+        }
+        const juce::Image::BitmapData a (screen, juce::Image::BitmapData::readOnly), b (whole, juce::Image::BitmapData::readOnly);
+        const auto area = w.ed->getLocalArea (&w.view(), w.view().getLocalBounds()) * 2;
+        int unlike = 0;
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+            {
+                const auto p = a.getPixelColour (x, y), q = b.getPixelColour (x, y);
+                unlike += juce::jmax (std::abs (p.getRed() - q.getRed()), std::abs (p.getGreen() - q.getGreen()), std::abs (p.getBlue() - q.getBlue())) > by ? 1 : 0;
+            }
+        return 1000.0f * (float) unlike / (float) (area.getWidth() * area.getHeight());
+    }
+}
+
+static test::Suite atRest ("eq view: it draws what moved, and nothing at rest", []
+{
+    Window w ([] (StGuitarProcessor& p) { setBand (p, 3, "depth", 40.0f); setBand (p, 3, "dyn_range", -9.0f); });
+    w.p->getEngine().levelOverride.store (-1.0f);
+    juce::Image screen (juce::Image::ARGB, w.ed->getWidth() * 2, w.ed->getHeight() * 2, true);
+    {
+        juce::Graphics g (screen);
+        g.addTransform (juce::AffineTransform::scale (2.0f));
+        w.ed->paintEntireComponent (g, false);
+    }
+    auto silence = [&] (int)
+    {
+        juce::AudioBuffer<float> nothing (2, 512);
+        juce::MidiBuffer midi;
+        nothing.clear();
+        w.p->processBlock (nothing, midi);
+    };
+    const auto [played, part] = test::watch (*w.ed, screen, 90, [&] (int) { test::runGuitar (*w.p, 2); });
+    const float playing = unlikeWhole (w, screen, 40);
+    std::cout << "  playing: " << played << " of 90 frames draw, " << juce::String (100.0f * part, 1) << " % of the window each; " << juce::String (playing, 2) << " of 1000 pixels are not where they would be" << std::endl;
+    check (played > 80 && part < 0.4f, "playing draws the columns that move: " + juce::String (100.0f * part, 1) + " % of the window");
+    check (playing < 3.0f, "and leaves nothing old behind: " + juce::String (playing, 2) + " of 1000 pixels");
+    // a band dragged, and its panel after it
+    auto& v = w.view();
+    const auto from = v.handle (3);
+    v.mouseDown (st::testing::mouseEvent (v, from));
+    test::watch (*w.ed, screen, 20, [&] (int i) { v.mouseDrag (st::testing::mouseEvent (v, from + juce::Point<float> (6.0f * (float) i, -2.0f * (float) i))); });
+    v.mouseUp (st::testing::mouseEvent (v, from + juce::Point<float> (114.0f, -38.0f)));
+    test::watch (*w.ed, screen, 450, silence);
+    const int resting = test::watch (*w.ed, screen, 60, silence).first;
+    check (resting == 0, "in silence nothing is drawn: " + juce::String (resting) + " of 60 frames");
+    check (w.view().analyserLine().empty(), "the analyser's lines have gone");
+    check (juce::exactlyEqual (unlikeWhole (w, screen, 3), 0.0f), "and the picture is the whole one: " + juce::String (unlikeWhole (w, screen, 3), 3) + " of 1000 pixels");
+});
+
+//==============================================================================
 static test::Suite frameTime ("eq view: frame time", []
 {
     auto measure = [] (const char* what, const std::function<void (StGuitarProcessor&)>& setup, bool dragging)
@@ -445,62 +633,20 @@ static test::Suite frameTime ("eq view: frame time", []
         Window w (setup, 2.0f);
         w.play (120);
         auto& v = w.view();
-        std::vector<double> ms, tickMs;
         juce::Image frame (juce::Image::ARGB, w.ed->getWidth(), w.ed->getHeight(), true);
         const auto h = v.handle (3);
         if (dragging) v.mouseDown (st::testing::mouseEvent (v, h));
-        for (int attempt = 0; attempt < 3; ++attempt)
+        test::frameTime (juce::String (what) + ", whole window at 2x", 10.0, 90, [&] (int i)
         {
-            ms.clear();
-            tickMs.clear();
-            for (int i = 0; i < 120; ++i)
-            {
-                test::runGuitar (*w.p, 2);
-                if (dragging) v.mouseDrag (st::testing::mouseEvent (v, h + juce::Point<float> (40.0f * std::sin ((float) i * 0.1f), 30.0f * std::cos ((float) i * 0.13f))));
-                juce::Graphics g (frame);
-                const auto t0 = test::threadMs();
-                w.ed->stepFrame (1.0 / 60.0);
-                const auto t1 = test::threadMs();
-                w.ed->paintEntireComponent (g, false);
-                ms.push_back (test::threadMs() - t0);
-                tickMs.push_back (t1 - t0);
-            }
-            auto sorted = ms;
-            std::sort (sorted.begin(), sorted.end());
-            if (sorted[sorted.size() / 2] < 10.0) break;
-        }
-        // the view alone, and its band panel
-        juce::Image image (juce::Image::ARGB, v.getWidth() * 2, v.getHeight() * 2, true);
-        double viewMs = 0.0, panelMs = 0.0;
-        {
-            juce::Graphics g (image);
-            g.addTransform (juce::AffineTransform::scale (2.0f));
-            for (int i = 0; i < 20; ++i)
-            {
-                test::runGuitar (*w.p, 2);
-                if (dragging) v.mouseDrag (st::testing::mouseEvent (v, h + juce::Point<float> (40.0f * std::sin ((float) i * 0.1f), 30.0f * std::cos ((float) i * 0.13f))));
-                w.ed->stepFrame (1.0 / 60.0);
-                const auto t0 = test::threadMs();
-                v.paintEntireComponent (g, false);
-                const auto t1 = test::threadMs();
-                viewMs += (t1 - t0) / 20.0;
-                if (w.panel().isVisible())
-                {
-                    const juce::Graphics::ScopedSaveState s (g);
-                    g.addTransform (juce::AffineTransform::translation (w.panel().getPosition().toFloat()));
-                    w.panel().paintEntireComponent (g, false);
-                }
-                panelMs += (test::threadMs() - t1) / 20.0;
-            }
-        }
+            test::runGuitar (*w.p, 2);
+            if (dragging) v.mouseDrag (st::testing::mouseEvent (v, h + juce::Point<float> (40.0f * std::sin ((float) i * 0.1f), 30.0f * std::cos ((float) i * 0.13f))));
+            juce::Graphics g (frame);
+            const auto t0 = test::threadMs();
+            w.ed->stepFrame (1.0 / 60.0);
+            w.ed->paintEntireComponent (g, false);
+            return test::threadMs() - t0;
+        });
         if (dragging) v.mouseUp (st::testing::mouseEvent (v, h));
-        std::sort (ms.begin(), ms.end());
-        std::sort (tickMs.begin(), tickMs.end());
-        const double median = ms[ms.size() / 2];
-        std::cout << "  " << what << ": " << juce::String (median, 2) << " ms median, " << juce::String (ms.front(), 2) << " fastest, "
-                  << juce::String (ms[ms.size() * 95 / 100], 2) << " at 95 % (of which the frame's tick " << juce::String (tickMs[tickMs.size() / 2], 2)
-                  << "); the EQ view alone " << juce::String (viewMs, 2) << " ms, its band panel " << juce::String (panelMs, 2) << " ms" << std::endl;
-        check (median < 10.0, juce::String (what) + ": a frame of the whole window at 2x takes " + juce::String (median, 2) + " ms");
     };
     measure ("EQ with the analyser running", {}, false);
     measure ("EQ, a band dragged", {}, true);

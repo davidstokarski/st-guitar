@@ -45,7 +45,10 @@ namespace
             { "Ember", "Soft overdrive",
               { { &ids::softGain, "Gain", "Gain: from almost clean to a warm, open breakup that follows how hard you play" },
                 { &ids::softTone, "Tone", "Tone: darker to the left, more open to the right" },
-                { &ids::softVolume, "Volume", "Volume: how loud the pedal sends it on (5 = about as loud as it came in); all the way up it pushes the amp" } } } } };
+                { &ids::softVolume, "Volume", "Volume: how loud the pedal sends it on (5 = about as loud as it came in); all the way up it pushes the amp" } } },
+            { "Swirl", "Phaser",
+              { { &ids::phaserSpeed, "Speed", "Speed: from one slow turn in many seconds to a fast warble" },
+                { &ids::phaserFeedback, "Edge", "Edge: off is round and soft, on sings more" } } } } };
         return all[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
     }
 
@@ -89,7 +92,7 @@ namespace
                 a.line (wave (box, 1.5f), 0.85f);
                 a.line (wave (box.reduced (0.0f, 6.0f), 3.0f), 0.34f);
                 break;
-            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::squeeze: case PedalId::soft: case PedalId::count: default: break;
+            case PedalId::drive: case PedalId::transpose: case PedalId::bend: case PedalId::squeeze: case PedalId::soft: case PedalId::phaser: case PedalId::count: default: break;
         }
     }
 
@@ -161,7 +164,7 @@ namespace
     }
 }
 
-float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend || p == PedalId::soft ? 236.0f : p == PedalId::squeeze ? 216.0f : 180.0f; }
+float PedalUnit::widthOf (PedalId p) noexcept { return p == PedalId::drive ? 280.0f : p == PedalId::bend || p == PedalId::soft ? 236.0f : p == PedalId::squeeze ? 232.0f : 180.0f; }
 
 juce::Point<float> PedalUnit::lampAt() const noexcept
 {
@@ -182,20 +185,20 @@ PedalUnit::PedalUnit (StGuitarProcessor& p, PedalId id)
     setTooltip (juce::String (pedalName (id)) + ": drag it along the board to change the order; double-click to turn it on or off; right-click to take it off");
 }
 
-HardwareControl& PedalUnit::addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip)
+HardwareControl& PedalUnit::addKnob (const juce::String& id, float x, float y, float r, const char* caption, const juce::String& tooltip, float captionY)
 {
-    const float captionY = y + r * 1.6f + 16.0f;
-    const auto text = hw::upper (caption);
-    ink.add (text, x, captionY, hw::engraved (9.5f));
-    const float capW = juce::GlyphArrangement::getStringWidth (hw::engraved (9.5f), text);
-    auto area = juce::Rectangle<float> (2.9f * r, 2.9f * r).withCentre ({ x, y + 0.1f * r });
-    area = area.getUnion ({ x - juce::jmax (r * 1.2f, capW * 0.5f + 8.0f), captionY - 12.0f, juce::jmax (r * 2.4f, capW + 16.0f), 17.0f });
-    auto& c = addControl (id, HardwareControl::Kind::knob, area, tooltip);
+    auto& c = addControl (id, HardwareControl::Kind::knob, juce::Rectangle<float> (2.9f * r, 2.9f * r).withCentre ({ x, y + 0.1f * r }), tooltip);
     c.drawValue = [x, y, r] (art::LineArt& la, float v) { hw::knob (la, x, y, r, v); };
-    c.showValueAt ({ x, captionY }, 9.5f, capW);
-    c.entryArea = { x - 32.0f, captionY - 12.0f, 64.0f, 16.0f };
     feats.push_back (art::Feature::circle ({ x, y + 4.0f }, r * 1.62f));
+    if (*caption != 0) addCaption (c, caption, x, captionY > 0.0f ? captionY : y + r * 1.6f + 17.0f);
     return c;
+}
+
+void PedalUnit::addCaption (HardwareControl& c, const char* caption, float x, float baseline)
+{
+    ink.add (hw::upper (caption), x, baseline, hw::captionFont());
+    feats.push_back (hw::roundCaption (caption, x, baseline));
+    if (c.getKind() == HardwareControl::Kind::knob) c.showValueAt ({ x, baseline }, hw::captionSize, hw::captionWidth (caption));
 }
 
 void PedalUnit::fire (float x, float floor)
@@ -259,6 +262,24 @@ void PedalUnit::fire (float x, float floor)
     feats.push_back (art::Feature::box ({ x - 60.0f, floor - 92.0f, 120.0f, 110.0f }, 40.0f));
 }
 
+juce::Point<float> PedalUnit::whirlPoint (int arm, float along) const noexcept
+{
+    return art::polar (whirlEye().x, whirlEye().y, whirlFrom + (whirlTo - whirlFrom) * std::pow (along, 2.4f), 360.0f * (float) arm / (float) whirlArms + 250.0f * along);
+}
+
+void PedalUnit::whirl()
+{
+    // arms that turn round the knob, each a little further on
+    for (int i = 0; i < whirlArms; ++i)
+    {
+        juce::Path p;
+        p.startNewSubPath (whirlPoint (i, 0.0f));
+        for (int k = 1; k <= 60; ++k) p.lineTo (whirlPoint (i, (float) k / 60.0f));
+        body.line (p, i % 2 == 0 ? 0.62f : 0.36f);
+    }
+    feats.push_back (art::Feature::circle (whirlEye(), whirlTo + 3.0f));
+}
+
 void PedalUnit::footswitch (float fx, float fy, const juce::String& tooltip)
 {
     // its nut, then the switch standing out of it (the Bend's is a small one)
@@ -317,11 +338,11 @@ void PedalUnit::build()
         a.fill (box, style::hardwareBox());
         a.line (box, 0.7f);
         art::jack (a, x, -14.0f, 7.0f);
-        engrave (x, 22.0f, t, 8.0f);
+        engrave (x, 23.0f, t, 10.5f, 0.1f);
     }
     a.line (art::roundedBox ({ cx - 9.0f, -10.0f, 18.0f, 12.0f }, 2.5f), 0.6f);
     a.line (art::circle (cx, -6.0f, 3.0f), 0.6f);
-    engrave (cx, 22.0f, "9V", 8.0f);
+    engrave (cx, 23.0f, "9V", 10.5f, 0.1f);
 
     // the lamp (its light is drawn live: it eases with the switch)
     const auto lamp = lampAt();
@@ -346,9 +367,8 @@ void PedalUnit::build()
         const auto name = hw::textOutline (nameText, 0.0f, size * 0.36f, nameFont (size), juce::Justification::horizontallyCentred);
         auto& c = addControl (*knobs[1].id, HardwareControl::Kind::knob, well.expanded (0.0f, 14.0f).withBottom (well.getBottom()), knobs[1].tooltip);
         c.drawValue = [well, name] (art::LineArt& la, float v) { treadle (la, well, v, name); };
-        c.showValueAt ({ cx, well.getBottom() - 6.0f }, 9.5f);
-        c.entryArea = juce::Rectangle<float> (64.0f, 16.0f).withCentre ({ cx, well.getBottom() - 9.0f });
-        engrave (cx, 454.0f, spec.sub, 8.5f, 0.3f);
+        c.showValueAt ({ cx, well.getBottom() - 5.0f }, hw::captionSize);
+        engrave (cx, 454.0f, spec.sub, 11.0f, 0.2f);
         feats.push_back (art::Feature::box (well.expanded (4.0f, 16.0f), 16.0f));
         feats.push_back (art::Feature::box ({ cx - 70.0f, 444.0f, 140.0f, 14.0f }, 7.0f));
     }
@@ -373,14 +393,13 @@ void PedalUnit::build()
             };
             c.setArtArea ({ cx - 58.0f, ky - 56.0f, 116.0f, figures + 6.0f - ky + 56.0f });
             c.entryArea = { cx - 36.0f, figures - 26.0f, 72.0f, 30.0f };
-            c.hideValue();
-            engrave (cx, 206.0f, knobs[0].caption, 9.5f);
-            feats.push_back (art::Feature::box ({ cx - 48.0f, 160.0f, 96.0f, 50.0f }, 14.0f));
+            ink.add (hw::upper (knobs[0].caption), cx, 208.0f, hw::captionFont());
+            feats.push_back (art::Feature::box ({ cx - 48.0f, 160.0f, 96.0f, 52.0f }, 14.0f));
         }
         else if (pedal == PedalId::squeeze)             // two that set the level, three that set how it squeezes, the dry one between
         {
-            const std::array<std::array<float, 3>, 6> at { { { -61.0f, 82.0f, 22.5f }, { 61.0f, 82.0f, 22.5f }, { 0.0f, 78.0f, 14.5f },
-                                                             { -63.0f, 165.0f, 16.0f }, { 0.0f, 165.0f, 16.0f }, { 63.0f, 165.0f, 16.0f } } };
+            const std::array<std::array<float, 3>, 6> at { { { -63.0f, 82.0f, 22.5f }, { 63.0f, 82.0f, 22.5f }, { 0.0f, 78.0f, 14.5f },
+                                                             { -64.0f, 165.0f, 16.0f }, { 0.0f, 165.0f, 16.0f }, { 64.0f, 165.0f, 16.0f } } };
             for (size_t i = 0; i < at.size(); ++i)
                 addKnob (*knobs[i].id, cx + at[i][0], at[i][1], at[i][2], knobs[i].caption, knobs[i].tooltip);
             for (int i = 0; i < (int) reductionSteps.size(); ++i)
@@ -390,19 +409,30 @@ void PedalUnit::build()
                 a.line (art::circle (l.x, l.y, 1.7f), 0.3f);
             }
             const auto first = reductionLight (0), last = reductionLight ((int) reductionSteps.size() - 1);
-            engrave (first.x - 15.0f, first.y + 2.6f, "1", 7.0f);
-            engrave (last.x + 16.0f, last.y + 2.6f, "20", 7.0f);
+            engrave (first.x - 15.0f, first.y + 3.8f, "1", 10.5f, 0.0f);
+            engrave (last.x + 17.0f, last.y + 3.8f, "20", 10.5f, 0.0f);
             feats.push_back (art::Feature::box ({ first.x - 24.0f, first.y - 9.0f, last.x - first.x + 48.0f, 18.0f }, 9.0f));
         }
         else if (pedal == PedalId::soft)                // three in a row, a fire under them, the lamp in its heart
         {
-            for (int i = 0; i < 3; ++i) addKnob (*knobs[(size_t) i].id, cx + 72.0f * (float) (i - 1), 82.0f, 21.5f, knobs[(size_t) i].caption, knobs[(size_t) i].tooltip);
+            for (int i = 0; i < 3; ++i) addKnob (*knobs[(size_t) i].id, cx + 70.0f * (float) (i - 1), 82.0f, 21.5f, knobs[(size_t) i].caption, knobs[(size_t) i].tooltip);
             fire (cx, 262.0f);
+        }
+        else if (pedal == PedalId::phaser)              // one large knob in a whirl, its switch and the lamp under it
+        {
+            const auto eye = whirlEye();
+            whirl();
+            addKnob (*knobs[0].id, eye.x, eye.y, 29.0f, knobs[0].caption, knobs[0].tooltip, 200.0f);
+            const juce::Point<float> toggle (cx + 48.0f, lamp.y - 3.0f);
+            auto& t = addControl (*knobs[1].id, HardwareControl::Kind::toggle, { toggle.x - 20.0f, toggle.y - 18.0f, 40.0f, 50.0f }, knobs[1].tooltip);
+            addCaption (t, knobs[1].caption, toggle.x, toggle.y + 28.0f);
+            t.drawValue = [toggle] (art::LineArt& la, float v) { art::miniToggle (la, toggle.x, toggle.y, v >= 0.5f); };
+            feats.push_back (art::Feature::circle (toggle, 20.0f));
         }
         else                                            // two knobs, what the pedal does under them
         {
-            addKnob (*knobs[0].id, cx - 44.0f, 98.0f, 24.5f, knobs[0].caption, knobs[0].tooltip);
-            addKnob (*knobs[1].id, cx + 44.0f, 98.0f, 24.5f, knobs[1].caption, knobs[1].tooltip);
+            addKnob (*knobs[0].id, cx - 39.0f, 98.0f, 24.5f, knobs[0].caption, knobs[0].tooltip);
+            addKnob (*knobs[1].id, cx + 39.0f, 98.0f, 24.5f, knobs[1].caption, knobs[1].tooltip);
             const juce::Rectangle<float> picture (cx - 34.0f, 184.0f, 68.0f, 26.0f);
             motif (a, pedal, picture);
             feats.push_back (art::Feature::box (picture.expanded (14.0f, 10.0f), 14.0f));
@@ -413,7 +443,7 @@ void PedalUnit::build()
         const auto name = hw::textOutline (nameText, cx, ny, nameFont (nameSize), juce::Justification::horizontallyCentred);
         a.halo (name, 0.35f, 3.0f, 2.5f);
         a.line (name, 1.0f);
-        engrave (cx, ny + 24.0f, spec.sub, 8.5f, 0.3f);
+        engrave (cx, ny + 24.0f, spec.sub, 11.0f, 0.2f);
         feats.push_back (art::Feature::box ({ 22.0f, ny - 40.0f, w - 44.0f, 72.0f }, 24.0f));
         footswitch (footswitchAt().x, footswitchAt().y, switchTip);
     }
@@ -434,6 +464,14 @@ juce::Point<float> PedalUnit::reductionLight (int i) const noexcept
 void PedalUnit::tick (double dt)
 {
     Hardware::tick (dt);
+    if (pedal == PedalId::phaser)
+    {
+        // (they rest while there is nothing to hear)
+        const float now = proc.getEngine().phaser.getSweep();
+        if (glow() < 0.01f || std::abs (now - sweep) < 0.002f) return;
+        sweep = now;
+        repaint (juce::Rectangle<float> (2.0f, 2.0f).withCentre (whirlEye()).expanded (whirlTo + 12.0f).transformedBy (toLocal()).getSmallestIntegerContainer());
+    }
     if (pedal != PedalId::squeeze) return;
     const float target = switchedOn() ? proc.getEngine().squeeze.getGainReductionDb() : 0.0f;
     reduction.setTarget (target);
@@ -456,6 +494,8 @@ void PedalUnit::paintLive (juce::Graphics& g)
         }
     }
     const float u = std::sqrt (std::abs (toLocal().getDeterminant()));
+    if (pedal == PedalId::phaser)
+        for (int i = 0; i < whirlArms; ++i) paintLampLight (g, whirlPoint (i, 0.1f + 0.85f * sweep).transformedBy (toLocal()), 2.2f * u, colour, onAmount.current * juce::jmin (1.0f, 2.0f * glow()), glow());
     paintLampLight (g, lampAt().transformedBy (toLocal()), 5.5f * u, colour, onAmount.current, glow());
 }
 

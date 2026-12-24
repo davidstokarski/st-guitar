@@ -1,4 +1,5 @@
 #include "LevelRaster.h"
+#include "../art/Pixels.h"
 
 namespace stg
 {
@@ -7,17 +8,6 @@ namespace
 {
     float clamp01 (float v) noexcept { return juce::jmin (1.0f, juce::jmax (0.0f, v)); }
     float smooth01 (float v) noexcept { v = clamp01 (v); return v * v * (3.0f - 2.0f * v); }
-
-    /** Where a component's top left falls between two device pixels, at `scale` device pixels to a px of its own. */
-    juce::Point<float> pixelPhase (const juce::Component& c, float scale)
-    {
-        auto* window = c.getTopLevelComponent();
-        const float own = juce::Component::getApproximateScaleFactorForComponent (&c);
-        if (window == nullptr || own <= 0.0f) return {};
-        const auto p = window->getLocalPoint (&c, juce::Point<float>()) * (scale / own);
-        auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 16.0f) / 16.0f; return f >= 1.0f ? 0.0f : f; };
-        return { part (p.x), part (p.y) };
-    }
 
     /** An opaque colour laid over a premultiplied pixel with opacity `a` (0..256); two channels at a time. */
     inline void blend (juce::uint32& p, juce::uint32 colour, juce::uint32 a) noexcept
@@ -28,54 +18,8 @@ namespace
           | (((((colour >> 8) & odd) * a + ((p >> 8) & odd) * keep + half)) & ~odd);
     }
 
-    /** Draws a line given as one y per pixel column (premultiplied ARGB, all in image px). `across` = its opacity per
-        column, `down` = per row. Level stretches take the distance across the line from its slope; where it is steep,
-        the true distance to the pieces around the pixel, so edges of any slope come out smooth. */
-    void strokeColumns (juce::Image::BitmapData& bd, const std::vector<float>& y, float width, juce::Colour colour, float alpha,
-                        const std::vector<float>& across, const std::vector<float>& down)
-    {
-        const int w = bd.width, h = bd.height;
-        const float half = 0.5f * width, full = juce::jmin (1.0f, width);
-        const juce::uint32 ink = colour.getARGB() | 0xff000000u;
-        const int rowStep = bd.lineStride / 4;
-        auto at = [&] (int x) { return y[(size_t) juce::jlimit (0, w - 1, x)]; };
-
-        for (int x = 0; x < w; ++x)
-        {
-            const float strength = 256.0f * alpha * across[(size_t) x];
-            if (strength < 0.77f) continue;
-            const float v[5] = { at (x - 2), at (x - 1), at (x), at (x + 1), at (x + 2) };
-            const float lo = juce::jmin (v[1], v[2], v[3]), hi = juce::jmax (v[1], v[2], v[3]);
-            const bool steep = hi - lo > 1.5f;
-
-            const float slope = 0.5f * (v[3] - v[1]), perRow = 1.0f / std::sqrt (1.0f + slope * slope);
-            const float reach = steep ? half + 0.5f : (half + 0.5f) / perRow;
-            const float first = (steep ? lo : v[2]) - reach, last = (steep ? hi : v[2]) + reach;
-            const int y0 = juce::jmax (0, (int) std::floor (first - 0.5f)), y1 = juce::jmin (h - 1, (int) std::ceil (last - 0.5f));
-            if (y1 < y0) continue;
-            auto* px = reinterpret_cast<juce::uint32*> (bd.getPixelPointer (x, y0));
-            for (int row = y0; row <= y1; ++row, px += rowStep)
-            {
-                const float shown = down[(size_t) row];
-                if (shown <= 0.0f) continue;
-                const float yy = (float) row + 0.5f;
-                float off = std::abs (yy - v[2]) * perRow;
-                if (steep)
-                {
-                    float nearest = 1.0e6f;
-                    for (int i = 0; i < 4; ++i)   // squared distance to the piece from column x + i - 2 to the next
-                    {
-                        const float dy = v[i + 1] - v[i], ox = (float) (2 - i), oy = yy - v[i];
-                        const float along = clamp01 ((ox + oy * dy) / (1.0f + dy * dy));
-                        nearest = juce::jmin (nearest, juce::square (ox - along) + juce::square (oy - along * dy));
-                    }
-                    off = std::sqrt (nearest);
-                }
-                const float cover = juce::jmin (full, half + 0.5f - off) * shown;
-                if (cover > 0.0f) blend (*px, ink, (juce::uint32) (strength * cover + 0.5f));
-            }
-        }
-    }
+    /** A premultiplied pixel at `share` (0..1) of its strength. */
+    inline juce::uint32 part (juce::uint32 p, float share) noexcept { return art::part (p, (juce::uint32) (256.0f * share + 0.5f)); }
 
     /** Running mean over 2 r + 1 columns. */
     void boxColumns (std::vector<float>& v, int r, std::vector<float>& scratch)
@@ -108,6 +52,113 @@ namespace
 }
 
 //==============================================================================
+juce::Point<float> raster::pixelPhase (const juce::Component& c, float scale)
+{
+    auto* window = c.getTopLevelComponent();
+    const float own = juce::Component::getApproximateScaleFactorForComponent (&c);
+    if (window == nullptr || own <= 0.0f) return {};
+    const auto p = window->getLocalPoint (&c, juce::Point<float>()) * (scale / own);
+    auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 16.0f) / 16.0f; return f >= 1.0f ? 0.0f : f; };
+    return { part (p.x), part (p.y) };
+}
+
+void raster::strokeColumns (juce::Image::BitmapData& bd, const std::vector<float>& y, float width, juce::Colour colour, float alpha,
+                            const std::vector<float>& across, const std::vector<float>& down, int before)
+{
+    const int w = bd.width, h = bd.height, lastY = (int) y.size() - 1;
+    const float half = 0.5f * width, full = juce::jmin (1.0f, width);
+    const juce::uint32 ink = colour.getARGB() | 0xff000000u;
+    const int rowStep = bd.lineStride / 4;
+    auto at = [&] (int x) { return y[(size_t) juce::jlimit (0, lastY, x + before)]; };
+
+    for (int x = 0; x < w; ++x)
+    {
+        const float strength = 256.0f * alpha * across[(size_t) x];
+        if (strength < 0.77f) continue;
+        const float v[5] = { at (x - 2), at (x - 1), at (x), at (x + 1), at (x + 2) };
+        const float lo = juce::jmin (v[1], v[2], v[3]), hi = juce::jmax (v[1], v[2], v[3]);
+        const bool steep = hi - lo > 1.5f;
+
+        const float slope = 0.5f * (v[3] - v[1]), perRow = 1.0f / std::sqrt (1.0f + slope * slope);
+        const float reach = steep ? half + 0.5f : (half + 0.5f) / perRow;
+        const float first = (steep ? lo : v[2]) - reach, last = (steep ? hi : v[2]) + reach;
+        const int y0 = juce::jmax (0, (int) std::floor (first - 0.5f)), y1 = juce::jmin (h - 1, (int) std::ceil (last - 0.5f));
+        if (y1 < y0) continue;
+        float inverse[4] {};
+        if (steep) for (int i = 0; i < 4; ++i) inverse[i] = 1.0f / (1.0f + juce::square (v[i + 1] - v[i]));
+        auto* px = reinterpret_cast<juce::uint32*> (bd.getPixelPointer (x, y0));
+        for (int row = y0; row <= y1; ++row, px += rowStep)
+        {
+            const float shown = down[(size_t) row];
+            if (shown <= 0.0f) continue;
+            const float yy = (float) row + 0.5f;
+            float off = std::abs (yy - v[2]) * perRow;
+            if (steep)
+            {
+                float nearest = 1.0e6f;
+                for (int i = 0; i < 4; ++i)   // squared distance to the piece from column x + i - 2 to the next
+                {
+                    const float dy = v[i + 1] - v[i], ox = (float) (2 - i), oy = yy - v[i];
+                    const float along = clamp01 ((ox + oy * dy) * inverse[i]);
+                    nearest = juce::jmin (nearest, juce::square (ox - along) + juce::square (oy - along * dy));
+                }
+                off = std::sqrt (nearest);
+            }
+            const float cover = juce::jmin (full, half + 0.5f - off) * shown;
+            if (cover > 0.0f) blend (*px, ink, (juce::uint32) (strength * cover + 0.5f));
+        }
+    }
+}
+
+void raster::fillColumns (juce::Image::BitmapData& bd, const std::vector<float>& y, float base, juce::Colour colour, float alpha,
+                          const std::vector<float>& across, const std::vector<float>& down)
+{
+    const int w = bd.width, h = bd.height;
+    // of each column: its colour, and the rows it fills whole, in between the soft edges
+    std::vector<juce::uint32> ink ((size_t) w);
+    std::vector<float> from ((size_t) w), to ((size_t) w);
+    struct Edges { float top, foot, softTop, softFoot; };
+    auto edges = [&] (int x)
+    {
+        const float edge = y[(size_t) x], slope = 0.5f * (y[(size_t) juce::jmin (w - 1, x + 1)] - y[(size_t) juce::jmax (0, x - 1)]);
+        const float soft = 1.0f / juce::jmax (1.0f, std::abs (slope));
+        return edge <= base ? Edges { edge, base, soft, 1.0f } : Edges { base, edge, 1.0f, soft };
+    };
+    for (int x = 0; x < w; ++x)
+    {
+        const auto e = edges (x);
+        blend (ink[(size_t) x], colour.getARGB() | 0xff000000u, (juce::uint32) (256.0f * alpha * across[(size_t) x] + 0.5f));
+        from[(size_t) x] = e.top + 0.5f / e.softTop;
+        to[(size_t) x] = e.foot - 0.5f / e.softFoot;
+    }
+    for (int row = 0; row < h; ++row)
+    {
+        auto* px = reinterpret_cast<juce::uint32*> (bd.getLinePointer (row));
+        const float yy = (float) row + 0.5f, shown = down[(size_t) row];
+        if (shown <= 0.0f) std::fill (px, px + w, 0u);
+        else if (shown >= 1.0f) for (int x = 0; x < w; ++x) px[x] = yy >= from[(size_t) x] && yy <= to[(size_t) x] ? ink[(size_t) x] : 0u;
+        else for (int x = 0; x < w; ++x) px[x] = yy >= from[(size_t) x] && yy <= to[(size_t) x] ? part (ink[(size_t) x], shown) : 0u;
+    }
+    for (int x = 0; x < w; ++x)
+    {
+        if (ink[(size_t) x] == 0u) continue;
+        const auto e = edges (x);
+        auto soften = [&] (float first, float last)
+        {
+            for (int row = juce::jmax (0, (int) std::floor (first - 0.5f)); row <= juce::jmin (h - 1, (int) std::ceil (last - 0.5f)); ++row)
+            {
+                const float yy = (float) row + 0.5f;
+                if (yy >= from[(size_t) x] && yy <= to[(size_t) x]) continue;
+                const float cover = clamp01 ((yy - e.top) * e.softTop + 0.5f) + clamp01 ((e.foot - yy) * e.softFoot + 0.5f) - 1.0f;
+                *reinterpret_cast<juce::uint32*> (bd.getPixelPointer (x, row)) = part (ink[(size_t) x], juce::jmax (0.0f, cover) * down[(size_t) row]);
+            }
+        };
+        soften (e.top - 0.5f / e.softTop, juce::jmin (from[(size_t) x], e.foot + 0.5f / e.softFoot));
+        soften (juce::jmax (to[(size_t) x], e.top - 0.5f / e.softTop), e.foot + 0.5f / e.softFoot);
+    }
+}
+
+//==============================================================================
 bool LevelRaster::Layout::operator== (const Layout& o) const noexcept
 {
     auto same = [] (float a, float b) { return juce::exactlyEqual (a, b); };
@@ -131,7 +182,7 @@ void LevelRaster::set (const st::HistoryReader& r, double pos, double fpp, const
 void LevelRaster::prepare (juce::Graphics& g, const juce::Component& owner)
 {
     const float wanted = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    const auto where = pixelPhase (owner, wanted);
+    const auto where = raster::pixelPhase (owner, wanted);
     if (image.isNull() || std::abs (wanted - scale) > 0.001f || where != phase)
     {
         scale = wanted;
@@ -458,12 +509,12 @@ void LevelRaster::render()
         const float start = (float) std::fmod (travelled / wave, juce::MathConstants<double>::twoPi) + 1.4f * order, step = (float) (1.0 / wave);
         for (int x = 0; x < w; ++x)
             line[(size_t) x] = base + (std::sin (start + step * (float) (x - w)) * 2.2f - 13.0f * lift[(size_t) x]) * shallow * calm * fine;
-        strokeColumns (bd, line, fine, water, (0.28f - 0.023f * order) * thin, gridEdge, below);
+        raster::strokeColumns (bd, line, fine, water, (0.28f - 0.023f * order) * thin, gridEdge, below);
     }
     if (! any) return;
 
     // what you hear, down to the surface
-    strokeColumns (bd, out, 1.5f * fine, t.curve, 0.95f, edge, above);
+    raster::strokeColumns (bd, out, 1.5f * fine, t.curve, 0.95f, edge, above);
     static constexpr float airAlpha[] = { 0.3f, 0.22f, 0.16f, 0.1f };
     auto& soft = softOut;   // done with as a softness: now the line without its finest detail
     soft = out;
@@ -472,7 +523,7 @@ void LevelRaster::render()
     {
         const float order = 4.0f * (float) k / (float) layout.outputThreads, lean = 0.1f * order;
         for (size_t x = 0; x < soft.size(); ++x) line[x] = soft[x] + (floorY - soft[x]) * lean;
-        strokeColumns (bd, line, fine, t.curve, airAlpha[juce::jlimit (0, 3, juce::roundToInt (order) - 1)], edge, above);
+        raster::strokeColumns (bd, line, fine, t.curve, airAlpha[juce::jlimit (0, 3, juce::roundToInt (order) - 1)], edge, above);
     }
 
     // what is taken away
@@ -480,9 +531,9 @@ void LevelRaster::render()
     {
         const float order = 4.0f * (float) k / (float) layout.noiseThreads, part = order * 0.2f;
         for (size_t x = 0; x < top.size(); ++x) line[x] = top[x] + (low[x] - top[x]) * part;
-        strokeColumns (bd, line, fine, purple, 0.46f - 0.055f * order, threadOn, below);
+        raster::strokeColumns (bd, line, fine, purple, 0.46f - 0.055f * order, threadOn, below);
     }
-    strokeColumns (bd, top, 1.5f * fine, purple, 1.0f, lineOn, below);
+    raster::strokeColumns (bd, top, 1.5f * fine, purple, 1.0f, lineOn, below);
 }
 
 } // namespace stg

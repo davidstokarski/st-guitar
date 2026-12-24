@@ -1,4 +1,5 @@
 #include "Bar.h"
+#include "SpokenPart.h"
 #include "../art/Layers.h"
 
 namespace stg
@@ -26,6 +27,32 @@ namespace
         g.setColour (unit);
         art::drawText (g, un, x + juce::GlyphArrangement::getStringWidth (vf, v + " "), baseline, uf);
     }
+
+    /** The small arrow of what has more to it: points down, or up while that is open (1). */
+    void drawArrow (juce::Graphics& g, juce::Point<float> c, float open)
+    {
+        const float d = 2.0f * u * (1.0f - 2.0f * open);
+        juce::Path arrow;
+        arrow.startNewSubPath (c.x - 4.0f * u, c.y - d);
+        arrow.lineTo (c.x, c.y + d);
+        arrow.lineTo (c.x + 4.0f * u, c.y - d);
+        g.strokePath (arrow, juce::PathStrokeType (1.6f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    /** Sets a choice from a menu, one undo step with its own name. */
+    void choose (StGuitarProcessor& p, const juce::String& id, int index, const juce::String& undoName)
+    {
+        auto& param = p.param (id);
+        p.beginUndoStep (undoName);
+        param.beginChangeGesture();
+        param.setValueNotifyingHost (param.convertTo0to1 ((float) index));
+        param.endChangeGesture();
+    }
+    int chosen (StGuitarProcessor& p, const juce::String& id)
+    {
+        auto& param = p.param (id);
+        return juce::roundToInt (param.convertFrom0to1 (param.getValue()));
+    }
 }
 
 //==============================================================================
@@ -50,6 +77,31 @@ void FillSlider::tick (double dt)
     lit.setTarget (isLit() ? 1.0f : 0.0f);
     const bool turns = expanded.tick (dt, 18.0f);
     if (lit.tick (dt, 14.0f) || turns) repaint();
+    sinceExpanded += dt;
+    if (waiting <= 0.0 || (waiting -= dt) > 0.0) return;
+    sinceExpanded = 0.0;
+    onExpand();
+}
+
+void FillSlider::setNote (const juce::String& n)
+{
+    if (note == n) return;
+    note = n;
+    repaint();
+}
+
+FillSlider::Opens FillSlider::opens() const
+{
+    if (onExpand == nullptr) return Opens::nothing;
+    if (! barExpands) return Opens::menu;
+    return expanded.target > 0.5f ? Opens::openPanel : Opens::closedPanel;
+}
+
+bool FillSlider::onLabel (juce::Point<float> p) const { return onExpand != nullptr && p.y < barArea().getY() - 1.0f; }
+
+void FillSlider::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (onLabel (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
 }
 
 void FillSlider::place (float x, float labelBaseline, float w)
@@ -76,14 +128,13 @@ void FillSlider::paint (juce::Graphics& g)
     art::drawText (g, label, o.x + 1.0f * u, o.y, art::font (13.5f * u));
     if (onExpand != nullptr)
     {
-        // points down; up while what it opens is open
-        const float x = o.x + 11.0f * u + juce::GlyphArrangement::getStringWidth (art::font (13.5f * u), label), y = o.y - 4.6f * u, d = 2.0f * u * (1.0f - 2.0f * expanded.current);
-        juce::Path arrow;
-        arrow.startNewSubPath (x - 4.0f * u, y - d);
-        arrow.lineTo (x, y + d);
-        arrow.lineTo (x + 4.0f * u, y - d);
         g.setColour (isMouseOverOrDragging() || expanded.current > 0.5f ? style::text() : style::textFaint());
-        g.strokePath (arrow, juce::PathStrokeType (1.6f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        drawArrow (g, { o.x + 11.0f * u + juce::GlyphArrangement::getStringWidth (art::font (13.5f * u), label), o.y - 4.6f * u }, expanded.current);
+    }
+    if (note.isNotEmpty())
+    {
+        g.setColour (style::textFaint());
+        art::drawText (g, note, o.x + width - 1.0f * u, o.y, art::font (12.5f * u), juce::Justification::right);
     }
 
     const auto bar = barArea();
@@ -108,10 +159,10 @@ void FillSlider::paint (juce::Graphics& g)
     }
     if (bipolar && b - a > 1.0f * u)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.setColour (style::white().withAlpha (0.35f));
         g.drawLine (m, bar.getBottom() - 8.0f * u, m, bar.getBottom() - 3.0f * u, 1.4f * u);
     }
-    g.setColour (juce::Colours::white.withAlpha (isMouseOverOrDragging() ? 0.16f : 0.1f));
+    g.setColour (style::white().withAlpha (isMouseOverOrDragging() ? 0.16f : 0.1f));
     g.drawRoundedRectangle (bar.reduced (0.5f * u), barRadius - 0.5f * u, 1.0f * u);
 
     drawValue (g, param.getText (normValue, 32), bar.getX() + 13.0f * u, bar.getY() + 23.5f * u, 15.0f * u,
@@ -120,18 +171,19 @@ void FillSlider::paint (juce::Graphics& g)
 
 void FillSlider::mouseDown (const juce::MouseEvent& e)
 {
+    waiting = 0.0;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
     dragging = true;
     position = normValue;
     last = e.position;
-    beginEdit();
     repaint();
 }
 
 void FillSlider::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragging) return;
+    beginEdit();                                                // not before it moves: a click is no edit
     const auto d = e.position - last;
     last = e.position;
     const float move = d.x / juce::jmax (40.0f, width) - d.y / 200.0f;
@@ -144,22 +196,23 @@ void FillSlider::mouseUp (const juce::MouseEvent& e)
     if (! dragging) return;
     dragging = false;
     endEdit();
-    if (onExpand != nullptr && ! e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1) onExpand();
     repaint();
+    if (onExpand == nullptr || e.mouseWasDraggedSinceMouseDown() || e.getNumberOfClicks() != 1) return;
+    if (onLabel (e.position)) onExpand();
+    else if (barExpands) waiting = clickWait;
 }
 
 void FillSlider::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown()) return;
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown() || onLabel (e.position)) return;
+    if (sinceExpanded < 0.6) onExpand();                        // a slow one: its first click was taken for a click, and is taken back
+    sinceExpanded = 100.0;
     openValueEntry (barArea().toNearestInt());
 }
 
 void FillSlider::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float dy = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
-    if (juce::exactlyEqual (dy, 0.0f)) return;
-    const float step = (e.mods.isShiftDown() ? 0.002f : 0.02f) * (w.isReversed ? -1.0f : 1.0f);
-    setNormalisedAsGesture (normValue + step * (dy > 0.0f ? 1.0f : -1.0f) * juce::jmin (4.0f, 1.0f + std::abs (dy) * 4.0f));
+    wheelTurns (e, w);
 }
 
 //==============================================================================
@@ -192,7 +245,7 @@ void MiniSwitch::paint (juce::Graphics& g)
     const auto red = style::red();
     g.setColour (style::well().withAlpha (0.6f).interpolatedWith (red.withAlpha (0.3f), k));
     g.fillRoundedRectangle (p, r);
-    g.setColour (juce::Colours::white.withAlpha (isMouseOver() ? 0.24f : 0.16f).interpolatedWith (style::hot (red, 0.1f).withAlpha (0.85f), k));
+    g.setColour (style::white().withAlpha (isMouseOver() ? 0.24f : 0.16f).interpolatedWith (style::hot (red, 0.1f).withAlpha (0.85f), k));
     g.drawRoundedRectangle (p.reduced (0.3f), r - 0.3f, 1.2f * s);
     const float cx = p.getX() + (10.0f + 17.0f * k) * s;
     g.setColour (style::switchOffKnob().interpolatedWith (style::white(), k));
@@ -207,12 +260,94 @@ void MiniSwitch::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+BarMark::BarMark (const juce::String& t, const juce::String& tooltip, std::function<bool()> on, std::function<void()> off)
+    : text (t), isOn (std::move (on)), end (std::move (off))
+{
+    setTitle (text);
+    setTooltip (tooltip);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setVisible (false);
+}
+
+void BarMark::place (float right, float baseline)
+{
+    const float w = juce::GlyphArrangement::getStringWidth (art::font (12.0f * u, st::fonts::Weight::semibold), text) + 21.0f;
+    setBounds (juce::Rectangle<float> (right - w, baseline - 11.0f, w, 15.0f).getSmallestIntegerContainer());
+}
+
+void BarMark::tick (double dt)
+{
+    presence.setTarget (isOn() ? 1.0f : 0.0f);
+    if (! presence.tick (dt, 18.0f) && isVisible() == (presence.current > 0.0f)) return;
+    setVisible (presence.current > 0.0f);
+    setAlpha (presence.current);
+}
+
+void BarMark::paint (juce::Graphics& g)
+{
+    const auto pill = getLocalBounds().toFloat().reduced (1.0f);
+    const auto red = style::red();
+    g.setColour (red.withAlpha (isMouseOver() ? 0.42f : 0.28f));
+    g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+    g.setColour (style::hot (red, 0.1f).withAlpha (0.85f));
+    g.drawRoundedRectangle (pill.reduced (0.4f), pill.getHeight() * 0.5f - 0.4f, 0.8f);
+    g.setColour (style::text());
+    art::drawText (g, text, pill.getX() + 6.0f, pill.getCentreY() + 3.0f, art::font (12.0f * u, st::fonts::Weight::semibold));
+    const auto x = juce::Rectangle<float> (4.4f, 4.4f).withCentre ({ pill.getRight() - 7.6f, pill.getCentreY() });
+    juce::Path cross;
+    cross.startNewSubPath (x.getTopLeft());
+    cross.lineTo (x.getBottomRight());
+    cross.startNewSubPath (x.getTopRight());
+    cross.lineTo (x.getBottomLeft());
+    g.strokePath (cross, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void BarMark::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) end();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> BarMark::createAccessibilityHandler() { return SpokenPart::button (*this, [this] { end(); }); }
+
+//==============================================================================
+BarMeter::BarMeter (const juce::String& tooltip, bool withTarget) : about (tooltip), target (withTarget)
+{
+    setTitle (target ? "Input Meter" : "Output Meter");
+    setInterceptsMouseClicks (true, false);
+    if (target) setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
 void BarMeter::place (float x, float t, float h)
 {
     x0 = x;
     top = t;
     height = h;
-    setBounds ((int) std::floor (x) - 1, (int) std::floor (t) - 2, 15, (int) std::ceil (h) + 4);
+    // room for the clip light above and for the zone's mark on the left
+    setBounds ((int) std::floor (x) - 6, (int) std::floor (t) - 12, 24, (int) std::ceil (h) + 14);
+}
+
+juce::Rectangle<float> BarMeter::barArea (int channel) const
+{
+    return { x0 + (float) channel * 11.0f * u - (float) getX(), top - (float) getY(), 7.0f * u, height };
+}
+
+juce::Rectangle<float> BarMeter::clipLight() const
+{
+    const auto bars = barArea (0).getUnion (barArea (1));
+    return { bars.getX(), bars.getY() - 6.6f, bars.getWidth(), 3.6f };
+}
+
+void BarMeter::clear()
+{
+    highest = -100.0f;
+    heldBack = false;
+    repaint();
+}
+
+void BarMeter::showHeldBack (float db)
+{
+    highest = juce::jmax (highest, db);
+    if (! std::exchange (heldBack, true)) repaint();
 }
 
 void BarMeter::update (float leftDb, float rightDb, double dt)
@@ -228,38 +363,95 @@ void BarMeter::update (float leftDb, float rightDb, double dt)
         else if ((c.age += (float) dt) > 1.2f) c.held = juce::jmax (c.db, c.held - 24.0f * (float) dt);
         moved = moved || std::abs (c.db - before) > 0.05f || std::abs (c.held - heldBefore) > 0.05f;
     }
+    const float held = juce::jmax (channels[0].held, channels[1].held);
+    inZone.setTarget (target && held >= targetLowDb && held <= targetHighDb ? 1.0f : 0.0f);
+    moved = inZone.tick (dt, 14.0f) || moved;
+    highest = juce::jmax (highest, leftDb, rightDb);
     if (moved) repaint();
+}
+
+juce::String BarMeter::getTooltip()
+{
+    juce::String t (about);
+    if (highest > -99.0f)
+        t << (hasClipped() ? " Too loud: the highest peak was " : " Highest peak: ") << juce::String (highest, 1).replaceCharacter ('-', (juce::juce_wchar) 0x2212) << " dBFS.";
+    if (heldBack) t << " The app turns such peaks down so that they don't distort: turn Output down.";
+    if (hasClipped()) t << " Click the light to put it out.";
+    if (target) t << " Peaks belong in the marked zone, " << juce::String::charToString (0x2212) << "12 to " << juce::String::charToString (0x2212) << "6 dBFS. Click for the input's channel and Set Input Level.";
+    return t;
+}
+
+void BarMeter::mouseDown (const juce::MouseEvent& e)
+{
+    // the light, with a little more round it than there is to see
+    if (hasClipped() && ! e.mods.isPopupMenu() && (onMenu == nullptr || e.position.y < barArea (0).getY() - 1.0f)) clear();
+    else if (onMenu != nullptr) onMenu();
+}
+
+/** A press puts the light out, and opens the input's menu: as a click does, without the choice of where. */
+std::unique_ptr<juce::AccessibilityHandler> BarMeter::createAccessibilityHandler()
+{
+    return SpokenPart::button (*this, [this]
+    {
+        if (hasClipped()) clear();
+        if (onMenu != nullptr) onMenu();
+    });
 }
 
 void BarMeter::paint (juce::Graphics& g)
 {
-    const float w = 7.0f * u, gap = 11.0f * u, r = 3.5f * u;
+    const float r = 3.5f * u;
+    const auto zoneInk = style::lines().withAlpha (0.55f).interpolatedWith (style::inTarget(), inZone.current);
     for (int i = 0; i < 2; ++i)
     {
         const auto& c = channels[(size_t) i];
-        const juce::Rectangle<float> bar (x0 + (float) i * gap - (float) getX(), top - (float) getY(), w, height);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        const auto bar = barArea (i);
+        const auto at = [&bar] (float db) { return bar.getBottom() - bar.getHeight() * onMeter (db); };
+        g.setColour (style::shadow().withAlpha (0.5f));
         g.fillRoundedRectangle (bar, r);
-        const float n = juce::jlimit (0.0f, 1.0f, (c.db + 60.0f) / 60.0f);
-        if (n > 0.005f)
+        if (target)
         {
-            const auto fill = bar.withTop (bar.getBottom() - bar.getHeight() * n);
+            g.setColour (zoneInk.withMultipliedAlpha (0.4f));
+            g.fillRect (bar.withTop (at (targetHighDb)).withBottom (at (targetLowDb)));
+        }
+        if (onMeter (c.db) > 0.005f)
+        {
+            const auto fill = bar.withTop (at (c.db));
             g.setGradientFill (juce::ColourGradient (style::meterTop(), 0.0f, fill.getY(), style::meterBottom(), 0.0f, bar.getBottom(), false));
             g.fillRoundedRectangle (fill, juce::jmin (r, fill.getHeight() * 0.5f));
         }
-        const float held = juce::jlimit (0.0f, 1.0f, (c.held + 60.0f) / 60.0f);
-        if (held > 0.01f)
+        if (onMeter (c.held) > 0.01f)
         {
-            const float y = juce::jlimit (bar.getY() + 0.7f, bar.getBottom() - 0.7f, bar.getBottom() - bar.getHeight() * held);
-            g.setColour (c.held > -0.1f ? st::Theme::get().danger : style::white());
+            const float y = juce::jlimit (bar.getY() + 0.7f, bar.getBottom() - 0.7f, at (c.held));
+            g.setColour (c.held >= 0.0f ? style::clipped() : style::white());
             g.drawLine (bar.getX(), y, bar.getRight(), y, 2.0f * u);
         }
     }
+    if (target)
+    {
+        const auto bar = barArea (0);
+        g.setColour (zoneInk);
+        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (bar.getX() - 3.4f, bar.getBottom() - height * onMeter (targetHighDb),
+                                                                            bar.getX() - 2.0f, bar.getBottom() - height * onMeter (targetLowDb)), 0.7f);
+    }
+
+    const auto light = clipLight();
+    if (hasClipped())
+    {
+        const auto glow = light.getCentre();
+        juce::ColourGradient c (style::clipped().withAlpha (0.55f), glow.x, glow.y, style::clipped().withAlpha (0.0f), glow.x + 11.0f, glow.y, true);
+        g.setGradientFill (c);
+        g.fillRect (light.expanded (5.0f, 4.5f));
+        g.setColour (style::clipped());
+    }
+    else g.setColour (style::shadow().withAlpha (0.5f));
+    g.fillRoundedRectangle (light, 1.8f);
 }
 
 //==============================================================================
 Notch::Notch (ViewState& v) : view (v)
 {
+    setTitle ("View");
     for (int i = 0; i < kNumViews; ++i)
     {
         lit[(size_t) i].snap ((int) view.view() == i ? 1.0f : 0.0f);
@@ -376,7 +568,7 @@ void Notch::render (float scale)
         auto shade = image();
         {
             juce::Graphics g (shade);
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.setColour (style::shadow().withAlpha (0.55f));
             g.fillPath (outline, juce::AffineTransform::translation (0.0f, 5.0f * u * scale));
         }
         art::blur (shade, 8.0f * u * scale);
@@ -384,7 +576,7 @@ void Notch::render (float scale)
         g.drawImageAt (shade, 0, 0);
         g.setGradientFill (juce::ColourGradient (style::notchTop(), 0.0f, 0.0f, style::notchBottom(), 0.0f, (bottom - originY) * scale, false));
         g.fillPath (outline);
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.setColour (style::white().withAlpha (0.08f));
         g.strokePath (edge (originY), juce::PathStrokeType (1.0f * u * scale), toImage);
     }
 
@@ -497,6 +689,13 @@ void Notch::updateTooltip()
                                                 : name + " is off, the sound passes by: double-click to turn it on");
 }
 
+/** The views by name: up and down go through them. */
+std::unique_ptr<juce::AccessibilityHandler> Notch::createAccessibilityHandler()
+{
+    return SpokenPart::list (*this, { [] { return kNumViews; }, [this] { return (int) view.view(); }, [this] (int i) { view.setView ((View) i); },
+                                      [this] (int i) { return juce::String (viewName ((View) i)) + (view.sectionOn ((View) i) ? "" : ", off"); } });
+}
+
 void Notch::mouseExit (const juce::MouseEvent&) { hovered = -1; }
 
 void Notch::mouseDown (const juce::MouseEvent& e)
@@ -515,23 +714,88 @@ void Notch::mouseDoubleClick (const juce::MouseEvent& e)
 
 //==============================================================================
 Bar::Bar (StGuitarProcessor& p, ViewState& v)
-    : input (p, ids::inputGain, "Input", "Input: the level into the gate and the pedals", true),
-      gate (p, ids::gateThreshold, "Gate", "Gate threshold: quieter than this is shut (before the pedals). Drag it; click it for all of the gate", false),
-      doubler (p, ids::doublerTime, "Doubler", "Doubler: a second take this much later, after the EQ", false),
+    : input (p, ids::inputGain, "Input", "Input: the level into the gate and the pedals. Click its name for the input's channel and Set Input Level", true),
+      gate (p, ids::gateThreshold, "Gate", "Gate: noise quieter than this is turned down, before the pedals. Drag sets it, a click opens all of the gate, a double-click types a value, a right-click gives the menu", false),
+      doubler (p, ids::doublerTime, "Doubler", "Doubler: a second take of the guitar, about this much later. Drag sets it, a click opens all of the doubler, a double-click types a value, a right-click gives the menu", false),
       output (p, ids::outputGain, "Output", "Output: the level out of the plug-in", true),
       gateOn (p, ids::gateOn, "Gate on / off"),
       doublerOn (p, ids::doublerOn, "Doubler on / off"),
-      inMeter ("Level after the input gain, left and right"),
-      outMeter ("Output level, left and right"),
+      delta ("Delta", "Delta is on: only what the gate takes away is heard. Click to hear the guitar again",
+             [&p] { return p.param (ids::gateListen).getValue() >= 0.5f; }, [&p] { choose (p, ids::gateListen, 0, "Delta off"); }),
+      muted ("Muted", "The tuner is open and mutes the output. Click to close it",
+             [&p] { return p.getEngine().tunerOpen.load() && p.getEngine().tunerMutes.load(); }, [&p] { p.getEngine().tunerOpen.store (false); }),
+      inMeter ("Input: the level after the Input fader, left and right.", true),
+      outMeter ("Output: the level out of the plug-in, left and right.", false),
       notch (v),
       proc (p)
 {
     gate.setSwitch (ids::gateOn);
     doubler.setSwitch (ids::doublerOn);
+    gate.barExpands = doubler.barExpands = true;
+    input.onExpand = inMeter.onMenu = [this] { showInputMenu(); };
+    input.extendContextMenu = [this] (juce::PopupMenu& m)
+    {
+        juce::PopupMenu channels;
+        addInputChannels (channels);
+        m.addSubMenu ("Input Channel", channels);
+        addInputLevel (m);
+        m.addSeparator();
+    };
+    inputLevel.onFound = [this] (float gainDb)
+    {
+        input.setTo (gainDb);
+        inMeter.clear();
+    };
     for (juce::Component* c : std::initializer_list<juce::Component*> { &input, &gate, &doubler, &output, &gateOn, &doublerOn, &inMeter, &outMeter, &notch })
         addAndMakeVisible (c);
+    addChildComponent (delta);
+    addChildComponent (muted);
     setInterceptsMouseClicks (false, true);
 }
+
+int Bar::inputChannel() const { return chosen (proc, ids::inputChannel); }
+
+void Bar::addInputChannels (juce::PopupMenu& m)
+{
+    const int now = inputChannel();
+    for (int i = 0; i < inputChannelNames.size(); ++i)
+    {
+        auto name = inputChannelNames[i];
+        if (i == (int) InputChannel::automatic && ! isStereo()) name << " (the input is mono)";
+        else if (i == (int) InputChannel::automatic && i == now)
+        {
+            const auto playing = proc.getEngine().getInputPlaying();
+            name << (playing == InputChannel::left ? " (left now)" : playing == InputChannel::right ? " (right now)" : " (both now)");
+        }
+        m.addItem (juce::PopupMenu::Item (name).setEnabled (isStereo()).setTicked (i == now).setAction ([this, i, safe = SafePointer<Bar> (this)]
+        {
+            if (safe != nullptr) choose (proc, ids::inputChannel, i, "Input Channel  " + inputChannelNames[i]);
+        }));
+    }
+}
+
+void Bar::addInputLevel (juce::PopupMenu& m)
+{
+    const bool listens = inputLevel.getState() == InputLevel::State::listening;
+    m.addItem (listens ? "Stop Setting the Input Level" : "Set Input Level", [this, listens, safe = SafePointer<Bar> (this)]
+    {
+        if (safe == nullptr) return;
+        if (listens) inputLevel.stop();
+        else inputLevel.start();
+    });
+}
+
+juce::PopupMenu Bar::inputMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Input channel");
+    addInputChannels (m);
+    m.addSeparator();
+    addInputLevel (m);
+    return m;
+}
+
+void Bar::showInputMenu() { st::showMenu (inputMenu(), &input); }
 
 void Bar::resized()
 {
@@ -544,6 +808,8 @@ void Bar::resized()
     const float pillY = 100.5f * u - (float) top, pillW = 37.0f * 0.6f * u, pillH = 20.0f * 0.6f * u;
     gateOn.place ({ (256.0f + 170.0f - 23.0f) * u, pillY, pillW, pillH });
     doublerOn.place ({ (1174.0f + 170.0f - 23.0f) * u, pillY, pillW, pillH });
+    delta.place ((float) gateOn.getX() + 1.0f, baseline);
+    muted.place ((float) output.getRight() - 2.0f, baseline);
     inMeter.place (32.0f * u, 102.0f * u - (float) top, 58.0f * u);
     outMeter.place (1550.0f * u, 102.0f * u - (float) top, 58.0f * u);
     notch.setBounds ((int) Notch::originX, (int) Notch::originY - top, 440, height);
@@ -553,10 +819,18 @@ void Bar::tick (double dt)
 {
     const auto a = proc.inputMeter.read(), b = proc.outputMeter.read();
     // the first reading holds the loudest peak since the window was last closed: not something to show
-    auto db = [this] (float v) { return started ? juce::Decibels::gainToDecibels (v, -100.0f) : -100.0f; };
+    auto db = [this] (float v) { return started ? juce::jmin (juce::Decibels::gainToDecibels (v, -100.0f), 60.0f) : -100.0f; };
     inMeter.update (db (a.peak[0]), db (a.peak[1]), dt);
     outMeter.update (db (b.peak[0]), db (b.peak[1]), dt);
+    if (const float held = proc.getEngine().takeHeldBack(); started && held > 0.0f) outMeter.showHeldBack (db (held));
+    inputLevel.add (db (juce::jmax (a.peak[0], a.peak[1])), proc.apvts.getRawParameterValue (ids::inputGain)->load (std::memory_order_relaxed), dt);
     started = true;
+    // which side of the input plays, where it is not both
+    const auto playing = inputChannel() == (int) InputChannel::automatic ? proc.getEngine().getInputPlaying() : (InputChannel) inputChannel();
+    input.setNote (isStereo() && (playing == InputChannel::left || playing == InputChannel::right) ? inputChannelNames[(int) playing] : juce::String());
+    input.setExpanded (inputLevel.getState() != InputLevel::State::off);
+    delta.tick (dt);
+    muted.tick (dt);
     for (auto* s : { &input, &gate, &doubler, &output }) s->tick (dt);
     gateOn.tick (dt);
     doublerOn.tick (dt);
@@ -603,10 +877,19 @@ void Footer::TunerText::paint (juce::Graphics& g)
 
 void Footer::TunerText::mouseUp (const juce::MouseEvent& e)
 {
-    if (! getLocalBounds().contains (e.getPosition())) return;
+    if (getLocalBounds().contains (e.getPosition())) turn();
+}
+
+void Footer::TunerText::turn()
+{
     auto& open = proc.getEngine().tunerOpen;
     open.store (! open.load());
     repaint();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> Footer::TunerText::createAccessibilityHandler()
+{
+    return SpokenPart::toggle (*this, [this] { turn(); }, [this] { return proc.getEngine().tunerOpen.load(); });
 }
 
 Footer::Footer (StGuitarProcessor& p)
@@ -635,6 +918,12 @@ void Footer::timerCallback()
     repaint();
 }
 
+juce::String Footer::getTooltip()
+{
+    if (! overLatency) return {};
+    return "How finely the pedals and the amp are calculated: more is cleaner in the highs and takes more of the computer. Click to choose. The host makes up for the latency; playing through it, you hear it";
+}
+
 juce::Rectangle<float> Footer::latencyArea() const
 {
     const float w = juce::GlyphArrangement::getStringWidth (art::font (14.5f * u, st::fonts::Weight::medium), latency) + 16.0f;
@@ -648,6 +937,7 @@ void Footer::paint (juce::Graphics& g)
     const float baseline = 28.0f * u;
     g.setColour (overLatency ? style::textDim() : style::textFaint());
     art::drawText (g, latency, 550.0f, baseline, art::font (14.5f * u, st::fonts::Weight::medium), juce::Justification::horizontallyCentred);
+    drawArrow (g, { latencyArea().getRight() - 1.0f, baseline - 4.8f * u }, 0.0f);
     g.setColour (style::textFaint());
     art::drawText (g, tempo, 1567.0f * u, baseline, art::font (14.5f * u, st::fonts::Weight::regular), juce::Justification::right);
 }
@@ -669,6 +959,7 @@ void Footer::mouseMove (const juce::MouseEvent& e)
 
 void Footer::mouseExit (const juce::MouseEvent&)
 {
+    if (! overLatency) return;
     overLatency = false;
     repaint();
 }
@@ -678,23 +969,21 @@ void Footer::mouseDown (const juce::MouseEvent& e)
     if (latencyArea().contains (e.position)) showOversamplingMenu();
 }
 
-void Footer::showOversamplingMenu()
+juce::PopupMenu Footer::oversamplingMenu()
 {
-    auto& p = proc.param (ids::oversampling);
-    const int now = juce::roundToInt (p.convertFrom0to1 (p.getValue()));
+    const int now = chosen (proc, ids::oversampling);
     juce::PopupMenu m;
     m.addSectionHeader ("Oversampling of the pedals and the amp");
-    for (int i = 0; i < oversamplingNames.size(); ++i) m.addItem (i + 1, oversamplingNames[i], true, i == now);
-    st::showMenu (m, this, [this] (int result)
-    {
-        if (result <= 0) return;
-        auto& param = proc.param (ids::oversampling);
-        proc.undoManager.beginNewTransaction ("Oversampling");
-        param.beginChangeGesture();
-        param.setValueNotifyingHost (param.convertTo0to1 ((float) (result - 1)));
-        param.endChangeGesture();
-        timerCallback();
-    });
+    for (int i = 0; i < oversamplingNames.size(); ++i)
+        m.addItem (oversamplingNames[i], true, i == now, [safe = juce::Component::SafePointer<Footer> (this), i]
+        {
+            if (safe == nullptr) return;
+            choose (safe->proc, ids::oversampling, i, "Oversampling");
+            safe->timerCallback();
+        });
+    return m;
 }
+
+void Footer::showOversamplingMenu() { st::showMenu (oversamplingMenu(), this); }
 
 } // namespace stg

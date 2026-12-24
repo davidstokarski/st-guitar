@@ -1,4 +1,5 @@
 #pragma once
+#include "ParameterControl.h"
 #include "ViewBase.h"
 
 namespace stg
@@ -14,7 +15,7 @@ namespace stg
     - toggle: a click turns it over (and the same resets and menu).
     - select: a click chooses `selectValue` (one of the amp's two inputs).
     - menu:   a click calls onMenu (the view shows its menu with st::showMenu); the wheel steps through the choices. */
-class HotSpot : public st::ParameterControl
+class HotSpot : public ParameterControl
 {
 public:
     enum class Kind { knob, slider, toggle, select, menu };
@@ -29,6 +30,10 @@ public:
     juce::String valueText() const { return param.getText (param.getValue(), 64); }
 
     std::function<void()> onChange, onMenu;
+    /** menu: what is chosen now stands in for the parameter (a file). What the wheel does then (+1 = up the list, -1 = down),
+        and what a screen reader reads. */
+    std::function<void (int)> onStep;
+    juce::String standIn;
     /** select: after a click has chosen its value; what is set here belongs to the same undo step. */
     std::function<void()> onChosen;
     /** select: what a click does instead of choosing `selectValue`. */
@@ -65,7 +70,14 @@ private:
     enum class Hit { all, circle, box } hit = Hit::all;
     juce::Rectangle<float> hitArea;
     void valueChanged() override { if (onChange) onChange(); }
-    void setDisplayed (float display, bool asGesture);
+    float getTravel() const override { return displayed(); }
+    void setTravel (float display) override;
+    void choose();
+    Spoken spokenAs() const override;
+    void press() override;
+    bool isChosen() const override;
+    juce::String spokenValue() const override { return standIn.isNotEmpty() ? standIn : ParameterControl::spokenValue(); }
+    bool canBeSet() const override { return standIn.isEmpty(); }
 };
 
 } // namespace stg

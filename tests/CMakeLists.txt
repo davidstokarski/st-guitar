@@ -11,6 +11,9 @@ target_include_directories(StGuitarPluginTests PRIVATE $<TARGET_PROPERTY:STGuita
 target_compile_definitions(StGuitarPluginTests PRIVATE
     $<FILTER:$<TARGET_PROPERTY:STGuitar,COMPILE_DEFINITIONS>,EXCLUDE,^JUCE_STANDALONE_APPLICATION>
     $<FILTER:$<TARGET_PROPERTY:STGuitar,INTERFACE_COMPILE_DEFINITIONS>,EXCLUDE,^JUCE_STANDALONE_APPLICATION>)
+if(MSVC)
+    target_link_options(StGuitarPluginTests PRIVATE /STACK:8388608)     # whole processors live on the tests' stack
+endif()
 if(APPLE)
     target_link_libraries(StGuitarPluginTests PRIVATE "-framework AudioToolbox")
 endif()

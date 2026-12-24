@@ -4,7 +4,7 @@ namespace stg
 {
 
 HotSpot::HotSpot (juce::RangedAudioParameter& p, juce::UndoManager* um, Kind k, const juce::String& tooltip)
-    : st::ParameterControl (p, um), kind (k)
+    : ParameterControl (p, um), kind (k)
 {
     setTooltip (tooltip);
     setMouseCursor (k == Kind::knob || k == Kind::slider ? juce::MouseCursor::UpDownLeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
@@ -16,12 +16,43 @@ float HotSpot::displayed() const
     return toDisplay ? juce::jlimit (0.0f, 1.0f, toDisplay (plainValue())) : param.getValue();
 }
 
-void HotSpot::setDisplayed (float display, bool asGesture)
+void HotSpot::setTravel (float display)
 {
     display = juce::jlimit (0.0f, 1.0f, display);
-    const float n = fromDisplay ? param.convertTo0to1 (fromDisplay (display)) : display;
-    if (asGesture) setNormalisedAsGesture (n);
-    else setNormalisedDuringEdit (n);
+    setNormalisedDuringEdit (fromDisplay ? param.convertTo0to1 (fromDisplay (display)) : display);
+}
+
+/** select: takes its value, or does what stands in for that. */
+void HotSpot::choose()
+{
+    if (onSelect) { onSelect(); return; }
+    setNormalisedAsGesture (param.convertTo0to1 (selectValue));
+    if (onChosen) onChosen();
+}
+
+HotSpot::Spoken HotSpot::spokenAs() const
+{
+    switch (kind)
+    {
+        case Kind::toggle: return Spoken::toggle;
+        case Kind::select: return Spoken::radio;
+        case Kind::menu:   return Spoken::menu;
+        case Kind::knob:
+        case Kind::slider: break;
+    }
+    return Spoken::knob;
+}
+
+void HotSpot::press()
+{
+    if (kind == Kind::select) choose();
+    else if (kind == Kind::menu) { if (onMenu) onMenu(); }
+    else ParameterControl::press();
+}
+
+bool HotSpot::isChosen() const
+{
+    return kind == Kind::select ? std::abs (plainValue() - selectValue) < 0.5f : ParameterControl::isChosen();
 }
 
 void HotSpot::setHitCircle (juce::Point<float> centre, float radius)
@@ -70,9 +101,7 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
             setNormalisedAsGesture (normValue > 0.5f ? 0.0f : 1.0f);
             break;
         case Kind::select:
-            if (onSelect) { onSelect(); break; }
-            setNormalisedAsGesture (param.convertTo0to1 (selectValue));
-            if (onChosen) onChosen();
+            choose();
             break;
         case Kind::menu:
             if (onMenu) onMenu();
@@ -89,7 +118,7 @@ void HotSpot::mouseDrag (const juce::MouseEvent& e)
                                       : (d.x - d.y) / juce::jmax (40.0f, travel);
     if (e.mods.isShiftDown()) move /= 8.0f;
     position = juce::jlimit (0.0f, 1.0f, position + move);
-    setDisplayed (position, false);
+    setTravel (position);
 }
 
 void HotSpot::mouseUp (const juce::MouseEvent& e)
@@ -112,23 +141,14 @@ void HotSpot::mouseDoubleClick (const juce::MouseEvent& e)
 
 void HotSpot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float delta = (std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX) * (w.isReversed ? -1.0f : 1.0f);
-    if (juce::approximatelyEqual (delta, 0.0f)) return;
     switch (kind)
     {
         case Kind::knob:
-        case Kind::slider:
-            setDisplayed (displayed() + (delta > 0 ? 1.0f : -1.0f) * (e.mods.isShiftDown() ? 0.002f : 0.02f), true);
-            break;
+        case Kind::slider: wheelTurns (e, w, 0.02f, 0.002f, false); break;
         case Kind::menu:
-        {
-            const int n = param.getNumSteps();
-            if (n < 2 || n > 1000) break;
-            const int now = juce::roundToInt (normValue * (float) (n - 1));
-            const int next = juce::jlimit (0, n - 1, now + (delta > 0 ? -1 : 1));
-            if (next != now) setNormalisedAsGesture ((float) next / (float) (n - 1));
+            if (! onStep) wheelSteps (e, w, -1);                    // up the list
+            else if (const int by = wheelClicks (e, w); by != 0) onStep (by);
             break;
-        }
         case Kind::toggle:
         case Kind::select:
             break;

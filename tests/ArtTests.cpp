@@ -57,12 +57,16 @@ static test::Suite layers ("art: layers render once and composite", []
     const auto bytes = a.imageBytes();
     test::check (bytes > 0 && bytes < 4 * 4 * 200 * 200, "four small images: " + juce::String ((int) bytes) + " bytes");
     juce::Image target (juce::Image::ARGB, 200, 200, true);
+    auto paintAt = [&] (float level)
     {
         juce::Graphics g (target);
         g.addTransform (juce::AffineTransform::scale (2.0f));
-        a.paint (g, 0.7f);
-    }
-    test::check (a.isRenderedFor (2.0f) && a.imageBytes() == bytes, "painting doesn't render again");
+        a.paint (g, level);
+        return a.imageBytes();
+    };
+    const auto painted = paintAt (0.4f);
+    target.clear (target.getBounds());
+    test::check (paintAt (0.7f) == painted && painted <= 2 * bytes && a.isRenderedFor (2.0f), "painting doesn't render again");
     int lit = 0;
     for (int y = 0; y < 200; ++y) for (int x = 0; x < 200; ++x) lit += target.getPixelAt (x, y).getAlpha() > 10 ? 1 : 0;
     test::check (lit > 200, "something drawn: " + juce::String (lit) + " pixels");

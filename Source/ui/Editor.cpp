@@ -2,12 +2,20 @@
 
 using namespace stg;
 
+/** The keys belong to the host: no button of `c` keeps them after a click, where Return or Space would press it again. */
+static void leaveKeysToHost (juce::Component& c)
+{
+    if (auto* button = dynamic_cast<juce::Button*> (&c)) button->setWantsKeyboardFocus (false);
+    for (auto* child : c.getChildren()) leaveKeysToHost (*child);
+}
+
 StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
-    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p), tuner (p), gatePanel (p)
+    : EditorBase (p, designWidth, designHeight), proc (p), view (p), bar (p, view), footer (p), tuner (p), gatePanel (p), doublerPanel (p), inputPanel (p, bar.inputLevel)
 {
     header.setProductName ("Guitar");
     header.setLogoColour (st::Theme::get().silkMark);
     header.setMultiViewCallback ([this] { openMultiView(); });
+    header.extendSettingsMenu = [this] (juce::PopupMenu& m) { m.addSubMenu ("Oversampling", footer.oversamplingMenu()); };
 
     views[(size_t) View::pedals]  = std::make_unique<PedalsView> (p, view);
     views[(size_t) View::amp]     = std::make_unique<AmpView> (p, view);
@@ -22,10 +30,15 @@ StGuitarEditor::StGuitarEditor (StGuitarProcessor& p)
     content.addAndMakeVisible (bar);
     content.addAndMakeVisible (footer);
     content.addChildComponent (gatePanel);
-    bar.gate.onExpand = [this] { gatePanel.toggle(); };
+    content.addChildComponent (doublerPanel);
+    content.addChildComponent (inputPanel);
+    bar.gate.onExpand = [this] { turnPanel (gatePanel); };
+    bar.doubler.onExpand = [this] { turnPanel (doublerPanel); };
     content.addMouseListener (&outside, true);
     header.setBufferedToImage (true);
     header.toFront (false);
+    leaveKeysToHost (content);
+    content.setWantsKeyboardFocus (true);           // a click anywhere takes the keys from the EQ or from an open field
 
     for (int i = 0; i < kNumViews; ++i)
     {
@@ -45,22 +58,63 @@ StGuitarEditor::~StGuitarEditor()
 {
     view.removeChangeListener (this);
     clock.reset();
+    // neither may go on behind a closed window: the open tuner mutes, and with Delta only the noise plays that the gate takes away
+    proc.getEngine().tunerOpen.store (false);
+    gatePanel.endDelta();
+    closePanels();
     multiView.reset();
     getContent().removeMouseListener (&outside);
 }
 
 void StGuitarEditor::clickedSomewhere (juce::Component& c)
 {
-    if (! gatePanel.isOpen()) return;
-    // the panel itself and the bar (its fader and switch, the levels) keep it open; the notch, which changes the view, doesn't
+    // the views and the tuner lie behind the panels, and the notch changes the view; the rest of the bar, the header (undo, A/B,
+    // the presets) and the footer are of use while a panel is open
     const auto within = [&c] (juce::Component& parent) { return &c == &parent || parent.isParentOf (&c); };
-    if (within (gatePanel) || (within (bar) && ! within (bar.notch))) return;
-    gatePanel.setOpen (false);
+    if (&c == &getContent() || within (tuner) || within (bar.notch) || std::any_of (views.begin(), views.end(), [&] (auto& v) { return within (*v); })) closePanels();
+}
+
+void StGuitarEditor::turnPanel (BarPanel& panel)
+{
+    closePanels (&panel);
+    if (! panel.isOpen()) tuner.close();
+    panel.toggle();
+}
+
+bool StGuitarEditor::closeTopmost()
+{
+    // the prompt for a preset's name covers the window; its field takes Esc itself, its buttons leave it to us
+    for (auto* c : getContent().getChildren())
+        if (dynamic_cast<st::TextPrompt*> (c) != nullptr)
+        {
+            for (auto* in : c->getChildren())
+                if (auto* button = dynamic_cast<juce::Button*> (in); button != nullptr && button->getButtonText() == "Cancel") button->triggerClick();
+            return true;
+        }
+    if (multiView != nullptr) { multiView.reset(); return true; }
+    if (views[(size_t) view.view()]->cancelDrag()) return true;     // it is in the hand, whatever is open over it
+    for (BarPanel* panel : std::initializer_list<BarPanel*> { &gatePanel, &doublerPanel, &inputPanel })
+        if (panel->isOpen()) { panel->setOpen (false); return true; }
+    if (proc.getEngine().tunerOpen.load()) { tuner.close(); return true; }
+    return views[(size_t) view.view()]->closeTopmost();
+}
+
+bool StGuitarEditor::keyPressed (const juce::KeyPress& key)
+{
+    return (key == juce::KeyPress::escapeKey && closeTopmost()) || EditorBase::keyPressed (key);
+}
+
+void StGuitarEditor::closePanels (const BarPanel* but)
+{
+    for (BarPanel* panel : std::initializer_list<BarPanel*> { &gatePanel, &doublerPanel, &inputPanel })
+        if (panel != but) panel->setOpen (false);
 }
 
 void StGuitarEditor::openMultiView()
 {
     if (multiView != nullptr) { multiView.reset(); return; }
+    closePanels();                                  // it covers everything: neither Delta nor the tuner's silence goes on under it
+    tuner.close();
     st::MultiView::Options o;
     o.leftmostKind = "ST Guitar";
     multiView = std::make_unique<st::MultiView> (proc, o);
@@ -68,6 +122,7 @@ void StGuitarEditor::openMultiView()
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StGuitarEditor> (this)] { if (safe != nullptr) safe->multiView.reset(); });
     };
+    leaveKeysToHost (*multiView);
     getContent().addAndMakeVisible (*multiView);
     multiView->setBounds (getContent().getLocalBounds());
     multiView->toFront (true);
@@ -148,11 +203,49 @@ void StGuitarEditor::onFrame (double dt)
     if (fading || veiling) updateVeil();
     for (auto& v : views)
         if (v->isVisible()) v->tick (dt);
+    keepPictures (dt);
+    const bool tunes = proc.getEngine().tunerOpen.load (std::memory_order_relaxed);
+    if (tunes && ! tunerWasOpen) closePanels();     // it opens under them
+    tunerWasOpen = tunes;
     tuner.tick (dt);
-    gatePanel.tick (dt);
+    if (bar.inputLevel.getState() != InputLevel::State::off && ! inputPanel.isOpen()) closePanels (&inputPanel);
+    inputPanel.setOpen (bar.inputLevel.getState() != InputLevel::State::off);
+    for (BarPanel* panel : std::initializer_list<BarPanel*> { &gatePanel, &doublerPanel, &inputPanel }) panel->tick (dt);
     bar.gate.setExpanded (gatePanel.isOpen());
+    bar.doubler.setExpanded (doublerPanel.isOpen());
     dim.setTarget (proc.param (ids::bypass).getValue() >= 0.5f ? 1.0f : 0.0f);
     if (dim.tick (dt, 10.0f)) getContent().repaint (0, headerHeight, designWidth, footerTop - headerHeight);
+}
+
+void StGuitarEditor::keepPictures (double dt)
+{
+    for (int i = 0; i < kNumViews; ++i)
+    {
+        auto& p = pictures[(size_t) i];
+        if (views[(size_t) i]->isVisible()) p = { true, 0.0 };
+        else if (p.there && (p.unseen += dt) > keptFor)
+        {
+            views[(size_t) i]->release();
+            p.there = false;
+        }
+    }
+    const int at = bar.notch.getHovered();
+    aiming = at >= 0 && ! pictures[(size_t) at].there ? aiming + dt : 0.0;
+    if (aiming > aims) drawAhead (at);
+}
+
+/** Draws a hidden view once where nobody sees it. */
+void StGuitarEditor::drawAhead (int i)
+{
+    aiming = 0.0;
+    if (backdropScale <= 0.0f) return;
+    auto& v = *views[(size_t) i];
+    v.tick (0.0);
+    juce::Image away (juce::Image::ARGB, juce::roundToInt ((float) v.getWidth() * backdropScale), juce::roundToInt ((float) v.getHeight() * backdropScale), false);
+    juce::Graphics g (away);
+    g.addTransform (juce::AffineTransform::scale (backdropScale));
+    v.paintEntireComponent (g, true);
+    pictures[(size_t) i] = { true, 0.0 };
 }
 
 void StGuitarEditor::layout (juce::Rectangle<int>)
@@ -185,6 +278,6 @@ void StGuitarEditor::paintOverlay (juce::Graphics& g, juce::Rectangle<int>)
 {
     // bypassed: the window dims (the footer stays bright, so Bypass is easy to find again)
     if (dim.current <= 0.001f) return;
-    g.setColour (juce::Colours::black.withAlpha (0.42f * dim.current));
+    g.setColour (style::shadow().withAlpha (0.42f * dim.current));
     g.fillRect (0, headerHeight, designWidth, footerTop - headerHeight);
 }

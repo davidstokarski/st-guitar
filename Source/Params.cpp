@@ -100,14 +100,15 @@ namespace
 {
     struct PedalInfo { const char* key; const char* name; const char* purpose; int rank; };
     constexpr PedalInfo pedalInfos[] = {
-        { "drive",     "Drive",     "overdrive",                    7 },
-        { "growl",     "Growl",     "low dirt under the guitar",    5 },
-        { "chug",      "Chug",      "tightens the pick attack",     4 },
+        { "drive",     "Drive",     "overdrive",                    8 },
+        { "growl",     "Growl",     "low dirt under the guitar",    6 },
+        { "chug",      "Chug",      "tightens the pick attack",     5 },
         { "transpose", "Transpose", "the whole guitar up or down",  0 },
         { "thicken",   "Thicken",   "an octave below",              2 },
         { "bend",      "Bend",      "pitch under your foot",        1 },
         { "squeeze",   "Squeeze",   "evens out the picking",        3 },
-        { "soft",      "Ember",     "soft, open overdrive",         6 } };
+        { "soft",      "Ember",     "soft, open overdrive",         7 },
+        { "phaser",    "Swirl",     "a slow turn through the sound", 4 } };
     static_assert (std::size (pedalInfos) == (size_t) PedalId::count);
     const PedalInfo& infoOf (PedalId p) noexcept { return pedalInfos[(size_t) juce::jlimit (0, (int) PedalId::count - 1, (int) p)]; }
 }
@@ -117,17 +118,17 @@ const char* pedalName (PedalId p)     { return infoOf (p).name; }
 const char* pedalPurpose (PedalId p)  { return infoOf (p).purpose; }
 int pedalRank (PedalId p) noexcept    { return infoOf (p).rank; }
 
-const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", "reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
-const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
+const char* rackKey (RackId r)    { static const char* k[] = { "comp", "delay", "reverb", "chorus" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
+const char* rackName (RackId r)   { static const char* k[] = { "Compressor", "Delay", "Reverb", "Chorus" }; return k[juce::jlimit (0, (int) RackId::count - 1, (int) r)]; }
 juce::String pedalSwitch (PedalId p)
 {
-    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn, ids::squeezeOn, ids::softOn };
+    const juce::String all[] = { ids::driveOn, ids::growlOn, ids::chugOn, ids::transposeOn, ids::thickenOn, ids::bendOn, ids::squeezeOn, ids::softOn, ids::phaserOn };
     return all[juce::jlimit (0, (int) PedalId::count - 1, (int) p)];
 }
 
 juce::String rackSwitch (RackId r)
 {
-    const juce::String all[] = { ids::compOn, ids::delayOn, ids::reverbOn };
+    const juce::String all[] = { ids::compOn, ids::delayOn, ids::reverbOn, ids::chorusOn };
     return all[juce::jlimit (0, (int) RackId::count - 1, (int) r)];
 }
 
@@ -163,181 +164,389 @@ juce::String withMinus (const juce::String& text)
     return text.startsWithChar ('-') && text.length() > 1 ? juce::String::charToString (0x2212) + text.substring (1) : text;
 }
 
-float parseNumber (const juce::String& s)
+//==============================================================================
+namespace
 {
-    return s.replace (juce::String::charToString (0x2212), "-").retainCharacters ("-+.0123456789").getFloatValue();
+    constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
+
+    /** A text typed by hand: lower case, without spaces, with one kind of minus. */
+    juce::String packed (const juce::String& s)
+    {
+        juce::String t;
+        for (auto p = s.getCharPointer(); ! p.isEmpty();)
+        {
+            const auto c = p.getAndAdvance();
+            if (juce::CharacterFunctions::isWhitespace (c) || c == 0x00a0 || c == 0x2009 || c == 0x202f) continue;
+            t << juce::String::charToString (c == 0x2212 || c == 0x2013 ? (juce::juce_wchar) '-' : juce::CharacterFunctions::toLowerCase (c));
+        }
+        return t;
+    }
+
+    /** The first number in a packed text, read the way people write it: "1,5" and "1.5", "1.234,5" and "1,234.5", "1'234", "2k5".
+        One mark before exactly three digits can mean either ("1,234"): `value` is the likelier reading, `other` the second. */
+    struct TypedNumber
+    {
+        float value = nothing, other = nothing;
+        juce::String before, after;                 // what stands round it (its sign is not in there)
+
+        explicit TypedNumber (const juce::String& t)
+        {
+            const auto bare = t.trimCharactersAtStart ("+-");
+            if (bare.startsWith ("inf") || bare.startsWithChar (0x221e))
+            {
+                value = (t.startsWithChar ('-') ? -1.0f : 1.0f) * std::numeric_limits<float>::infinity();
+                return;
+            }
+            const int length = t.length();
+            auto digit = [&t, length] (int i) { return i >= 0 && i < length && t[i] >= '0' && t[i] <= '9'; };
+            auto mark = [&t, length] (int i) { return i >= 0 && i < length && (t[i] == '.' || t[i] == ',' || t[i] == '\''); };
+            int begin = 0;
+            while (begin < length && ! digit (begin)) ++begin;
+            if (begin == length) return;
+            int end = begin;
+            while (digit (end) || (mark (end) && digit (end + 1))) ++end;
+            if (mark (begin - 1) && t[begin - 1] != '\'') --begin;                 // ".5"
+            auto digits = t.substring (begin, end).removeCharacters ("'");
+            if (end < length && t[end] == 'k' && digit (end + 1) && ! digits.containsAnyOf (".,"))
+            {
+                int last = end + 1;
+                while (digit (last)) ++last;
+                digits << "." << t.substring (end + 1, last);                    // "2k5": the k stands where the point would
+                after = "k" + t.substring (last);
+            }
+            else after = t.substring (end).trimCharactersAtStart (".,");
+            read (digits);
+            const bool minus = begin > 0 && t[begin - 1] == '-';
+            if (minus) { value = -value; other = -other; }
+            before = t.substring (0, begin - (minus ? 1 : 0));
+        }
+
+    private:
+        void read (const juce::String& digits)
+        {
+            const int last = juce::jmax (digits.lastIndexOfChar ('.'), digits.lastIndexOfChar (','));
+            if (last < 0) { value = digits.getFloatValue(); return; }
+            const auto mark = digits.substring (last, last + 1), rest = digits.substring (0, last);
+            const auto whole = digits.removeCharacters (".,").getFloatValue();
+            const auto decimal = (rest.removeCharacters (".,") + "." + digits.substring (last + 1)).getFloatValue();
+            if (rest.containsAnyOf (".,"))
+            {
+                // more than one mark: the same one groups thousands, of two different ones the last is the decimal mark
+                if (! rest.contains (mark)) { value = decimal; return; }
+                const auto groups = juce::StringArray::fromTokens (digits, ".,", {});
+                bool grouped = rest.retainCharacters (".,").containsOnly (mark) && groups[0].isNotEmpty();
+                for (int i = 1; i < groups.size(); ++i) grouped = grouped && groups[i].length() == 3;
+                if (grouped) value = whole;
+                return;
+            }
+            value = decimal;
+            if (digits.length() - last != 4 || last < 1 || last > 3 || digits.startsWithChar ('0')) return;
+            other = whole;
+            if (mark == ",") std::swap (value, other);
+        }
+    };
 }
 
-juce::StringArray getSessionParameters() { return { ids::bypass, ids::oversampling, ids::gateListen }; }
+float parseNumber (const juce::String& s)
+{
+    const TypedNumber n (packed (s));
+    return std::isfinite (n.value) ? n.value : 0.0f;
+}
+
+juce::StringArray getSessionParameters() { return { ids::bypass, ids::oversampling, ids::gateListen, ids::inputGain, ids::inputChannel, ids::reverbHold }; }
 
 //==============================================================================
 namespace
 {
-    juce::String plain (const juce::String& s) { return s.replace (juce::String::charToString (0x2212), "-"); }
+    /** What was typed into a control, and what it needs to know to understand it. */
+    struct Typed
+    {
+        juce::String text;                          // packed
+        float number = nothing;
+        juce::String before, after;                 // what stands round the number: the unit, a name
+        juce::String shown;                         // what the control shows now, packed
+        float low = 0.0f, high = 1.0f;              // its range
+    };
+    /** The plain value that is meant; `nothing` when the text says nothing to this control. */
+    using Reading = std::function<float (const Typed&)>;
 
-    /** The choice of a model (amp, cab). While there is only one model its range would be a single point, which hosts can't
-        take (an AU reads it back as NaN): the range is then 0..1 and both ends are the one model. With two models or more it
-        is an ordinary choice. */
-    class ModelChoice : public juce::AudioParameterChoice
+    /** How a parameter shows its value and reads one. */
+    struct Shown
+    {
+        std::function<juce::String (float, int)> text;
+        Reading reading;
+        juce::String unit;
+    };
+
+    /** A parameter that understands what people type. What it can't read leaves it where it is, whoever asks (a field in the
+        window, the host's own list of parameters). */
+    class TypedFloat : public juce::AudioParameterFloat
     {
     public:
-        ModelChoice (const juce::String& id, const juce::String& title, const juce::StringArray& models, int def)
-            : AudioParameterChoice (juce::ParameterID { id, 1 }, title, models, def),
-              single (models.size() < 2), defaultIndex (def)
+        TypedFloat (const juce::String& id, const juce::String& title, juce::NormalisableRange<float> r, float def, const Shown& s)
+            : AudioParameterFloat (juce::ParameterID { id, 1 }, title, r, def,
+                                   juce::AudioParameterFloatAttributes().withStringFromValueFunction (s.text).withLabel (s.unit)),
+              reading (s.reading)
         {
         }
 
-        const juce::NormalisableRange<float>& getNormalisableRange() const override { return single ? point : AudioParameterChoice::getNormalisableRange(); }
+    private:
+        const Reading reading;
+
+        float getValueForText (const juce::String& text) const override
+        {
+            Typed t;
+            t.text = packed (text);
+            const TypedNumber n (t.text);
+            t.number = n.value;
+            t.before = n.before;
+            t.after = n.after;
+            t.shown = packed (getCurrentValueAsText());
+            t.low = range.start;
+            t.high = range.end;
+            auto fits = [&t] (float v) { return v >= t.low && v <= t.high; };
+            float v = reading (t);
+            if (! fits (v) && std::isfinite (n.other))
+            {
+                t.number = n.other;
+                if (const float second = reading (t); fits (second)) v = second;
+            }
+            return convertTo0to1 (std::isnan (v) ? get() : juce::jlimit (t.low, t.high, v));
+        }
+    };
+
+    std::unique_ptr<juce::AudioParameterFloat> makeFloat (const juce::String& id, const juce::String& name, juce::NormalisableRange<float> range, float def, const Shown& s)
+    {
+        return std::make_unique<TypedFloat> (id, name, range, def, s);
+    }
+
+    /** The entry that is meant: its name in any case, or the start of one name only. What is chosen now when it is none. */
+    int entryFor (const juce::StringArray& entries, const juce::String& typed, int now)
+    {
+        const auto text = packed (typed);
+        if (text.isEmpty()) return now;
+        int found = -1, matches = 0;
+        for (int i = 0; i < entries.size(); ++i)
+        {
+            const auto entry = packed (entries[i]);
+            if (entry == text) return i;
+            if (entry.startsWith (text)) { found = i; ++matches; }
+        }
+        return matches == 1 ? found : now;
+    }
+
+    class TypedChoice : public juce::AudioParameterChoice
+    {
+    public:
+        using AudioParameterChoice::AudioParameterChoice;
 
     private:
-        const bool single;
-        const int defaultIndex;
-        const juce::NormalisableRange<float> point { 0.0f, 1.0f, 1.0f };
+        float getValueForText (const juce::String& text) const override { return convertTo0to1 ((float) entryFor (choices, text, getIndex())); }
+    };
 
-        int getNumSteps() const override { return juce::jmax (2, choices.size()); }
+    std::unique_ptr<juce::AudioParameterChoice> makeChoice (const juce::String& id, const juce::String& name, const juce::StringArray& entries, int def)
+    {
+        return std::make_unique<TypedChoice> (juce::ParameterID { id, 1 }, name, entries, def);
+    }
+
+    /** A choice whose list may still grow (amps, cabs, microphones, kinds of reverb, delay and chorus). Hosts store automation
+        as a place between 0 and 1: with a step for each entry, one more entry would move all of them, and a song that was
+        automated would play another amp. So it always has kSteps steps; the ones past the last entry are the last entry. */
+    class GrowingChoice : public juce::AudioParameterChoice
+    {
+    public:
+        static constexpr int kSteps = 16;
+        GrowingChoice (const juce::String& id, const juce::String& title, const juce::StringArray& entries, int def)
+            : AudioParameterChoice (juce::ParameterID { id, 1 }, title, entries, def), defaultIndex (def),
+              steps (0.0f, (float) (kSteps - 1),
+                     [last = (float) (entries.size() - 1)] (float, float end, float v) { return juce::jmin (last, std::round (juce::jlimit (0.0f, 1.0f, v) * end)); },
+                     [] (float, float end, float v) { return v / end; },
+                     [last = (float) (entries.size() - 1)] (float, float, float v) { return juce::jlimit (0.0f, last, std::round (v)); })
+        {
+            jassert (entries.size() <= kSteps);
+        }
+
+        const juce::NormalisableRange<float>& getNormalisableRange() const override { return steps; }
+
+    private:
+        const int defaultIndex;
+        const juce::NormalisableRange<float> steps;
+
+        int getNumSteps() const override { return kSteps; }
         float getDefaultValue() const override { return convertTo0to1 ((float) defaultIndex); }
         juce::String getText (float v, int length) const override
         {
-            return choices[juce::jlimit (0, choices.size() - 1, (int) convertFrom0to1 (v))].substring (0, length);
+            return choices[juce::jlimit (0, choices.size() - 1, juce::roundToInt (convertFrom0to1 (v)))].substring (0, length);
         }
-        float getValueForText (const juce::String& text) const override { return convertTo0to1 ((float) juce::jmax (0, choices.indexOf (text.trim(), true))); }
+        float getValueForText (const juce::String& text) const override { return convertTo0to1 ((float) entryFor (choices, text, getIndex())); }
     };
 
-    /** "0.0 dB", "−3.0 dB", "+2.5 dB"; `decimals` 0: "−62 dB". */
-    juce::AudioParameterFloatAttributes decibels (int decimals, bool plus = true)
+    /** The number alone, whatever stands round it. */
+    float numberOf (const Typed& t) { return t.number; }
+
+    /** Decibels, or what a level is multiplied by: "2x" is +6 dB, "50%" −6 dB. */
+    float decibelsOf (const Typed& t)
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([decimals, plus] (float v, int)
-            {
-                auto text = juce::String (v, decimals);
-                if (decimals == 0) text = juce::String (juce::roundToInt (v));
-                if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
-                return withMinus ((plus && text.getFloatValue() > 0.0f ? "+" : "") + text) + " dB";
-            })
-            .withValueFromStringFunction ([] (const juce::String& s) { return parseDb (plain (s)); })
-            .withLabel ("dB");
+        const bool percent = t.after.startsWithChar ('%');
+        if (percent || t.after.startsWithChar ('x'))
+        {
+            const float gain = percent ? t.number * 0.01f : t.number;
+            return gain > 0.0f ? 20.0f * std::log10 (gain) : t.low;
+        }
+        // on a control that only goes down from 0 dB the minus is understood
+        return t.high <= 0.0f && t.number > 0.0f && ! t.before.endsWithChar ('+') ? -t.number : t.number;
+    }
+
+    /** A number without a unit, on a control that shows a small unit or a thousand of them (Hz and kHz, ms and s): it is meant in
+        the one that is shown, unless only the other one makes sense ("200" typed over "2.35 kHz" is 200 Hz). All in the small unit. */
+    float withoutUnit (float number, float low, float high, bool showsThousands)
+    {
+        const float thousands = number * 1000.0f;
+        const bool fits = number >= low && number <= high;
+        return showsThousands && (thousands <= high || number < 10.0f || ! fits) ? thousands : number;
+    }
+
+    /** "250", "250 Hz", "2k", "2.35 kHz", "2k5", and a note: "E2", "C#3", "Bb2-20" (cents). */
+    float hertzOf (const Typed& t)
+    {
+        if (t.after.startsWithChar ('k')) return t.number * 1000.0f;
+        if (t.before.isNotEmpty() && t.before[0] >= 'a' && t.before[0] <= 'g' && t.before.length() <= 2) return parseHz (t.text);
+        if (t.after.isNotEmpty()) return t.number;
+        const float hz = withoutUnit (t.number, t.low, t.high, t.shown.contains ("khz"));
+        return hz < t.low && hz * 1000.0f >= t.low && hz * 1000.0f <= t.high ? hz * 1000.0f : hz;      // "3" over "155 Hz"
+    }
+
+    /** "350", "350ms", "0.35 s", "200 us". */
+    float millisecondsOf (const Typed& t, float low, float high)
+    {
+        if (t.after.startsWithChar ('s')) return t.number * 1000.0f;
+        if (t.after.startsWithChar ('u') || t.after.startsWithChar (0x00b5) || t.after.startsWithChar (0x03bc)) return t.number * 0.001f;
+        if (t.after.isNotEmpty()) return t.number;
+        return withoutUnit (t.number, low, high, ! t.shown.endsWith ("ms"));
+    }
+
+    Shown hzAttributes() { return { [] (float v, int) { return formatHz (v); }, hertzOf, "Hz" }; }
+    Shown percentAttributes (bool bipolar) { return { [bipolar] (float v, int) { return formatPercent (v, bipolar); }, numberOf, "%" }; }
+    Shown msAttributes() { return { [] (float v, int) { return formatMs (v); }, [] (const Typed& t) { return millisecondsOf (t, t.low, t.high); }, "ms" }; }
+
+    /** "0.0 dB", "−3.0 dB", "+2.5 dB"; `decimals` 0: "−62 dB". */
+    Shown decibels (int decimals, bool plus = true)
+    {
+        return { [decimals, plus] (float v, int)
+                 {
+                     auto text = juce::String (v, decimals);
+                     if (decimals == 0) text = juce::String (juce::roundToInt (v));
+                     if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
+                     return withMinus ((plus && text.getFloatValue() > 0.0f ? "+" : "") + text) + " dB";
+                 },
+                 decibelsOf, "dB" };
     }
 
     /** A room send: "Off" at its minimum. */
-    juce::AudioParameterFloatAttributes roomSend()
+    Shown roomSend()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int)
-            {
-                if (v <= limits::roomOffDb + 0.05f) return juce::String ("Off");
-                auto text = juce::String (v, 1);
-                if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
-                return withMinus (text) + " dB";
-            })
-            .withValueFromStringFunction ([] (const juce::String& s)
-            {
-                return s.containsIgnoreCase ("off") ? limits::roomOffDb : parseDb (plain (s));
-            })
-            .withLabel ("dB");
+        return { [] (float v, int)
+                 {
+                     if (v <= limits::roomOffDb + 0.05f) return juce::String ("Off");
+                     auto text = juce::String (v, 1);
+                     if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
+                     return withMinus (text) + " dB";
+                 },
+                 [] (const Typed& t) { return t.text.contains ("off") ? t.low : decibelsOf (t); }, "dB" };
     }
 
     /** Knobs of the hardware: 0..10 with one decimal ("3.8"). */
-    juce::AudioParameterFloatAttributes dial()
+    Shown dial()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1); })
-            .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s); });
+        return { [] (float v, int) { return juce::String (v, 1); },
+                 [] (const Typed& t) { return t.after.startsWithChar ('%') ? t.number * 0.1f : t.number; }, {} };
     }
 
     /** "8.0 ms" (one decimal below 100 ms), "380 ms", "1.20 s". */
-    juce::AudioParameterFloatAttributes millis()
+    Shown millis()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int)
-            {
-                if (v >= 1000.0f) return juce::String (v / 1000.0f, 2) + " s";
-                if (v >= 100.0f) return juce::String (juce::roundToInt (v)) + " ms";
-                return juce::String (v, v < 1.0f ? 2 : 1) + " ms";
-            })
-            .withValueFromStringFunction ([] (const juce::String& s)
-            {
-                const auto t = s.trim().toLowerCase();
-                float v = parseNumber (t);
-                if (t.endsWith ("s") && ! t.endsWith ("ms")) v *= 1000.0f;
-                return v;
-            })
-            .withLabel ("ms");
+        return { [] (float v, int)
+                 {
+                     if (v >= 1000.0f) return juce::String (v / 1000.0f, 2) + " s";
+                     if (v >= 100.0f) return juce::String (juce::roundToInt (v)) + " ms";
+                     return juce::String (v, v < 1.0f ? 2 : 1) + " ms";
+                 },
+                 [] (const Typed& t) { return millisecondsOf (t, t.low, t.high); }, "ms" };
     }
 
-    juce::AudioParameterFloatAttributes seconds()
+    Shown seconds()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) { return juce::String (v, v < 10.0f ? 2 : 1) + " s"; })
-            .withValueFromStringFunction ([] (const juce::String& s) { return s.trim().endsWithIgnoreCase ("ms") ? parseNumber (s) * 0.001f : parseNumber (s); })
-            .withLabel ("s");
+        return { [] (float v, int) { return juce::String (v, v < 10.0f ? 2 : 1) + " s"; },
+                 [] (const Typed& t) { return 0.001f * millisecondsOf (t, t.low * 1000.0f, t.high * 1000.0f); }, "s" };
     }
 
     /** "2 cm", "2.5 cm", "15 cm". */
-    juce::AudioParameterFloatAttributes centimetres()
+    Shown centimetres()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int)
-            {
-                const float r = std::round (v * 10.0f) / 10.0f;
-                const bool whole = std::abs (r - std::round (r)) < 0.05f || r >= 10.0f;
-                return (whole ? juce::String (juce::roundToInt (r)) : juce::String (r, 1)) + " cm";
-            })
-            .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s); })
-            .withLabel ("cm");
+        return { [] (float v, int)
+                 {
+                     const float r = std::round (v * 10.0f) / 10.0f;
+                     const bool whole = std::abs (r - std::round (r)) < 0.05f || r >= 10.0f;
+                     return (whole ? juce::String (juce::roundToInt (r)) : juce::String (r, 1)) + " cm";
+                 },
+                 [] (const Typed& t)
+                 {
+                     const float unit = t.after.startsWith ("mm") ? 0.1f : t.after.startsWith ("in") || t.after.startsWithChar ('"') ? 2.54f : 1.0f;
+                     return t.number * unit;
+                 },
+                 "cm" };
     }
 
-    /** "60 L", "C", "60 R". */
-    juce::AudioParameterFloatAttributes pan()
+    /** "60 L", "C", "60 R"; typed also "L60", "−60", "left". */
+    Shown pan()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int)
-            {
-                const int p = juce::roundToInt (v);
-                return p == 0 ? juce::String ("C") : juce::String (std::abs (p)) + (p < 0 ? " L" : " R");
-            })
-            .withValueFromStringFunction ([] (const juce::String& s)
-            {
-                const auto t = s.trim().toLowerCase();
-                if (t.startsWithChar ('c')) return 0.0f;
-                const float v = parseNumber (t);
-                return t.endsWithChar ('l') ? -std::abs (v) : v;
-            });
+        return { [] (float v, int)
+                 {
+                     const int p = juce::roundToInt (v);
+                     return p == 0 ? juce::String ("C") : juce::String (std::abs (p)) + (p < 0 ? " L" : " R");
+                 },
+                 [] (const Typed& t)
+                 {
+                     const auto side = std::isnan (t.number) ? t.text : t.before + t.after.trimCharactersAtStart ("%");
+                     const float amount = std::isnan (t.number) ? t.high : std::abs (t.number);
+                     if (side.startsWithChar ('c') || side.startsWith ("mid")) return 0.0f;
+                     if (side.startsWithChar ('l')) return -amount;
+                     if (side.startsWithChar ('r')) return amount;
+                     return t.number;
+                 },
+                 {} };
     }
 
-    juce::AudioParameterFloatAttributes position()
+    Shown position()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) { return positionName (v); })
-            .withValueFromStringFunction ([] (const juce::String& s)
-            {
-                const auto t = s.trim().toLowerCase();
-                if (t == "cap centre" || t == "cap center") return 0.0f;
-                if (t == "cap edge") return 0.22f;
-                if (t == "cone") return 0.5f;
-                if (t == "cone edge") return 1.0f;
-                const float v = parseNumber (t);
-                return t.endsWithChar ('%') ? v * 0.01f : v;
-            });
+        return { [] (float v, int) { return positionName (v); },
+                 [] (const Typed& t)
+                 {
+                     if (t.text == "capcentre" || t.text == "capcenter" || t.text == "centre" || t.text == "center") return 0.0f;
+                     if (t.text == "capedge") return 0.22f;
+                     if (t.text == "cone") return 0.5f;
+                     if (t.text == "coneedge" || t.text == "edge") return 1.0f;
+                     return t.after.startsWithChar ('%') || t.number > 1.0f ? t.number * 0.01f : t.number;
+                 },
+                 {} };
     }
 
-    juce::AudioParameterFloatAttributes whole (const juce::String& unit, bool plus = true, int decimals = 0)
+    Shown whole (const juce::String& unit, bool plus = true, int decimals = 0)
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([unit, plus, decimals] (float v, int)
-            {
-                auto text = decimals > 0 ? juce::String (v, decimals) : juce::String (juce::roundToInt (v));
-                if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
-                return withMinus ((plus && text.getFloatValue() > 0.0f ? "+" : "") + text) + (unit.isNotEmpty() ? " " + unit : juce::String());
-            })
-            .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s); })
-            .withLabel (unit);
+        return { [unit, plus, decimals] (float v, int)
+                 {
+                     auto text = decimals > 0 ? juce::String (v, decimals) : juce::String (juce::roundToInt (v));
+                     if (text.getFloatValue() == 0.0f) text = text.trimCharactersAtStart ("-");
+                     return withMinus ((plus && text.getFloatValue() > 0.0f ? "+" : "") + text) + (unit.isNotEmpty() ? " " + unit : juce::String());
+                 },
+                 numberOf, unit };
     }
 
-    juce::AudioParameterFloatAttributes ratio()
+    Shown ratio() { return { [] (float v, int) { return formatRatio (v); }, numberOf, {} }; }
+
+    Shown speaker()
     {
-        return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) { return formatRatio (v); })
-            .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s.upToFirstOccurrenceOf (":", false, false)); });
+        return { [] (float v, int) { return "Speaker " + juce::String (juce::roundToInt (v) + 1); }, [] (const Typed& t) { return t.number - 1.0f; }, {} };
     }
 
     using Group = juce::AudioProcessorParameterGroup;
@@ -376,11 +585,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeFloat (ids::gateThreshold, "Gate Threshold", linear (-90.0f, -20.0f, 0.1f), -62.0f, decibels (0, false)));
         g->addChild (percent (ids::gateStrength, "Gate Strength", 100.0f, 100.0f));
         g->addChild (makeFloat (ids::gateRelease, "Gate Release", logarithmic (1.0f, 300.0f), 15.0f, millis()));
-        g->addChild (makeBool (ids::gateListen, "Gate Listen to Removed", false));
+        g->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::gateListen, 1 }, "Gate Listen to Removed", false, juce::AudioParameterBoolAttributes().withAutomatable (false)));
         g->addChild (makeBool (ids::doublerOn, "Doubler", false));
         g->addChild (makeFloat (ids::doublerTime, "Doubler Time", skewed (2.0f, 30.0f, 12.0f, 0.01f), 8.0f, millis()));
         g->addChild (makeFloat (ids::outputGain, "Output", linear (-24.0f, 24.0f, 0.01f), 0.0f, decibels (1)));
-        g->addChild (makeChoice (ids::oversampling, "Oversampling", oversamplingNames, 1));
+        g->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::oversampling, 1 }, "Oversampling", oversamplingNames, 1, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
         g->addChild (makeBool (ids::bypass, "Bypass", false));
         layout.add (std::move (g));
     }
@@ -428,7 +637,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     }
     {
         auto g = group ("amp", "Amp");
-        g->addChild (std::make_unique<ModelChoice> (ids::ampModel, "Amp", ampNames(), 0));
+        g->addChild (std::make_unique<GrowingChoice> (ids::ampModel, "Amp", ampNames(), 0));
         g->addChild (makeBool (ids::ampPower, "Amp Power", true));
         g->addChild (makeBool (ids::ampStandby, "Amp Standby", false));
         g->addChild (makeChoice (ids::ampInput, "Amp Input", ampInputNames, 0));
@@ -449,12 +658,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         const juce::String n = l ? "Mic L " : "Mic R ";
         auto g = std::make_unique<Group> (l ? "micl" : "micr", l ? "Mic L" : "Mic R", " | ");
         g->addChild (makeBool (ids::mic (side, "on"), n + "On", true));
-        g->addChild (makeChoice (ids::mic (side, "model"), n + "Model", micNames(), l ? (int) MicModel::dynamic57 : (int) MicModel::ribbon121));
-        g->addChild (std::make_unique<ModelChoice> (ids::cab (side), (l ? "Cab L" : "Cab R"), cabNames(), 0));
-        g->addChild (makeFloat (ids::mic (side, "speaker"), n + "Speaker", linear (0.0f, 3.0f, 1.0f), l ? 0.0f : 3.0f,
-                                juce::AudioParameterFloatAttributes()
-                                    .withStringFromValueFunction ([] (float v, int) { return "Speaker " + juce::String (juce::roundToInt (v) + 1); })
-                                    .withValueFromStringFunction ([] (const juce::String& s) { return parseNumber (s) - 1.0f; })));
+        g->addChild (std::make_unique<GrowingChoice> (ids::mic (side, "model"), n + "Model", micNames(), l ? (int) MicModel::dynamic57 : (int) MicModel::ribbon121));
+        g->addChild (std::make_unique<GrowingChoice> (ids::cab (side), (l ? "Cab L" : "Cab R"), cabNames(), 0));
+        g->addChild (makeFloat (ids::mic (side, "speaker"), n + "Speaker", linear (0.0f, 3.0f, 1.0f), l ? 0.0f : 3.0f, speaker()));
         g->addChild (makeFloat (ids::mic (side, "pos"), n + "Position", linear (0.0f, 1.0f, 0.001f), l ? 0.22f : 0.48f, position()));
         g->addChild (makeFloat (ids::mic (side, "dist"), n + "Distance", linear (0.0f, limits::maxMicDistanceCm, 0.1f), l ? 2.0f : 15.0f, centimetres()));
         g->addChild (makeFloat (ids::mic (side, "level"), n + "Level", linear (-24.0f, 12.0f, 0.01f), 0.0f, decibels (1)));
@@ -489,7 +695,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeFloat (id ("dyn_thresh"), n + "Threshold", linear (-80.0f, 0.0f, 0.01f), -30.0f, decibels (1)));
         g->addChild (makeFloat (id ("dyn_attack"), n + "Attack", skewed (0.1f, 500.0f, 15.0f, 0.01f), 10.0f, msAttributes()));
         g->addChild (makeFloat (id ("dyn_release"), n + "Release", skewed (5.0f, 3000.0f, 200.0f, 0.1f), 150.0f, msAttributes()));
-        g->addChild (makeBool (id ("dyn_spectral"), n + "Spectral Dynamics", false));
+        g->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id ("dyn_spectral"), 1 }, n + "Spectral Dynamics", false, juce::AudioParameterBoolAttributes().withAutomatable (false)));
         g->addChild (makeFloat (id ("dyn_density"), n + "Spectral Density", linear (0.0f, 100.0f, 0.1f), 50.0f, percentAttributes (false)));
         g->addChild (makeBool (id ("dyn_tilt"), n + "Spectral Tilt", true));
         layout.add (std::move (g));
@@ -520,7 +726,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     {
         auto g = group ("reverb", "Reverb");
         g->addChild (makeBool (ids::reverbOn, "Reverb", true));
-        g->addChild (makeChoice (ids::reverbType, "Reverb Type", reverbTypeNames, (int) ReverbType::hall));
+        g->addChild (std::make_unique<GrowingChoice> (ids::reverbType, "Reverb Type", reverbTypeNames, (int) ReverbType::hall));
         g->addChild (makeFloat (ids::reverbPre, "Reverb Pre-Delay", linear (0.0f, 200.0f, 0.1f), 20.0f, millis()));
         g->addChild (tenth (ids::reverbSize, "Reverb Size", 6.0f));
         g->addChild (makeFloat (ids::reverbDecay, "Reverb Decay", skewed (0.2f, 12.0f, 2.4f, 0.01f), 2.4f, seconds()));
@@ -601,6 +807,58 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (tenth (ids::softGain, "Ember Gain", d.gain));
         g->addChild (tenth (ids::softTone, "Ember Tone", d.tone));
         g->addChild (tenth (ids::softVolume, "Ember Volume", d.volume));
+        layout.add (std::move (g));
+    }
+    {
+        const PhaserParams d;
+        auto g = group ("swirl", "Swirl");
+        g->addChild (makeBool (ids::phaserOn, "Swirl", true));
+        g->addChild (tenth (ids::phaserSpeed, "Swirl Speed", d.speed));
+        g->addChild (makeBool (ids::phaserFeedback, "Swirl Edge", d.feedback));
+        layout.add (std::move (g));
+    }
+    {
+        const DelayParams d;
+        auto g = group ("delay2", "Delay Type");
+        g->addChild (std::make_unique<GrowingChoice> (ids::delayType, "Delay Type", delayTypeNames, (int) d.type));
+        g->addChild (tenth (ids::delayMod, "Delay Modulation", 3.0f));      // a new delay moves a little; in DelayParams 0 is none
+        g->addChild (percent (ids::delayDuck, "Delay Ducking", 100.0f, d.duck));
+        layout.add (std::move (g));
+    }
+    {
+        const ReverbParams d;
+        auto g = group ("reverb2", "Reverb Motion");
+        g->addChild (tenth (ids::reverbMod, "Reverb Modulation", d.mod));
+        g->addChild (percent (ids::reverbDuck, "Reverb Ducking", 100.0f, d.duck));
+        g->addChild (makeBool (ids::reverbHold, "Reverb Hold", d.hold));
+        g->addChild (tenth (ids::reverbLow, "Reverb Low", d.low));
+        g->addChild (tenth (ids::reverbDiffusion, "Reverb Diffusion", d.diffusion));
+        g->addChild (tenth (ids::reverbShimmer, "Reverb Shimmer", d.shimmer));
+        g->addChild (tenth (ids::reverbDwell, "Reverb Dwell", d.dwell));
+        layout.add (std::move (g));
+    }
+    {
+        const ChorusParams d;
+        auto g = group ("chorus", "Chorus");
+        g->addChild (makeBool (ids::chorusOn, "Chorus", true));
+        g->addChild (std::make_unique<GrowingChoice> (ids::chorusMode, "Chorus Mode", chorusModeNames, (int) d.mode));
+        g->addChild (makeFloat (ids::chorusRate, "Chorus Rate", logarithmic (0.05f, 8.0f), d.rateHz, whole ("Hz", false, 2)));
+        g->addChild (tenth (ids::chorusDepth, "Chorus Depth", d.depth));
+        g->addChild (tenth (ids::chorusTone, "Chorus Tone", d.tone));
+        g->addChild (percent (ids::chorusWidth, "Chorus Width", 100.0f, 100.0f * d.width));
+        g->addChild (percent (ids::chorusMix, "Chorus Mix", 100.0f, 100.0f * d.mix));
+        layout.add (std::move (g));
+    }
+    {
+        const DoublerParams d;
+        auto g = group ("doubler", "Doubler");
+        g->addChild (percent (ids::doublerWidth, "Doubler Width", 100.0f, 100.0f * d.width));
+        g->addChild (percent (ids::doublerLoose, "Doubler Loose", 100.0f, 100.0f * d.loose));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = group ("input", "Input");
+        g->addChild (makeChoice (ids::inputChannel, "Input Channel", inputChannelNames, (int) InputChannel::automatic));
         layout.add (std::move (g));
     }
     return layout;

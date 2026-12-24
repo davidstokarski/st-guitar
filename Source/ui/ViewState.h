@@ -61,7 +61,7 @@ public:
     {
         if (on && ! (proc.readMic (0).cab == matchingCab (proc.readSettings().amp.model) && proc.readMic (1).cab == matchingCab (proc.readSettings().amp.model)))
         {
-            proc.undoManager.beginNewTransaction ("Link the cab to the amp");
+            proc.beginUndoStep ("Link the cab to the amp");
             setCabs (matchingCab (proc.readSettings().amp.model), true, true);
         }
         set ("cabLink", on ? 1 : 0);
@@ -89,6 +89,7 @@ public:
     void toggleSection (View v)
     {
         auto& p = proc.param (sectionParam (v));
+        proc.beginUndoStep (p.getName (64));
         p.beginChangeGesture();
         p.setValueNotifyingHost (sectionOn (v) ? 0.0f : 1.0f);
         p.endChangeGesture();

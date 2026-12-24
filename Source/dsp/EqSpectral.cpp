@@ -44,7 +44,7 @@ void SpectralDynamics::prepare (double sampleRate)
     fs = sampleRate;
     int order = 11;                                     // 2048 at 44.1 / 48 kHz: fine enough to tell the strings' tones apart
     for (int r = juce::nextPowerOfTwo (juce::roundToInt (fs / 48000.0)); r > 1; r >>= 1) ++order;
-    stft.prepare (juce::jmin (order, 14), 2, 2);
+    stft.prepare (juce::jmin (order, 14), order > 11);
     bins = stft.getNumBins();
     plain.prepare (2, stft.getLatencySamples());
     plain.setDelay (stft.getLatencySamples());
@@ -159,7 +159,7 @@ const float* SpectralDynamics::powerOf (Placement place) noexcept
     auto& out = power[(size_t) place];
     if (powerReady[(size_t) place]) return out.data();
     powerReady[(size_t) place] = true;
-    const auto *l = stft.getSideSpectrum (0), *r = stft.getSideSpectrum (1);
+    const auto *l = stft.getHeardSpectrum (0), *r = stft.getHeardSpectrum (1);
     const float norm = stft.getSineNormalisation() * stft.getSineNormalisation();
     for (int k = 0; k < bins; ++k)
     {
@@ -188,7 +188,7 @@ void SpectralDynamics::process (float* const* x, const float* const* heard, int 
         // the frames have to fill up before they may be heard
         running = true;
         stft.reset();
-        filling = 2 * stft.getFftSize();
+        filling = stft.getFftSize() + stft.getLatencySamples();
         for (auto& b : bands) b.wasOn = false;
     }
     filling = juce::jmax (0, filling - n);
@@ -200,7 +200,7 @@ void SpectralDynamics::process (float* const* x, const float* const* heard, int 
     {
         for (int c = 0; c < 2; ++c) std::copy_n (x[c], n, wet[c]);
         float* io[2] { wet[0], wet[1] };
-        stft.process (io, 2, heard, 2, n, [this] (StftProcessor&) { frame(); });
+        stft.process (io, heard, n, [this] (int piece) { frame (piece); });
     }
     for (int c = 0; c < 2; ++c) plain.processChannel (c, x[c], n);
     plain.advance (n);
@@ -212,73 +212,82 @@ void SpectralDynamics::process (float* const* x, const float* const* heard, int 
     }
 }
 
-void SpectralDynamics::frame() noexcept
+void SpectralDynamics::frame (int piece) noexcept
 {
-    powerReady.fill (false);
-    firstGain.fill (bins);
-    lastGain.fill (-1);
-    const float hop = (float) (stft.getHopSize() / fs);
-
-    for (int index = 0; index < limits::numBands; ++index)
+    if (piece == 0)
     {
-        auto& b = bands[(size_t) index];
-        if (! b.on) continue;
-        if (b.dirty) design (b);
-        if (! b.wasOn) { std::fill (b.level.begin(), b.level.end(), -100.0f); b.average = -60.0f; b.heardFor = 0.0f; b.wasOn = true; }
-        if (b.last < b.first) continue;
-        const auto& p = b.params;
-        const float* pw = powerOf (p.place);
+        powerReady.fill (false);
+        firstGain.fill (bins);
+        lastGain.fill (-1);
+    }
+    constexpr int last = SpectralFrames::own - 1, each = (limits::numBands + last - 1) / last;
+    if (piece == last) { applyGains(); return; }
+    for (int b = piece * each; b < juce::jmin (limits::numBands, (piece + 1) * each); ++b) runBand (b);
+}
 
-        // even out over frequency (up and down, so nothing moves), then dB with the tilt, then attack and release
-        const int s0 = juce::jmax (1, b.first - 8), s1 = juce::jmin (bins - 1, b.last + 8);
-        float y = pw[s0];
-        for (int k = s0; k <= s1; ++k)  { y = pw[k] + b.spread[(size_t) k] * (y - pw[k]); smooth[(size_t) k] = y; }
-        for (int k = s1; k >= s0; --k)  { y = smooth[(size_t) k] + b.spread[(size_t) k] * (y - smooth[(size_t) k]); smooth[(size_t) k] = y; }
-        float weights = 1.0e-9f, levels = 0.0f, loudest = -100.0f;
-        for (int k = b.first; k <= b.last; ++k)
-        {
-            const float now = 3.01029996f * fastLog2 (smooth[(size_t) k] + 1.0e-12f) + b.offset[(size_t) k];
-            float& e = b.level[(size_t) k];
-            e += (now > e ? b.attack : b.release) * (now - e);
-            const float w = std::abs (b.change[(size_t) k]);
-            weights += w;
-            levels += w * juce::jmax (-100.0f, e);
-            if (e > loudest) loudest = e;
-        }
-        const float mean = levels / weights;
-        if (mean > -90.0f)
-        {
-            b.heardFor += hop;
-            b.average += (1.0f - std::exp (-hop / juce::jmin (2.5f, b.heardFor))) * (mean - b.average);
-        }
-        const float threshold = p.dynAuto ? juce::jlimit (-80.0f, 0.0f, b.average + 6.0f) : p.threshold;
+void SpectralDynamics::runBand (int index) noexcept
+{
+    const float hop = (float) (stft.getHopSize() / fs);
+    auto& b = bands[(size_t) index];
+    if (! b.on) return;
+    if (b.dirty) design (b);
+    if (! b.wasOn) { std::fill (b.level.begin(), b.level.end(), -100.0f); b.average = -60.0f; b.heardFor = 0.0f; b.wasOn = true; }
+    if (b.last < b.first) return;
+    const auto& p = b.params;
+    const float* pw = powerOf (p.place);
 
-        const auto place = (size_t) p.place;
-        auto& g = gainDb[place];
-        if (firstGain[place] > lastGain[place]) std::fill (g.begin(), g.end(), 0.0f);
-        firstGain[place] = juce::jmin (firstGain[place], b.first);
-        lastGain[place] = juce::jmax (lastGain[place], b.last);
-        float amounts = 0.0f;
-        for (int k = b.first; k <= b.last; ++k)
-        {
-            const float a = amountFor (b.level[(size_t) k] - threshold);
-            g[(size_t) k] += b.change[(size_t) k] * a;
-            amounts += a * std::abs (b.change[(size_t) k]);
-        }
+    // even out over frequency (up and down, so nothing moves), then dB with the tilt, then attack and release
+    const int s0 = juce::jmax (1, b.first - 8), s1 = juce::jmin (bins - 1, b.last + 8);
+    float y = pw[s0];
+    for (int k = s0; k <= s1; ++k)  { y = pw[k] + b.spread[(size_t) k] * (y - pw[k]); smooth[(size_t) k] = y; }
+    for (int k = s1; k >= s0; --k)  { y = smooth[(size_t) k] + b.spread[(size_t) k] * (y - smooth[(size_t) k]); smooth[(size_t) k] = y; }
+    float weights = 1.0e-9f, levels = 0.0f, loudest = -100.0f;
+    for (int k = b.first; k <= b.last; ++k)
+    {
+        const float now = 3.01029996f * fastLog2 (smooth[(size_t) k] + 1.0e-12f) + b.offset[(size_t) k];
+        float& e = b.level[(size_t) k];
+        e += (now > e ? b.attack : b.release) * (now - e);
+        const float w = std::abs (b.change[(size_t) k]);
+        weights += w;
+        levels += w * juce::jmax (-100.0f, e);
+        if (e > loudest) loudest = e;
+    }
+    const float mean = levels / weights;
+    if (mean > -90.0f)
+    {
+        b.heardFor += hop;
+        b.average += (1.0f - std::exp (-hop / juce::jmin (2.5f, b.heardFor))) * (mean - b.average);
+    }
+    const float threshold = p.dynAuto ? juce::jlimit (-80.0f, 0.0f, b.average + 6.0f) : p.threshold;
 
-        auto& m = meters[(size_t) index];
-        m.dynDb.store (p.dynRange * amounts / weights, std::memory_order_relaxed);
-        m.levelDb.store (loudest, std::memory_order_relaxed);
-        m.thresholdDb.store (threshold, std::memory_order_relaxed);
-        for (int i = 0; i < kGrid; ++i)
-        {
-            float top = -1.0e6f;
-            const int to = juce::jmin (gridBins[(size_t) i].second, b.last);
-            for (int k = juce::jmax (gridBins[(size_t) i].first, b.first); k <= to; ++k) top = juce::jmax (top, b.level[(size_t) k]);
-            amount[(size_t) index][(size_t) i].store (amountFor (top - threshold), std::memory_order_relaxed);
-        }
+    const auto place = (size_t) p.place;
+    auto& g = gainDb[place];
+    if (firstGain[place] > lastGain[place]) std::fill (g.begin(), g.end(), 0.0f);
+    firstGain[place] = juce::jmin (firstGain[place], b.first);
+    lastGain[place] = juce::jmax (lastGain[place], b.last);
+    float amounts = 0.0f;
+    for (int k = b.first; k <= b.last; ++k)
+    {
+        const float a = amountFor (b.level[(size_t) k] - threshold);
+        g[(size_t) k] += b.change[(size_t) k] * a;
+        amounts += a * std::abs (b.change[(size_t) k]);
     }
 
+    auto& m = meters[(size_t) index];
+    m.dynDb.store (p.dynRange * amounts / weights, std::memory_order_relaxed);
+    m.levelDb.store (loudest, std::memory_order_relaxed);
+    m.thresholdDb.store (threshold, std::memory_order_relaxed);
+    for (int i = 0; i < kGrid; ++i)
+    {
+        float top = -1.0e6f;
+        const int to = juce::jmin (gridBins[(size_t) i].second, b.last);
+        for (int k = juce::jmax (gridBins[(size_t) i].first, b.first); k <= to; ++k) top = juce::jmax (top, b.level[(size_t) k]);
+        amount[(size_t) index][(size_t) i].store (amountFor (top - threshold), std::memory_order_relaxed);
+    }
+}
+
+void SpectralDynamics::applyGains() noexcept
+{
     // stereo / left / right per channel, then mid / side
     auto *l = stft.getSpectrum (0), *r = stft.getSpectrum (1);
     auto range = [this] (std::initializer_list<Placement> places)

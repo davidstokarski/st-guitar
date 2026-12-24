@@ -98,13 +98,14 @@ namespace
     bool wordy() { return std::getenv ("STG_IMAGE") != nullptr; }
 
     /** One guitar (mono in) through a preset, with only some of what makes it stereo. */
-    Thirds played (int preset, bool room, bool rack, bool doubler, double seconds = 3.0)
+    Thirds played (int preset, bool room, bool rack, bool doubler, double seconds = 3.0, const std::function<void (StGuitarProcessor&)>& more = {})
     {
         auto p = test::prepared (fs, 512, 1);
         p->presets.loadPreset (preset);
         if (! room) for (int s = 0; s < 2; ++s) test::set (*p, ids::mic (s, "room"), limits::roomOffDb);
         if (! rack) test::set (*p, ids::rackOn, 0.0f);
         if (! doubler) test::set (*p, ids::doublerOn, 0.0f);
+        if (more) more (*p);
         p->applyPendingChanges();
         p->getEngine().cab.waitForDesigns (5000);
         TestGuitar g;
@@ -132,7 +133,8 @@ static test::Suite presetImage ("image: the default and every factory preset", [
     for (int i = 0; i < (int) all.size(); ++i)
     {
         const auto name = i == 0 ? juce::String ("the defaults") : all[(size_t) i].name;
-        const bool doubled = [&] { names->presets.loadPreset (i); return test::get (*names, ids::doublerOn) > 0.5f; }();
+        names->presets.loadPreset (i);
+        const bool doubled = test::get (*names, ids::doublerOn) > 0.5f, space = test::get (*names, ids::reverbOn) > 0.5f && test::get (*names, ids::reverbMix) > 50.0f;
         std::cout << "    " << name << (doubled ? " (Doubler)" : "") << std::endl;
         const auto mics = played (i, false, false, false);
         std::cout << "      mics:       " << mics.text() << std::endl;
@@ -145,8 +147,40 @@ static test::Suite presetImage ("image: the default and every factory preset", [
         test::check (mics.correlation().first > 0.95f, name + ": the mics agree in every band: " + mics.text());
         test::check (std::abs (mics.all.balance()) < 1.0f && mics.lean().first < 4.0f, name + ": the image is in the middle, and stays there: " + mics.text());
         test::check (mics.lows.mono() > -0.3f && mics.mono().first > -0.5f, name + ": mono loses nothing: " + mics.text());
-        test::check (rack.lows.correlation() > 0.6f && rack.mono().first > -2.5f && std::abs (rack.all.balance()) < 1.5f, name + ": nor with room and rack: " + rack.text());
-        if (doubled) test::check (all4.lows.mono() > -1.5f && all4.mono().first > -4.0f && std::abs (all4.all.balance()) < 1.5f, name + ": nor doubled: " + all4.text());
+        // Where there is more space than guitar, the two sides have little in common, as in any room: that is 3 dB less in mono,
+        // a little more in an unlucky band. The lows still have to agree more than not.
+        test::check (rack.lows.correlation() > (space ? 0.4f : 0.6f) && rack.mono().first > (space ? -3.5f : -2.5f) && std::abs (rack.all.balance()) < 1.5f, name + ": nor with room and rack: " + rack.text());
+        // Two takes lose 3 dB in mono as well, and real ones up to 4.6 dB in their unluckiest third of an octave. The Doubler keeps
+        // what is below 120 Hz in the middle, so of 60 .. 180 Hz a guitar loses about 1 dB, 2 dB if all of it lies above that corner,
+        // and chance adds a little.
+        if (doubled) test::check (all4.lows.mono() > -2.2f && all4.mono().first > -4.6f && std::abs (all4.all.balance()) < 1.5f, name + ": no more than two players would, doubled: " + all4.text());
+    }
+});
+
+static test::Suite wideImage ("image: the Doubler with the Chorus's Wide has no more side than middle", []
+{
+    auto names = test::prepared();
+    const auto& all = names->presets.getPresets();
+    for (const char* name : { "Heavy Rhythm", "Clean Space", "Glass Clean" })
+    {
+        int preset = 0;
+        while (preset < (int) all.size() - 1 && all[(size_t) preset].name != name) ++preset;
+        const auto with = [&] (bool doubler, float width)
+        {
+            return played (preset, false, true, true, 6.0, [&] (StGuitarProcessor& p)
+            {
+                p.setRack (rackFromText ("chorus"));
+                test::set (p, ids::chorusOn, 1.0f);
+                test::set (p, ids::chorusMode, (float) ChorusMode::wide);
+                test::set (p, ids::doublerOn, doubler ? 1.0f : 0.0f);
+                test::set (p, ids::doublerWidth, width);
+            }).all.correlation();
+        };
+        const float alone = with (false, 100.0f), both = with (true, 100.0f), middle = with (true, 0.0f);
+        std::cout << "    " << name << ": Wide alone agrees by " << juce::String (alone, 2) << ", with the Doubler " << juce::String (both, 2) << ", with its takes in the middle " << juce::String (middle, 2) << std::endl;
+        test::check (both > -0.05f, juce::String (name) + ": the sides agree by " + juce::String (both, 2));
+        test::check (alone > 0.3f && alone < 0.7f, juce::String (name) + ": Wide without the Doubler agrees by " + juce::String (alone, 2));
+        test::check (std::abs (middle - alone) < 0.05f, juce::String (name) + ": Wide is not as wide when the Doubler's takes are in the middle, " + juce::String (middle, 2) + " instead of " + juce::String (alone, 2));
     }
 });
 

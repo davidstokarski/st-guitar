@@ -2,8 +2,6 @@
 #include "Settings.h"
 #include "AmpBlocks.h"
 
-#include <cstring>
-
 namespace stg::circuit
 {
 
@@ -114,6 +112,7 @@ public:
     void prepare (double sampleRate, int)
     {
         fs = inner.prepare (sampleRate);
+        twins.prepare (sampleRate);
         circuit.prepare (fs);
         ease = follow (0.025, sampleRate / kBlock);
         blockSeconds = 1.0 / sampleRate;
@@ -153,7 +152,7 @@ public:
         }
         silent = false;
 
-        if (linked && std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) != 0) { channels[1] = channels[0]; linked = false; }
+        if (twins.part (x, n)) channels[1] = channels[0];
 
         for (int start = 0; start < n; start += kBlock)
         {
@@ -172,12 +171,12 @@ public:
             {
                 if (moves || alone) for (size_t k = 0; k < step.size(); ++k) now.g[k] += step[k];
                 if (moves) now.stack.add (turn);
-                for (int ch = 0; ch < (linked ? 1 : 2); ++ch)
+                for (int ch = 0; ch < twins.channels(); ++ch)
                 {
                     auto& c = channels[(size_t) ch];
                     x[ch][i] = settled (inner.run ((double) x[ch][i], c.inner, [this, &c] (double v) { return circuit.tick (c, v, now); }));
                 }
-                if (linked) x[1][i] = x[0][i];
+                if (twins.linked()) x[1][i] = x[0][i];
             }
             now = to;
         }
@@ -206,7 +205,7 @@ private:
     Inner inner;
     double fs = 192000.0, ease = 0.0, blockSeconds = 0.0;
     bool fresh = true, silent = false;
-    bool linked = true;                                 // both channels have only ever had the same input: run one, copy it
+    Twins twins;
     float standbyGain = 1.0f, standbyStep = 0.001f;
     std::atomic<float> lamp { 1.0f };
 
@@ -214,7 +213,7 @@ private:
     {
         circuit.restart();
         for (auto& c : channels) { c = {}; circuit.reset (c); }
-        linked = true;
+        twins.reset();
     }
     std::array<double, Circuit::numKnobs> values() const noexcept
     {

@@ -26,9 +26,14 @@ juce::Colour thickenColour();
 juce::Colour bendColour();
 juce::Colour squeezeColour();
 juce::Colour emberColour();
+juce::Colour swirlColour();          // the Swirl pedal (a phaser)
 juce::Colour compColour();           // the Compressor
 juce::Colour delayColour();          // the Delay
 juce::Colour reverbColour();         // the Reverb
+juce::Colour chorusColour();         // the Chorus
+juce::Colour inTune();               // the tuner, when the string is
+juce::Colour inTarget();             // the input meter's target zone, when the playing is in it
+juce::Colour clipped();              // the meters' clip light
 /** The pedal board, the rack rails, a side that is off, an impulse-response cab: lines only, no glow. */
 juce::Colour grey();
 

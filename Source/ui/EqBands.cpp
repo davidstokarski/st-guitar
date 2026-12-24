@@ -5,8 +5,7 @@ namespace stg
 
 EqStep::EqStep (StGuitarProcessor& p, const juce::String& name) : proc (p)
 {
-    proc.apvts.copyState();                     // writes pending changes into the step they belong to
-    proc.undoManager.beginNewTransaction (name);
+    proc.beginUndoStep (name);
 }
 
 EqStep::~EqStep() { proc.apvts.copyState(); }
@@ -121,7 +120,7 @@ bool canSplit (const StGuitarProcessor& p, int band)
     return isUsed (p, band) && nextFree (p) >= 0 && juce::roundToInt (value (p, band, "place")) == (int) Placement::stereo;
 }
 
-bool split (StGuitarProcessor& p, ViewState& v, int band, bool midSide)
+bool split (StGuitarProcessor& p, int band, bool midSide)
 {
     if (! canSplit (p, band)) return false;
     const int other = nextFree (p);
@@ -132,7 +131,6 @@ bool split (StGuitarProcessor& p, ViewState& v, int band, bool midSide)
         set (p, other, "place", (float) (int) (midSide ? Placement::side : Placement::right));
         set (p, other, "used", 1.0f);
     }
-    v.setEqBand (band);
     return true;
 }
 
@@ -313,18 +311,18 @@ juce::PopupMenu placementMenu (StGuitarProcessor& p, int band)
     return m;
 }
 
-juce::PopupMenu splitMenu (StGuitarProcessor& p, ViewState& v, int band)
+juce::PopupMenu splitMenu (StGuitarProcessor& p, int band)
 {
     juce::PopupMenu m;
     const bool possible = canSplit (p, band);
     if (! possible)
         m.addSectionHeader (nextFree (p) < 0 ? "All eight bands are in use" : "Only a stereo band can be split");
-    m.addItem (juce::PopupMenu::Item ("Split into Left and Right").setEnabled (possible).setAction ([&p, &v, band] { split (p, v, band, false); }));
-    m.addItem (juce::PopupMenu::Item ("Split into Mid and Side").setEnabled (possible).setAction ([&p, &v, band] { split (p, v, band, true); }));
+    m.addItem (juce::PopupMenu::Item ("Split into Left and Right").setEnabled (possible).setAction ([&p, band] { split (p, band, false); }));
+    m.addItem (juce::PopupMenu::Item ("Split into Mid and Side").setEnabled (possible).setAction ([&p, band] { split (p, band, true); }));
     return m;
 }
 
-juce::PopupMenu bandMenu (StGuitarProcessor& p, ViewState& v, int band, std::function<void()> type)
+juce::PopupMenu bandMenu (StGuitarProcessor& p, int band, std::function<void()> type)
 {
     const auto b = p.readBand (band);
     juce::PopupMenu m;
@@ -357,7 +355,7 @@ juce::PopupMenu bandMenu (StGuitarProcessor& p, ViewState& v, int band, std::fun
     if (type) m.addItem (juce::PopupMenu::Item ("Enter Value...").setAction (std::move (type)));
     if (st::dsp::eq::hasGain (b.shape)) m.addItem (juce::PopupMenu::Item ("Invert Gain").setAction (chooser (p, band, "gain", -b.gain, "Invert gain")));
     m.addItem (juce::PopupMenu::Item ("Band On").setTicked (b.on).setAction ([&p, band] { toggle (p, band); }));
-    m.addSubMenu ("Split", splitMenu (p, v, band));
+    m.addSubMenu ("Split", splitMenu (p, band));
     m.addSeparator();
     m.addItem (juce::PopupMenu::Item ("Delete Band").setAction ([&p, band] { remove (p, band); }));
     return m;

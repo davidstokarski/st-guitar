@@ -102,6 +102,33 @@ namespace
         test::set (p, ids::reaperDrive, 10.0f);
         test::set (p, ids::reaperVolume, 0.0f);
     });
+    // a knob of each head under the pointer: its value in place of its name
+    void touch (StGuitarEditor& e, const juce::String& knob)
+    {
+        auto& h = *dynamic_cast<AmpView&> (e.getViewComponent (View::amp)).getControl (knob);
+        h.mouseEnter (mouse (h, h.getLocalBounds().getCentre().toFloat()));
+        for (int i = 0; i < 40; ++i) e.stepFrame (1.0 / 60.0);
+    }
+    struct Touched
+    {
+        test::Shot shot;
+        Touched (const char* name, AmpModel m, const juce::String& knob, const juce::String& other = {})
+            : shot (name, [m] (StGuitarProcessor& p) { test::showView (p, View::amp); test::set (p, ids::ampModel, (float) (int) m); },
+                    [knob, other] (StGuitarEditor& e) { touch (e, knob); if (other.isNotEmpty()) touch (e, other); }) {}
+    };
+    Touched tightValue ("4D_amp_value", AmpModel::tight, ids::ampResonance, ids::ampGain), reaperValue ("4E_reaper_value", AmpModel::reaper, ids::reaperPresence, ids::reaperDrive),
+            chimeValue ("4F_chime_value", AmpModel::chime, ids::chimeBrilliant), glassValue ("4G_glass_value", AmpModel::glass, ids::glassReverb, ids::glassSpeed),
+            stormValue ("4I_storm_value", AmpModel::brit, ids::britPresence);
+    // a file dragged over the left side; one on the right that couldn't be read; the pointer on the footer's oversampling
+    test::Shot dropped ("4J_cab_drop", [] (StGuitarProcessor& p) { test::showView (p, View::cab); }, [] (StGuitarEditor& e)
+    {
+        auto& cab = dynamic_cast<CabView&> (e.getViewComponent (View::cab));
+        cab.fileDragEnter ({ "/Cabs/Modern 4x12 with a 57 near the cap edge and a ribbon 2 cm.wav" }, cab.getWidth() / 3, cab.getHeight() / 2);
+        cab.getPanel (1).loadFile (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Cab 12 take 3.wav"));
+        auto& f = e.getFooter();
+        f.mouseMove (mouse (f, f.getLocalBounds().getCentre().toFloat()));
+        for (int i = 0; i < 40; ++i) e.stepFrame (1.0 / 60.0);
+    });
     // the right side's room send on and phase off, the left mic in the middle of the cap: the panels' other states
     test::Shot panelStates ("4C_cab_panel_states", [] (StGuitarProcessor& p)
     {
@@ -337,9 +364,197 @@ static test::Suite ampControls ("amp view: every control on the head works", []
     w.frames (2);
     press (ids::britInput, 1.0f);
     test::check (juce::roundToInt (test::get (*w.p, ids::britInput)) == 1 && juce::roundToInt (test::get (*w.p, ids::ampInput)) == 0, "Storm's own Low input, Tight's as it was");
+    test::check (amp.getControl (ids::britInput, 1.0f)->getTooltip().contains ("turn Master up"), "it is so much quieter that its tooltip says what to do");
     press (ids::britInput, 0.0f);
     test::check (juce::roundToInt (test::get (*w.p, ids::britInput)) == 0, "and its High input");
     test::check (amp.getDock().size() == (int) AmpModel::count, "the dock has the amps there are");
+});
+
+static test::Suite ampValues ("amp view: a touched knob shows its value in place of its name", []
+{
+    Window w (View::amp);
+    auto& amp = w.amp();
+    auto picture = [&amp] { return amp.createComponentSnapshot (amp.getLocalBounds(), true, 2.0f); };
+    auto unlike = [] (const juce::Image& a, const juce::Image& b, juce::Rectangle<int> area, bool inside)
+    {
+        const juce::Image::BitmapData p (a, juce::Image::BitmapData::readOnly), q (b, juce::Image::BitmapData::readOnly);
+        int n = 0;
+        for (int y = 0; y < a.getHeight(); ++y)
+            for (int x = 0; x < a.getWidth(); ++x)
+                if ((area * 2).contains (x, y) == inside) n += p.getPixelColour (x, y) != q.getPixelColour (x, y) ? 1 : 0;
+        return n;
+    };
+    for (auto [model, id] : { std::pair { AmpModel::tight, ids::ampResonance }, std::pair { AmpModel::reaper, ids::reaperPresence }, std::pair { AmpModel::chime, ids::chimeBrilliant },
+                              std::pair { AmpModel::glass, ids::glassReverb }, std::pair { AmpModel::brit, ids::britPresence } })
+    {
+        const juce::String head = ampName (model);
+        test::set (*w.p, ids::ampModel, (float) (int) model);
+        w.frames (90);
+        auto& h = *amp.getControl (id);
+        const auto area = amp.getValueArea (h);
+        const auto middle = h.getLocalBounds().getCentre().toFloat();
+        const auto before = picture();
+        h.mouseEnter (mouse (h, middle));
+        w.frames (30);
+        const auto touched = picture();
+        test::check (amp.getValueShown (h) > 0.99f && unlike (before, touched, area, true) > 200, head + ": its value shows");
+        test::check (unlike (before, touched, area, false) == 0, "and nothing else changes");
+        h.mouseDown (mouse (h, middle, {}, middle));
+        h.mouseDrag (mouse (h, middle + juce::Point<float> (0.0f, -30.0f), {}, middle, 1, true));
+        w.frames (2);
+        test::check (unlike (touched, picture(), area, true) > 50, "it follows a drag");
+        h.mouseDrag (mouse (h, middle, {}, middle, 1, true));
+        h.mouseUp (mouse (h, { -200.0f, -200.0f }, {}, middle, 1, true));
+        w.frames (60);
+        test::check (juce::exactlyEqual (amp.getValueShown (h), 0.0f) && unlike (before, picture(), amp.getLocalBounds(), true) == 0, "let go: its name again, as if nothing had been there");
+        wheel (h, 0.1f);
+        w.frames (8);
+        test::check (amp.getValueShown (h) > 0.5f, "the wheel shows it too");
+        h.finish();
+        w.frames (60);
+        test::check (juce::exactlyEqual (amp.getValueShown (h), 0.0f), "until it is over");
+    }
+});
+
+static test::Suite files ("cab view: impulse responses dropped on a side, and the files beside them", []
+{
+    auto dir = juce::File::createTempFile ("stg-cab-files"), other = dir.getChildFile ("Other");
+    other.createDirectory();
+    auto write = [] (const juce::File& file, float level)
+    {
+        std::unique_ptr<juce::OutputStream> out (file.createOutputStream().release());
+        juce::AudioBuffer<float> b (1, 400);
+        for (int i = 0; i < 400; ++i) b.setSample (0, i, level * std::exp (-(float) i / 50.0f));
+        auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24));
+        if (writer != nullptr) writer->writeFromAudioSampleBuffer (b, 0, 400);
+        return file;
+    };
+    const auto two = write (dir.getChildFile ("Cab 2.wav"), 0.5f), ten = write (dir.getChildFile ("cab 10.wav"), 0.4f), twenty = write (dir.getChildFile ("Cab 20.wav"), 0.3f);
+    const auto apart = write (other.getChildFile ("Apart.wav"), 0.2f), broken = dir.getChildFile ("Cab 11.wav");
+    broken.replaceWithText ("broken");
+    dir.getChildFile ("Read me.txt").replaceWithText ("text");
+    write (dir.getChildFile (".Cab 1.wav"), 0.1f);
+
+    Window w (View::cab);
+    auto& cab = w.cab();
+    auto name = [&w] (int side) { return w.p->getImpulseResponseName (side); };
+    auto undo = [&w] { w.p->apvts.copyState(); w.p->undoManager.undo(); };
+    const int left = cab.getWidth() / 4, right = cab.getWidth() * 3 / 4, y = cab.getHeight() / 2;
+
+    // over a side: it lights up and says so, and only a sound file does that
+    test::check (! cab.isInterestedInFileDrag ({ dir.getChildFile ("Read me.txt").getFullPathName() }) && cab.isInterestedInFileDrag ({ ten.getFullPathName() }), "sound files only");
+    cab.fileDragEnter ({ ten.getFullPathName() }, left, y);
+    w.frames (20);
+    test::check (cab.getDropSide() == 0 && cab.getNoteShown (0) > 0.95f && cab.getNote (0) == "cab 10" && cab.getNoteShown (1) < 0.05f, "over the left side: it shows");
+    cab.fileDragMove ({ ten.getFullPathName() }, right, y);
+    w.frames (30);
+    test::check (cab.getDropSide() == 1 && cab.getNoteShown (1) > 0.95f && cab.getNoteShown (0) < 0.05f, "the hand goes on to the right one");
+    cab.fileDragExit ({});
+    w.frames (30);
+    test::check (cab.getDropSide() == -1 && cab.getNoteShown (1) < 0.05f && ! w.p->hasImpulseResponse (1), "and away: nothing has happened");
+
+    auto plays = [&w] (int side) { return test::get (*w.p, ids::mic (side, "on")) > 0.5f; };
+    test::set (*w.p, ids::mic (1, "on"), 0.0f);
+    cab.filesDropped ({ dir.getChildFile ("Read me.txt").getFullPathName(), ten.getFullPathName() }, right, y);
+    test::check (name (1) == "cab 10" && ! w.p->hasImpulseResponse (0), "dropped on the right: " + name (1));
+    // the side was off: it goes on with the file, in one step
+    test::check (plays (1), "and heard: the side is on");
+    undo();
+    test::check (! w.p->hasImpulseResponse (1) && ! plays (1), "undo: no file, and the side is off again");
+    w.p->undoManager.redo();
+    test::check (name (1) == "cab 10" && plays (1), "redo: both again");
+    // (a panel lies on the view, a drop there comes to the same place)
+    const auto onPanel = cab.getLocalPoint (&cab.getPanel (0), cab.getPanel (0).getLocalBounds().getCentre());
+    cab.filesDropped ({ apart.getFullPathName() }, onPanel.x, onPanel.y);
+    test::check (name (0) == "Apart" && name (1) == "cab 10", "dropped on the left panel");
+
+    // the files beside it, in the order of their numbers, each a step of its own; the broken one is passed over
+    auto& panel = cab.getPanel (1);
+    test::check (panel.fileBeside (-1) == two && panel.fileBeside (1) == broken, "its neighbours: " + panel.fileBeside (-1).getFileName() + ", " + panel.fileBeside (1).getFileName());
+    panel.stepFile (1);
+    w.frames (30);
+    test::check (name (1) == "Cab 20" && cab.getNoteShown (1) < 0.05f, "on to the next that can be read: " + name (1));
+    test::check (panel.fileBeside (1) == juce::File(), "the last one");
+    test::set (*w.p, ids::mic (1, "on"), 0.0f);
+    panel.stepFile (-1);
+    test::check (name (1) == "cab 10" && ! plays (1), "a step along the files leaves a side off that is off");
+    test::set (*w.p, ids::mic (1, "on"), 1.0f);
+    panel.stepFile (1);
+    panel.stepFile (1);
+    test::check (name (1) == "Cab 20", "stays");
+    undo();
+    test::check (name (1) == "cab 10" && panel.fileBeside (-1) == two, "undo: the file before, and its own neighbours");
+    auto& menu = *panel.getControl (ids::mic (1, "model"));
+    const float mic = menu.getParameter().getValue();
+    wheel (menu, 0.1f);
+    w.frames (1);
+    test::check (name (1) == "Cab 2" && juce::exactlyEqual (menu.getParameter().getValue(), mic), "the wheel over its name goes up the list: " + name (1));
+    test::check (cab.getPanel (0).fileBeside (1) == juce::File() && cab.getPanel (0).getFolder() == other, "the other side has its own folder");
+    // one turn of the wheel through several files is one undo step, and the next turn another
+    dynamic_cast<ParameterControl&> (menu).finish();
+    wheel (menu, -0.1f);
+    wheel (menu, -0.1f);
+    test::check (name (1) == "Cab 20", "two notches down the list: " + name (1));
+    undo();
+    test::check (name (1) == "Cab 2", "one undo takes back both: " + name (1));
+    dynamic_cast<ParameterControl&> (menu).finish();
+    wheel (menu, -0.1f);
+    dynamic_cast<ParameterControl&> (menu).finish();
+    wheel (menu, 0.1f);
+    test::check (name (1) == "Cab 2", "one turn down, one up: " + name (1));
+    undo();
+    test::check (name (1) == "cab 10", "each is a step: " + name (1));
+    undo();
+
+    // what a screen reader reads is the file
+    const auto handler = menu.createAccessibilityHandler();
+    test::check (handler->getValueInterface()->getCurrentValueAsString() == "Cab 2", "read out by its name");
+
+    // a broken file says so for a while and changes nothing
+    cab.filesDropped ({ broken.getFullPathName() }, right, y);
+    w.frames (30);
+    test::check (name (1) == "Cab 2" && cab.getNoteShown (1) > 0.95f && cab.getNote (1).contains ("can't be read"), cab.getNote (1));
+    w.frames (8 * 60);
+    test::check (cab.getNoteShown (1) < 0.05f, "and is gone after a while");
+
+    // a new window starts where the last file came from, a session with its own folders
+    Window fresh (View::cab);
+    test::check (fresh.cab().getPanel (0).getFolder() == dir, "a new window looks where the last file came from");
+    juce::MemoryBlock state;
+    w.p->getStateInformation (state);
+    Window again (View::cab, [&state] (StGuitarProcessor& p) { p.setStateInformation (state.getData(), (int) state.getSize()); });
+    test::check (again.cab().getPanel (1).fileBeside (1) == ten && again.cab().getPanel (0).getFolder() == other, "a session knows its files' neighbours");
+    dir.deleteRecursively();
+    test::check (again.cab().getPanel (1).fileBeside (1) == juce::File(), "and does without when they are gone");
+
+    // a long name keeps its beginning and its end
+    const auto cut = MicPanel::shortened ("Modern 4x12 Speaker A Dynamic 57 Cap Edge 2 cm Take 12", [] (const juce::String& t) { return t.length() <= 24; });
+    test::check (cut.length() <= 24 && cut.startsWith ("Modern 4x1") && cut.endsWith ("Take 12"), cut);
+});
+
+static test::Suite pictures ("views: one that nobody looks at lets go of its pictures, and has them before it is seen again", []
+{
+    Window w (View::amp);
+    auto& amp = w.amp();
+    auto show = [&] { return w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f); };
+    (void) show();
+    const auto bytes = [&amp] { return amp.getArt().imageBytes(); };
+    const size_t had = bytes();
+    w.e->getViewState().setView (View::effects);
+    w.frames (10 * 60);
+    test::check (had > 0 && bytes() == had, "10 s away: still there, " + juce::String ((double) had / 1048576.0, 1) + " MB");
+    w.frames (12 * 60);
+    test::check (bytes() == 0, "gone after 20 s");
+    auto& notch = w.e->getBar().notch;
+    const auto icon = juce::Point<float> (Notch::iconX ((int) View::amp) - Notch::originX, Notch::iconY - Notch::originY);
+    notch.mouseMove (mouse (notch, icon));
+    w.frames (2);
+    test::check (bytes() == 0, "crossing its icon does nothing");
+    w.frames (4);
+    test::check (bytes() == had, "resting on it draws them");
+    notch.mouseExit (mouse (notch, {}));
+    w.frames (22 * 60);
+    test::check (bytes() == 0, "not chosen: gone again");
 });
 
 static test::Suite matching ("amp view: picking an amp brings its cab", []
@@ -781,9 +996,9 @@ static test::Suite frameTime ("amp and cab views: a frame of the window at 2x un
         test::set (*w.p, ids::cab (1), (float) (int) (model == AmpModel::chime ? CabModel::reaper4x12 : matchingCab (model)));   // (a split one, too)
         w.frames (30);
         (void) w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f);       // the first paint renders the art
-        std::vector<double> times;
+        juce::Image picture (juce::Image::ARGB, 2 * w.e->getWidth(), 2 * w.e->getHeight(), true);
         constexpr int n = 40;
-        for (int i = 0; i < n; ++i)
+        test::frameTime (juce::String (viewName (v)) + " view, " + ampName (model) + ", whole window at 2x", 10.0, n, [&] (int i)
         {
             w.p->getEngine().levelOverride.store (0.4f + 0.3f * std::sin ((float) i * 0.4f));
             if (v == View::amp || v == View::cab)                         // the pointer sweeps along the dock
@@ -793,15 +1008,11 @@ static test::Suite frameTime ("amp and cab views: a frame of the window at 2x un
             }
             w.e->stepFrame (1.0 / 60.0);
             const double t0 = test::threadMs();
-            (void) w.e->createComponentSnapshot (w.e->getLocalBounds(), true, 2.0f);
-            times.push_back (test::threadMs() - t0);
-        }
-        std::sort (times.begin(), times.end());
-        const double median = times[times.size() / 2], best = times.front(), worst = times.back();
-        std::cout << "    " << viewName (v) << " view, " << ampName (model) << ", whole window at 2x: median " << juce::String (median, 2) << " ms a frame (best "
-                  << juce::String (best, 2) << ", worst " << juce::String (worst, 2) << ")" << std::endl;
-        // the median: other work on the machine (builds, other tests) only ever adds time
-        test::check (median < 10.0, juce::String (viewName (v)) + ": " + juce::String (median, 2) + " ms a frame");
+            juce::Graphics g (picture);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            w.e->paintEntireComponent (g, true);
+            return test::threadMs() - t0;
+        });
     }
 });
 

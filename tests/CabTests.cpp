@@ -1,5 +1,6 @@
 #include "Harness.h"
 #include "Guitar.h"
+#include "dsp/CabFile.h"
 #include <complex>
 #include <thread>
 
@@ -115,6 +116,12 @@ namespace
 
     void measured (bool ok, const juce::String& what) { if (ok) std::cout << "    " << what << std::endl; test::check (ok, what); }
     std::vector<float> designed (const CabDesignInput& in, double fs = 48000.0) { return CabDesign::design (in, fs, (int) (fs * 0.5)); }
+    /** What all designs share is kept only while somebody holds it and takes longer to make than a design: for suites with many. */
+    struct HeldTables
+    {
+        CabDesigner any;
+        HeldTables() { any.prepare (48000.0, 4096); }
+    };
 
     /** A cab, played in chunks; after a chunk that asked the worker for something it waits for it (as a bounce would want). */
     struct Rig
@@ -186,6 +193,7 @@ namespace
 //==============================================================================
 static test::Suite character ("cab: each mic shows its character", []
 {
+    const HeldTables held;
     // the same place for all: the cap edge at 8 cm; differences between mics are the mics
     std::vector<Spectrum> s;
     for (int m = 0; m < (int) MicModel::count; ++m) s.emplace_back (designed (input ((MicModel) m, 0.22f, 8.0f)), 48000.0);
@@ -238,6 +246,7 @@ static test::Suite character ("cab: each mic shows its character", []
 
 static test::Suite proximity ("cab: proximity bass and distance", []
 {
+    const HeldTables held;
     auto bass = [] (MicModel m, float cm) { Spectrum s (designed (input (m, 0.3f, cm)), 48000.0); return s.at (100.0, 0.5) - s.band (800.0, 1600.0); };
     float gain[(int) MicModel::count];
     juce::String text;
@@ -285,6 +294,7 @@ static test::Suite proximity ("cab: proximity bass and distance", []
 
 static test::Suite place ("cab: the cap is brighter, the cone edge darker", []
 {
+    const HeldTables held;
     for (int m = 0; m < (int) MicModel::count; ++m)
     {
         Spectrum cap (designed (input ((MicModel) m, 0.0f, 2.0f)), 48000.0), edge (designed (input ((MicModel) m, 1.0f, 2.0f)), 48000.0);
@@ -303,6 +313,7 @@ static test::Suite place ("cab: the cap is brighter, the cone edge darker", []
 
 static test::Suite together ("cab: every mic hears the sound at the same moment", []
 {
+    const HeldTables held;
     // the delay between two designs over the whole range that matters: the slope of the phase between them, 300 Hz .. 4 kHz
     float most = 0.0f;
     juce::String where;
@@ -330,6 +341,7 @@ static test::Suite together ("cab: every mic hears the sound at the same moment"
 
 static test::Suite addUp ("cab: two mics add up, Phase turns one round", []
 {
+    const HeldTables held;
     Rig rig (48000.0);
     for (auto& m : rig.p.mics) { m.pan = 0.0f; m.levelDb = 0.0f; m.roomOn = false; }
     for (float cm : { 2.0f, 15.0f, 30.0f })
@@ -367,12 +379,10 @@ static test::Suite convolution ("cab: the convolution is exact, at every rate, a
         for (size_t i = 0; i < file->samples.size(); ++i) file->samples[i] = (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-(float) i / (float) (fs * 0.2));
         file->samples[0] = (float) std::sqrt (0.1 * fs);                     // its direct sound
         // what the cab makes of it: lined up and brought to the designs' loudness
-        CabDesigner designer;
-        designer.prepare (fs, (int) (CabDesign::responseSeconds * fs));
-        auto played = file->samples;
-        played.resize (played.size() + 1000, 0.0f);
-        played.resize ((size_t) designer.align (played.data(), (int) file->samples.size(), (int) played.size()));
-        designer.normalise (played.data(), (int) played.size());
+        CabFile ready;
+        ready.read (file);
+        std::vector<float> played (file->samples.size() + 1000, 0.0f);
+        played.resize ((size_t) ready.write (fs, played.data(), (int) played.size()));
         Rig rig (fs, solo (MicModel::dynamic57, 0.2f, 2.0f));
         rig.cab.setImpulseResponse (0, file);
         rig.quiet (kMaxChunk);
@@ -409,6 +419,7 @@ static test::Suite convolution ("cab: the convolution is exact, at every rate, a
 
 static test::Suite rates ("cab: the same response at 44.1 to 192 kHz", []
 {
+    const HeldTables held;
     for (auto in : { input (MicModel::dynamic57, 0.22f, 2.0f), input (MicModel::ribbon121, 0.48f, 15.0f, 3), input (MicModel::small84, 1.0f, 30.0f, 2) })
     {
         const auto ref = designed (in, 48000.0);
@@ -577,6 +588,7 @@ static test::Suite off ("cab: a side that is off is silent, the room is off at i
 
 static test::Suite files ("cab: impulse responses from files, at another rate", []
 {
+    const HeldTables held;
     // a response at 44.1 kHz (a design of our own, so we know what it should sound like) in a 96 kHz session
     const auto want = CabDesign::design (input (MicModel::large87, 0.7f, 10.0f, 1), 44100.0, 8192);
     auto dir = juce::File::createTempFile ("stg-cab-ir");
@@ -667,8 +679,94 @@ static test::Suite files ("cab: impulse responses from files, at another rate", 
     dir.deleteRecursively();
 });
 
+static test::Suite allFiles ("cab: impulse responses in every usual kind of file, and those that are none", []
+{
+    auto dir = juce::File::createTempFile ("stg-cab-kinds");
+    dir.createDirectory();
+    struct Kind { bool aiff; int bits; bool floats; double rate; int channels; };
+    using Sample = std::function<float (int, double)>;                                      // channel, seconds
+    auto write = [&dir] (const juce::String& name, const Kind& k, double seconds, const Sample& sample)
+    {
+        const auto file = dir.getChildFile (name + (k.aiff ? ".aiff" : ".wav"));
+        juce::AudioBuffer<float> b (k.channels, juce::roundToInt (seconds * k.rate));
+        for (int c = 0; c < k.channels; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, sample (c, i / k.rate));
+        std::unique_ptr<juce::OutputStream> out (file.createOutputStream().release());
+        const auto options = juce::AudioFormatWriterOptions().withSampleRate (k.rate).withNumChannels (k.channels).withBitsPerSample (k.bits)
+                                 .withSampleFormat (k.floats ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint : juce::AudioFormatWriterOptions::SampleFormat::integral);
+        auto writer = k.aiff ? juce::AiffAudioFormat().createWriterFor (out, options) : juce::WavAudioFormat().createWriterFor (out, options);
+        if (writer != nullptr) writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        return file;
+    };
+    auto thump = [] (double t) { return t < 0.0 ? 0.0f : (float) (0.6 * std::exp (-t * 120.0) * std::cos (2.0 * juce::MathConstants<double>::pi * 180.0 * t)); };
+    auto p = test::prepared();
+    auto taken = [&p] (int side = 0) { return p->getEngine().cab.getImpulseResponse (side); };
+
+    // every kind says the same
+    std::vector<Kind> kinds { { false, 16, false, 44100.0, 1 }, { false, 24, false, 48000.0, 2 }, { false, 32, false, 96000.0, 1 }, { false, 32, true, 44100.0, 2 }, { false, 24, false, 88200.0, 1 },
+                              { false, 24, false, 176400.0, 1 }, { false, 32, true, 192000.0, 1 }, { false, 16, false, 22050.0, 1 }, { true, 16, false, 44100.0, 2 }, { true, 24, false, 48000.0, 1 }, { true, 24, false, 96000.0, 2 } };
+    for (auto& k : kinds)
+    {
+        const auto name = juce::String (k.rate / 1000.0, 1) + " kHz " + juce::String (k.bits) + (k.floats ? " bit float " : " bit ") + (k.channels == 1 ? "mono" : "stereo") + (k.aiff ? " aiff" : " wav");
+        const auto read = p->loadImpulseResponse (0, write (name, k, 0.05, [&] (int, double t) { return thump (t); }));
+        const auto ir = taken();
+        float worst = 1.0f;
+        if (read && ir != nullptr && ir->samples.size() > 100 && std::abs (ir->sampleRate - k.rate) < 0.5)
+        {
+            worst = 0.0f;
+            for (size_t i = 0; i < ir->samples.size(); ++i) worst = juce::jmax (worst, std::abs (ir->samples[i] - thump ((double) i / k.rate)));
+        }
+        test::check (worst < 1.0e-4f, name + ": within " + juce::String (worst, 6) + (read.failed() ? " " + read.getErrorMessage() : juce::String()));
+        test::check (p->getImpulseResponseName (0) == name, "named by its file");
+    }
+
+    // the sound far into a long file: silence before it is left out, and it is cut to a second without a step
+    const Kind wav { false, 24, false, 48000.0, 1 };
+    juce::Random random (5);
+    test::check (p->loadImpulseResponse (0, write ("Long", wav, 6.0, [&] (int, double t) { return t < 2.5 ? 0.0f : 0.5f * (random.nextFloat() - 0.5f); })), "a long file");
+    auto ir = taken();
+    test::check (ir != nullptr && ir->samples.size() == 48000, "a second of it");
+    if (ir != nullptr && ir->samples.size() == 48000)
+    {
+        const auto& v = ir->samples;
+        auto first = std::find_if (v.begin(), v.end(), [] (float s) { return std::abs (s) > 0.01f; }) - v.begin();
+        test::check (std::abs ((double) first - 480.0) < 20.0, "from 10 ms before its sound: " + juce::String ((int) first) + " samples");
+        auto loudest = [&v] (size_t from, size_t to) { float m = 0.0f; for (size_t i = from; i < to; ++i) m = juce::jmax (m, std::abs (v[i])); return m; };
+        test::check (loudest (40000, 43000) > 0.24f && loudest (47900, 48000) < 0.001f, "and it fades out");
+    }
+    test::check (p->loadImpulseResponse (0, write ("Tail", wav, 0.9, [&] (int, double t) { return t < 0.02 ? thump (t) : 0.0f; })) && taken()->samples.size() < 1000, "silence after it isn't kept");
+
+    // two channels that cancel: the louder one, not the thin rest
+    test::check (p->loadImpulseResponse (0, write ("Turned", { false, 24, false, 48000.0, 2 }, 0.05, [&] (int c, double t) { return thump (t) * (c == 0 ? 0.9f : -1.0f); })), "one channel turned over");
+    test::check (taken() != nullptr && std::abs (std::abs (taken()->samples[0]) - 0.6f) < 0.01f, "the louder one plays: " + juce::String (taken()->samples[0], 2));
+
+    // what can't be used says why, and what plays stays
+    auto refused = [&] (const juce::File& f, const juce::String& why)
+    {
+        const auto r = p->loadImpulseResponse (0, f);
+        test::check (r.failed() && r.getErrorMessage().contains (why) && r.getErrorMessage().contains (f.getFileName()), r.failed() ? r.getErrorMessage() : f.getFileName() + " was taken");
+        test::check (p->getImpulseResponseName (0) == "Turned" && taken() != nullptr, "and nothing changes");
+    };
+    const auto text = dir.getChildFile ("Notes.wav"), empty = dir.getChildFile ("Empty.wav"), head = dir.getChildFile ("Head only.wav");
+    text.replaceWithText ("not a sound at all, whatever it calls itself");
+    empty.create();
+    const auto half = dir.getChildFile ("Half.wav");
+    juce::MemoryBlock whole;
+    write ("Good", wav, 0.05, [&] (int, double t) { return thump (t); }).loadFileAsData (whole);
+    head.replaceWithData (whole.getData(), 60);
+    refused (text, "can't be read");
+    refused (empty, "can't be read");
+    half.replaceWithData (whole.getData(), whole.getSize() / 2);
+    refused (head, "can't be read");
+    refused (half, "can't be read");
+    refused (dir.getChildFile ("Gone.wav"), "isn't there");
+    refused (write ("Silent", wav, 0.2, [] (int, double) { return 0.0f; }), "no sound");
+    refused (write ("Song", { false, 16, false, 8000.0, 1 }, 60.0, [&] (int, double t) { return (float) std::sin (t * 500.0); }), "too long");
+    dir.deleteRecursively();
+});
+
 static test::Suite heads ("cab: each head meets the cab in its own way", []
 {
+    const HeldTables held;
     const double fs = 48000.0;
     auto bare = input (MicModel::dynamic57, 0.22f, 2.0f), tight = bare, reaper = bare, chime = bare, glass = bare, brit = bare;
     tight.head = AmpModel::tight;
@@ -710,6 +808,7 @@ static test::Suite heads ("cab: each head meets the cab in its own way", []
 
 static test::Suite cabs ("cabs: each has its own sound", []
 {
+    const HeldTables held;
     const double fs = 48000.0;
     auto on = [] (CabModel c, MicModel m = MicModel::dynamic57, float pos = 0.22f, float cm = 2.0f, int speaker = 0) { return CabDesignInput { c, speaker, m, pos, cm }; };
     std::vector<Spectrum> s;
@@ -849,6 +948,7 @@ static test::Suite pairs ("cabs: every head on every cab, as loud as on the firs
 
 static test::Suite extremes ("cab: no NaN at the extremes", []
 {
+    const HeldTables held;
     bool finite = true;
     float peak = 0.0f;
     for (double fs : { 44100.0, 192000.0 })
@@ -925,13 +1025,11 @@ static test::Suite cost ("cab: cost and memory", []
         const int n = (int) guitar.size();
         auto run = [&] (Rig& rig, Room& room, bool withRoom)
         {
-            double best = 1.0e9;
-            for (int round = 0; round < 3; ++round)
+            const double best = test::leastMs ([&]
             {
                 float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
                 float* x[2] { a, b };
                 float* send[2] { c, d };
-                const auto t = juce::Time::getHighResolutionTicks();
                 for (int pos = 0; pos < n; pos += kMaxChunk)
                 {
                     const int m = juce::jmin (kMaxChunk, n - pos);
@@ -940,9 +1038,8 @@ static test::Suite cost ("cab: cost and memory", []
                     rig.cab.process (x, m, rig.p, send);
                     if (withRoom) room.process (send, x, m);
                 }
-                best = juce::jmin (best, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t));
-            }
-            return 100.0 * best / (n / fs);
+            });
+            return 0.1 * best / (n / fs);
         };
         Rig rig (fs);
         rig.p.mics[1].roomOn = true;
@@ -967,8 +1064,8 @@ static test::Suite cost ("cab: cost and memory", []
         const double offCost = run (rig, room, false);
         std::cout << "    " << juce::roundToInt (fs) << " Hz: two mics + room " << juce::String (both, 2) << " % of a core (cab "
                   << juce::String (cabOnly, 2) << " %), two 1 s files " << juce::String (longFiles, 2) << " %, both off " << juce::String (offCost, 3) << " %" << std::endl;
-        test::check (both < (fs > 100000.0 ? 12.0 : 4.0), "affordable: " + juce::String (both, 2) + " %");
-        test::check (offCost < 0.1, "off costs next to nothing: " + juce::String (offCost, 3) + " %");
+        test::check (test::within (both, fs > 100000.0 ? 12.0 : 4.0), "affordable: " + juce::String (both, 2) + " %");
+        test::check (test::within (offCost, 0.1), "off costs next to nothing: " + juce::String (offCost, 3) + " %");
     }
 
     // no allocation on the audio thread: playing, changing designs, files, sides off and on, resets
@@ -1022,7 +1119,7 @@ static test::Suite cost ("cab: cost and memory", []
 });
 
 //==============================================================================
-static test::Suite listen ("cab: listening files (STG_CAB_LISTEN=<folder>)", []
+static test::Suite listeningFiles ("cab: listening files (STG_CAB_LISTEN=<folder>)", []
 {
     const auto where = juce::SystemStats::getEnvironmentVariable ("STG_CAB_LISTEN", {});
     if (where.isEmpty()) { std::cout << "    (not asked for)" << std::endl; return; }

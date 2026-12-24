@@ -1,4 +1,5 @@
 #include "Room.h"
+#include "ReverbTools.h"
 
 namespace stg
 {
@@ -12,8 +13,7 @@ namespace
 void Room::prepare (double sampleRate)
 {
     fs = sampleRate;
-    const int factor = fs > 150000.0 ? 4 : fs > 75000.0 ? 2 : 1;        // the core at 44.1 or 48 kHz
-    reverb.prepare (fs, factor, kMaxChunk);
+    reverb.prepare (fs, space::innerRateFactor (fs), kMaxChunk);
     st::dsp::Reverb::Params p;
     p.type = st::dsp::Reverb::Type::room;                                // dense early reflections, a short smooth tail
     p.decaySeconds = decaySeconds;

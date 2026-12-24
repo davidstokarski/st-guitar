@@ -77,7 +77,7 @@ private:
     double fs = 96000.0;                                // the rate inside
     circuit::Eased gain, tone, volume;
     bool fresh = true;
-    bool linked = true;                                 // both channels have only ever had the same input: run one, copy it
+    circuit::Twins twins;
     double gDcIn = 0.0, gDcOut = 0.0, ease = 0.0;
     double small = 0.0, ohms = 0.0, both = 0.0, second = 0.0, divide = 1.0, couplingOhms = 0.0;     // the caps as the solver sees them
     double outOhms = 0.0, outMix = 0.0, outHold = 0.0;

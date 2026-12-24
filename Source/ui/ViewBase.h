@@ -24,6 +24,12 @@ public:
     virtual void tick (double /*dt*/) {}
     /** The view was chosen (true) or another one was (false); called before it fades in / after it faded out. */
     virtual void shown (bool) {}
+    /** Nobody has looked at it for a while: lets go of its pictures. They are drawn again when it is painted. */
+    virtual void release() {}
+    /** Esc: puts back what is being dragged from its place. False: there is nothing. */
+    virtual bool cancelDrag() { return false; }
+    /** Esc: closes the topmost thing that is open in the view. False: there is none. */
+    virtual bool closeTopmost() { return false; }
     View getView() const noexcept { return which; }
 
     /** Window top of the views (the header's foot) and the top of the free area under the bar. */

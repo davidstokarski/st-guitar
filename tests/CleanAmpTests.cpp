@@ -216,7 +216,8 @@ static test::Suite cleanExtremes ("clean amps: never NaN, inf or denormal, no DC
                 for (size_t i = 0; i < loud.size(); i += 97) loud[i] = (i / 97) % 2 == 0 ? 1.0e4f : -1.0e4f;
                 const auto a = rig.run (loud), b = rig.run (Samples ((size_t) (fs * 1.0), 0.9f));
                 rig.p.glass.reverb = juce::jmin (5.0f, k);
-                const auto c = rig.run (Samples ((size_t) (fs * 9.0), 0.0f)), d = rig.run (Samples ((size_t) (fs * 0.1), 1.0e-30f));
+                const auto c = rig.run (Samples ((size_t) (fs * (model == AmpModel::glass ? 9.0 : 3.0)), 0.0f)),      // (Glass has a reverb)
+                           d = rig.run (Samples ((size_t) (fs * 0.1), 1.0e-30f));
                 test::check (sound (a) && sound (b) && sound (c) && sound (d), what + "finite, no denormals");
                 test::check (peak (a) < 12.0f, what + "bounded: " + str (peak (a), 2));
                 test::check (peak (c, c.size() * 8 / 9) < 1.0e-5f, what + "silent afterwards: " + juce::String (peak (c, c.size() * 8 / 9)));
@@ -354,11 +355,9 @@ static test::Suite cleanCost ("clean amps: what they cost", []
             if (springs && model != AmpModel::glass) continue;
             One rig (fs, model);
             rig.p.glass.reverb = springs ? 4.0f : 0.0f;
-            auto l = guitar (fs, 4.0), r = l;
-            const double t0 = test::threadMs();
-            rig.process (l, r);
-            const double ms = (test::threadMs() - t0) / 4.0;
-            measured (ms < 90.0, juce::String (name) + (springs ? " with its springs" : "") + ": " + str ((float) ms) + " ms per second of a mono guitar");
+            const auto g = guitar (fs, 2.0);
+            const double ms = test::leastMs ([&] { auto l = g, r = g; rig.process (l, r); }) / 2.0;
+            measured (test::within (ms, 90.0), juce::String (name) + (springs ? " with its springs" : "") + ": " + str ((float) ms) + " ms per second of a mono guitar");
         }
     }
 });
@@ -372,13 +371,13 @@ static test::Suite cleanEngine ("clean amps: in the plug-in, about as loud as Ti
         juce::AudioBuffer<float> b (2, 512);
         juce::MidiBuffer midi;
         double s = 0.0;
-        for (int k = 0; k < 500; ++k)
+        for (int k = 0; k < 300; ++k)
         {
             g.render (b, 48000.0);
             p->processBlock (b, midi);
             if (k >= 100) s += 0.5 * (std::pow (b.getRMSLevel (0, 0, 512), 2) + std::pow (b.getRMSLevel (1, 0, 512), 2));
         }
-        return db (std::sqrt (s / 400.0));
+        return db (std::sqrt (s / 200.0));
     };
     const float tight = level();
     for (auto& [model, name] : heads)

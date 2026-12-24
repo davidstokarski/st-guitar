@@ -3,10 +3,15 @@
 
 namespace stg
 {
-/** Heavy Rhythm (the approved pictures) first, then the others of our own. The board and the rack of a preset go in its
-    CHAIN child (see PluginProcessor.h); presets without one play the default board and rack. */
+/** Heavy Rhythm (a new instance starts on it) first, then the others by their amp. Categories: Rhythm, Clean, Lead, and Ambient,
+    whose sounds are meant to ring on. The board and the rack of a preset go in its CHAIN child (see PluginProcessor.h). The order
+    is only the menu's: a session finds its preset by name. */
 void registerFactoryPresets (st::PresetManager&);
-inline const juce::StringArray factoryPresetNames { "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Ribbon Edge",
-                                                   "Low Tuned", "Growl Wall", "Octave Below", "Treadle Lead", "Reaper Rhythm", "Reaper Drop",
-                                                   "Chime Jangle", "Chime Pushed", "Glass Clean", "Glass Tremolo", "Glass Edge", "Storm Crunch", "Storm Lead", "Storm Breaks", "Ember Blues", "Ember Glow" };
+inline const juce::StringArray factoryPresetNames {
+    "Heavy Rhythm", "Tight Doubled", "Crunch Room", "Clean Space", "Lead Echo", "Dark Repeats", "Ribbon Edge", "Low Tuned", "Growl Wall", "Octave Below", "Treadle Lead",
+    "Reaper Rhythm", "Reaper Wide", "Reaper Drop", "Ducked Lead",
+    "Chime Jangle", "Slow Swirl", "Chime Pushed", "Chime Cloud",
+    "Glass Clean", "Glass Chorus", "Glass Tremolo", "Surf Springs", "Glass Edge", "Glass Shimmer", "Swell Pad",
+    "Storm Crunch", "Storm Lead", "Storm Swirl", "Storm Breaks", "Tape Slap", "Reverse Tide",
+    "Ember Blues", "Ember Glow", "Smear Drift" };
 }

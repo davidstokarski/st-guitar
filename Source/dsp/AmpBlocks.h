@@ -3,13 +3,14 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <vector>
 
 /*  Small circuit blocks the Drive pedal and the Tight amp are built from. They run per sample, in double (the antiderivative
     antialiasing needs it), with the state in plain structs so a part keeps one per channel. Tables are made on the message
     thread, once for every instance.
     Filters are topology-preserving (trapezoidal, pre-warped), so a corner sits where it is meant to at every rate. All
-    of it is real-time safe: no allocation, nothing but arithmetic. Owner: `build/amp`. */
+    of it is real-time safe: no allocation, nothing but arithmetic. */
 namespace stg::circuit
 {
 
@@ -45,6 +46,34 @@ struct OnePole
     double lowShelf (double x, double G, double gain) noexcept { const double l = lp (x, G); return x + (gain - 1.0) * l; }
     double highShelf (double x, double G, double gain) noexcept { const double l = lp (x, G); return l + gain * (x - l); }
     void flush() noexcept { if (std::abs (s) < 1.0e-30) s = 0.0; }
+};
+
+/** A mono guitar comes in as two equal channels: then a part works out the first and copies it, bit for bit what the second
+    would be. Once they differ (a stereo guitar, the Doubler's second take) both run, the second one from where the first one
+    stands. When they have been the same again for half a second one is enough: what the second still remembers of the
+    difference is let go then, unheard, because the engine plays the first one's copy by that time (Shadow). */
+class Twins
+{
+public:
+    void prepare (double fs) noexcept { enough = juce::roundToInt (0.5 * fs); }
+    void reset() noexcept { alike = true; same = 0; }
+    /** Before each chunk. True: from here on they differ, so the second channel takes over the first one's state. */
+    bool part (const float* const* x, int n) noexcept
+    {
+        if (std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) == 0)
+        {
+            if (! alike && (same += n) >= enough) alike = true;
+            return false;
+        }
+        same = 0;
+        return std::exchange (alike, false);
+    }
+    bool linked() const noexcept { return alike; }
+    int channels() const noexcept { return alike ? 1 : 2; }
+
+private:
+    bool alike = true;
+    int same = 0, enough = 24000;
 };
 
 //==============================================================================

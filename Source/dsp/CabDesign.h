@@ -1,5 +1,5 @@
 #pragma once
-#include "Settings.h"
+#include "Shared.h"
 #include <complex>
 
 namespace stg
@@ -30,7 +30,7 @@ struct CabDesignInput
     Every design is scaled to the same loudness (weighted by the spectrum of a guitar amp as the ear hears it, see
     loudnessWeight), so another mic, place or distance changes the tone, not the level (a little softer from afar).
 
-    Never on the audio thread: Cab runs designs on a worker thread. Owner: `build/cab`. */
+    Never on the audio thread: Cab runs designs on a worker thread. */
 class CabDesign
 {
 public:
@@ -44,6 +44,8 @@ public:
     static constexpr float leadSeconds = 0.0003f;
     /** The impulse response at a sample rate, at most maxLength samples. Allocates. */
     static std::vector<float> design (const CabDesignInput&, double sampleRate, int maxLength);
+    /** The design whose phase all others share: files are lined up with it (CabFile). Allocates. */
+    static std::vector<float> reference (double sampleRate);
 
     /** How long a designed response is: the reflections are in, the cab has rung out. */
     static constexpr double responseSeconds = 0.12;
@@ -54,8 +56,9 @@ public:
     static float levelDb (const CabDesignInput&) noexcept;
 };
 
-/** What CabDesign::design does, kept by the cab's worker: no allocation after prepare. Not for the audio thread (a design
-    takes about a millisecond at 48 kHz). */
+/** What CabDesign::design does, kept by the cab's worker. The room a design works in (more than a megabyte) is there only while
+    it does: most of the time a cab plays and nothing is designed. Not for the audio thread (a design takes about a millisecond
+    at 48 kHz). */
 class CabDesigner
 {
 public:
@@ -69,27 +72,30 @@ public:
     /** Writes getLength() samples. */
     void design (const CabDesignInput&, float* ir);
 
-    /** Scales an impulse response (a file's, already at this rate) to the loudness of the designs. Allocates. */
-    void normalise (float* ir, int n) const;
-
-    /** Brings a file's response (already at this rate, n samples in room for `capacity`) in line with the designs: its direct
-        sound starts at leadSeconds and points the same way. Silence in front goes, reversed polarity is turned round; a file
-        that rings before its sound (linear phase) becomes minimum phase, its tone unchanged. Returns the new length. Allocates. */
-    int align (float* ir, int n, int capacity);
-
 private:
-    void minimumPhase();
-    void makeReferences();
     using Cpx = std::complex<float>;
-    double fs = 48000.0, refRate = 192000.0;
-    int length = 0, size = 0, bins = 0, refSize = 0, refBins = 0;
-    std::unique_ptr<juce::dsp::FFT> fft, refFft;
-    std::vector<float> work, fadeOut, curve, gridHz, binPart, logMag, phase, shared, wanted;
     /** What stands for a cab: the curve all mics in front of it are measured against, and its phase against the first cab's. */
     struct Reference { std::vector<float> curve, phase; };
-    std::array<Reference, (size_t) CabModel::count> references;
-    std::vector<int> binAt;
-    std::vector<double> refAt;
+    /** What doesn't depend on a design, the same for all instances. */
+    struct Tables
+    {
+        std::vector<float> gridHz, binPart, shared;
+        std::vector<int> binAt;
+        std::array<Reference, (size_t) CabModel::count> references;
+    };
+    void minimumPhase (const Tables&);
+    std::shared_ptr<Tables> makeTables();
+    void takeRoom();
+    void giveRoom();
+
+    double fs = 0.0, refRate = 192000.0;
+    int length = 0, size = 0, bins = 0, refSize = 0, refBins = 0;
+    SharedFft fft, refFft;
+    std::shared_ptr<const Tables> tables;
+    std::vector<float> fadeOut;
+
+    // the room
+    std::vector<float> work, curve, logMag, phase, wanted;
     std::vector<Cpx> spectrum, lows, lowsWanted;
 };
 

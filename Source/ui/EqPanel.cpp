@@ -1,4 +1,5 @@
 #include "EqPanel.h"
+#include "SpokenPart.h"
 
 namespace stg
 {
@@ -14,13 +15,6 @@ namespace
         auto s = std::abs (r - std::round (r)) < 0.05f ? juce::String (juce::roundToInt (r)) : juce::String (r, 1);
         if (r > 0.0f) s = "+" + s;
         return withMinus (s);
-    }
-
-    /** The wheel as one number: up / right is more. */
-    float wheelOf (const juce::MouseWheelDetails& w)
-    {
-        const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
-        return d * (w.isReversed ? -1.0f : 1.0f);
     }
 
     /** A line in the low tint it has at rest, and its copy in the part's full colour, as the pictures layer them. */
@@ -49,7 +43,7 @@ EqKnob::EqKnob (EqPanel& p, int b, Kind k)
     if (kind == Kind::gain)
     {
         range = &panel.proc.param (ids::band (band, "dyn_range"));
-        rangeAttachment = std::make_unique<juce::ParameterAttachment> (*range, [this] (float v) { rangeDb = v; tick (0.0); }, &panel.proc.undoManager);
+        rangeAttachment = std::make_unique<juce::ParameterAttachment> (*range, [this] (float v) { rangeDb = v; tick (0.0); });
         rangeAttachment->sendInitialUpdate();
     }
     switch (kind)
@@ -63,8 +57,8 @@ EqKnob::EqKnob (EqPanel& p, int b, Kind k)
 
 EqKnob::~EqKnob()
 {
-    endEdit();
-    if (ringDrag && rangeAttachment != nullptr) rangeAttachment->endGesture();
+    finish();
+    if (rangeMoves) rangeAttachment->endGesture();
 }
 
 float EqKnob::gainToPosition (float db) noexcept
@@ -175,7 +169,7 @@ void EqKnob::rebuild()
             break;
     }
     if (! valueEntry.isOpen() && ! rangeEntry.isOpen()) art::valueText (art, kx, bottom + 20.0f, value, unit, 14.0f);
-    art::caption (art, kx, bottom + 36.0f, caption, style::ink (style::red(), levelStep (panel.getLevel())) .withMultipliedAlpha (dim ? 0.6f : 1.0f));
+    art::caption (art, kx, bottom + 37.5f, caption, style::ink (style::red(), levelStep (panel.getLevel())).withMultipliedAlpha (dim ? 0.6f : 1.0f), 12.5f, juce::Justification::horizontallyCentred, 0.1f);
     art.setTransform (toLocal());
 }
 
@@ -195,7 +189,7 @@ void EqKnob::paint (juce::Graphics& g)
         const float rr = radius * 1.72f;
         const auto hot = style::hot (style::red(), 0.25f);
         g.addTransform (toLocal());
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.setColour (style::white().withAlpha (0.08f));
         g.strokePath (art::arc (kx, ky, rr, -135.0f, 135.0f), juce::PathStrokeType (1.0f));
         if (std::abs (a1 - a0) > 0.5f)
         {
@@ -222,6 +216,20 @@ void EqKnob::mouseExit (const juce::MouseEvent&)
     if (ringHover && ! ringDrag) { ringHover = false; repaint(); }
 }
 
+void EqKnob::beginRange()
+{
+    panel.proc.beginUndoStep (range->getName (64));
+    rangeAttachment->beginGesture();
+}
+
+void EqKnob::setRangeOnce (float db)
+{
+    if (std::abs (rangeDb - db) < 0.005f) return;
+    panel.proc.beginUndoStep (range->getName (64));
+    rangeAttachment->setValueAsCompleteGesture (db);
+    nameUndoStep (*range);
+}
+
 void EqKnob::setRange (float db)
 {
     if (range == nullptr) return;
@@ -234,24 +242,23 @@ void EqKnob::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         if (ring)
-            showContextMenuFor (*range, {}, {}, [this] { rangeAttachment->setValueAsCompleteGesture (0.0f); nameUndoStep (*range); });
+            showContextMenuFor (*range, {}, {}, [this] { clearRange(); });
         else showContextMenu ({});
         return;
     }
     if (dim) return;
     if (e.mods.isAltDown() || e.mods.isCommandDown())
     {
-        if (ring) { rangeAttachment->setValueAsCompleteGesture (0.0f); nameUndoStep (*range); }
+        if (ring) clearRange();
         else resetToDefault();
         return;
     }
     last = e.position;
     if (ring)
     {
+        finish();
         ringDrag = true;
         held = rangeDb;
-        if (! panel.proc.readBand (band).dynOn) panel.proc.param (ids::band (band, "dyn_on")).setValueNotifyingHost (1.0f);
-        rangeAttachment->beginGesture();
         repaint();
         return;
     }
@@ -262,11 +269,22 @@ void EqKnob::mouseDown (const juce::MouseEvent& e)
 
 void EqKnob::mouseDrag (const juce::MouseEvent& e)
 {
+    if (ringDrag && ! rangeMoves && e.position.getDistanceFrom (last) < 4.0f) return;       // a click is no edit, also in an unsteady hand
     const auto d = e.position - last;
     last = e.position;
     const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
     if (ringDrag)
     {
+        if (! std::exchange (rangeMoves, true))
+        {
+            beginRange();
+            if (auto& on = panel.proc.param (ids::band (band, "dyn_on")); on.getValue() < 0.5f)
+            {
+                on.beginChangeGesture();
+                on.setValueNotifyingHost (1.0f);
+                on.endChangeGesture();
+            }
+        }
         held = juce::jlimit (-24.0f, 24.0f, held - d.y * 0.12f * fine + d.x * 0.06f * fine);
         setRange (held);
         return;
@@ -295,8 +313,11 @@ void EqKnob::mouseUp (const juce::MouseEvent&)
     if (ringDrag)
     {
         ringDrag = false;
-        rangeAttachment->endGesture();
-        nameUndoStep (*range);
+        if (std::exchange (rangeMoves, false))
+        {
+            rangeAttachment->endGesture();
+            nameUndoStep (*range);
+        }
         repaint();
     }
     if (dragging) { dragging = false; endEdit(); }
@@ -307,11 +328,9 @@ void EqKnob::mouseDoubleClick (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown() || dim) return;
     if (onRing (e.position))
     {
-        rangeEntry.open (*this, valueArea(), juce::String (rangeDb, 1) + " dB", [this] (const juce::String& text)
+        openField (rangeEntry, valueArea(), range->getCurrentValueAsText(), [this] (const juce::String& text)
         {
-            if (! text.containsAnyOf ("0123456789")) return;
-            rangeAttachment->setValueAsCompleteGesture (juce::jlimit (-24.0f, 24.0f, parseNumber (text)));
-            nameUndoStep (*range);
+            setRangeOnce (range->convertFrom0to1 (range->getValueForText (text)));
         });
     }
     else openValueEntry (valueArea());
@@ -320,21 +339,39 @@ void EqKnob::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float turn = wheelOf (w);
-    if (juce::exactlyEqual (turn, 0.0f) || dim) return;
-    const float sign = turn > 0.0f ? 1.0f : -1.0f, amount = juce::jmin (4.0f, 1.0f + std::abs (turn) * 4.0f) * (e.mods.isShiftDown() ? 0.1f : 1.0f);
-    if (onRing (e.position))
+    if (dim || ringDrag) return;
+    if (const bool ring = onRing (e.position); ring != ringTurn)
     {
-        rangeAttachment->setValueAsCompleteGesture (juce::jlimit (-24.0f, 24.0f, rangeDb + sign * 0.5f * amount));
-        nameUndoStep (*range);
-        return;
+        finish();                           // another parameter: another edit
+        ringTurn = ring;
     }
-    switch (kind)
-    {
-        case Kind::gain:  setNormalisedAsGesture (param.convertTo0to1 (positionToGain (juce::jlimit (0.0f, 1.0f, position() + sign * 0.02f * amount)))); break;
-        case Kind::slope: setNormalisedAsGesture (param.convertTo0to1 (juce::jlimit (0.0f, (float) (slopeNames.size() - 1), std::round (plainValue()) + sign))); break;
-        case Kind::q: case Kind::depth: setNormalisedAsGesture (normValue + sign * 0.02f * amount); break;
-    }
+    if (ringTurn) wheelTurns (e, w, 0.5f / 48.0f, 0.05f / 48.0f);
+    else wheelTurns (e, w);
+}
+
+void EqKnob::setTravel (float t)
+{
+    if (ringTurn) setRange (t * 48.0f - 24.0f);
+    else setNormalisedDuringEdit (kind == Kind::gain ? param.convertTo0to1 (positionToGain (t)) : t);
+}
+
+void EqKnob::beginTurn()
+{
+    if (ringTurn) beginRange();
+    else beginEdit();
+}
+
+void EqKnob::endTurn()
+{
+    if (! ringTurn) { endEdit(); return; }
+    rangeAttachment->endGesture();
+    nameUndoStep (*range);
+    ringTurn = false;
+}
+
+void EqKnob::clearRange()
+{
+    setRangeOnce (0.0f);
 }
 
 juce::String EqKnob::getTooltip()
@@ -435,10 +472,9 @@ void EqArc::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqArc::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float turn = wheelOf (w);
-    if (juce::exactlyEqual (turn, 0.0f) || dragging) return;
-    const float octaves = (turn > 0.0f ? 1.0f : -1.0f) * juce::jmin (0.5f, 1.0f / 12.0f + std::abs (turn) * 0.4f) * (e.mods.isShiftDown() ? 0.1f : 1.0f);
-    setNormalisedAsGesture (param.convertTo0to1 (juce::jlimit (20.0f, 20000.0f, hz() * std::exp2 (octaves))));
+    // a semitone or more
+    const float semitone = 1.0f / (12.0f * std::log2 (1000.0f));
+    wheelTurns (e, w, semitone, 0.1f * semitone);
 }
 
 //==============================================================================
@@ -488,8 +524,8 @@ void EqMenu::rebuild()
     }
     // the name, smaller when it is long
     float size = 14.0f;
-    while (size > 10.0f && st::fonts::stringWidth (art::font (size), name) > 62.0f) size -= 0.5f;
-    art.text (name, x + (forShape ? 44.0f : 40.0f), y + 22.0f - (14.0f - size) * 0.35f, art::font (size), style::text());
+    while (size > 10.0f && st::fonts::stringWidth (art::font (size), name) > 60.0f) size -= 0.5f;
+    art.text (name, x + 40.0f, y + 22.0f - (14.0f - size) * 0.35f, art::font (size), style::text());
     art.line (art::segment (x + 105.5f, y + 13.8f, x + 110.0f, y + 18.3f), 0.8f);
     art.line (art::segment (x + 110.0f, y + 18.3f, x + 114.5f, y + 13.8f), 0.8f);
 }
@@ -501,33 +537,38 @@ void EqMenu::paint (juce::Graphics& g)
     if (isMouseOver())
     {
         const auto box = juce::Rectangle<float> (8.0f, 8.0f, 128.0f, 34.0f).transformedBy (juce::AffineTransform::scale (u));
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        g.setColour (style::white().withAlpha (0.05f));
         g.fillRoundedRectangle (box.reduced (2.0f * u), 9.0f * u);
     }
 }
 
 void EqMenu::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
+    if (e.mods.isPopupMenu()) showContextMenu ({});
+    else press();
+}
+
+void EqMenu::press()
+{
     auto& p = panel.proc;
     st::showMenu (forShape ? eqbands::shapeMenu (p, band, true) : eqbands::placementMenu (p, band), this);
 }
 
-void EqMenu::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
-{
-    turned += wheelOf (w);
-    if (std::abs (turned) < 0.25f) return;
-    const int most = forShape ? shapeNames.size() - 1 : placementNames.size() - 1;
-    const int to = juce::jlimit (0, most, index() + (turned > 0.0f ? -1 : 1));
-    turned = 0.0f;
-    if (to != index()) setNormalisedAsGesture (param.convertTo0to1 ((float) to));
-}
+void EqMenu::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { wheelSteps (e, w, -1); }      // up the list
 
 //==============================================================================
 EqButton::EqButton (eqart::Icon i, const juce::String& tooltip, float s) : icon (i), size (s)
 {
+    setTitle (tooltip.initialSectionNotContaining (":;(").trim());
     setTooltip (tooltip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> EqButton::createAccessibilityHandler()
+{
+    auto press = [this] { if (isEnabled() && onClick) onClick(); };
+    if (icon != eqart::Icon::power && icon != eqart::Icon::dynamics && icon != eqart::Icon::listen) return SpokenPart::button (*this, press);
+    return SpokenPart::toggle (*this, press, [this] { return isLit && isLit(); });
 }
 
 void EqButton::tick (double dt)
@@ -556,6 +597,8 @@ void EqButton::paint (juce::Graphics& g)
     const auto ink = style::rest (red).withAlpha (isEnabled() ? 0.95f : 0.35f).interpolatedWith (style::hot (red, 0.25f), k).brighter (0.25f * over);
     eqart::drawIcon (g, icon, c, 20.0f * size * u, ink, 1.5f * u);
 }
+
+bool EqButton::hitTest (int x, int y) { return getLocalBounds().reduced (juce::roundToInt (7.0f * u)).contains (x, y); }
 
 void EqButton::mouseDown (const juce::MouseEvent& e)
 {
@@ -691,14 +734,14 @@ void EqPanel::setBand (int b)
     for (auto [button, x] : row)
     {
         addAndMakeVisible (*button);
-        button->setBounds (juce::Rectangle<float> (32.0f, 32.0f).withCentre ({ x, 834.0f }).transformedBy (artToLocal()).getSmallestIntegerContainer());
+        button->setBounds (juce::Rectangle<float> (46.0f, 46.0f).withCentre ({ x, 834.0f }).transformedBy (artToLocal()).getSmallestIntegerContainer());
     }
 
     auto& p = proc;
     auto& v = view;
-    auto menu = [&p, &v, b]
+    auto menu = [&p, b]
     {
-        st::showMenu (eqbands::bandMenu (p, v, b, {}), nullptr, {}, true);
+        st::showMenu (eqbands::bandMenu (p, b, {}), nullptr, {}, true);
     };
     for (auto [button, x] : row) { juce::ignoreUnused (x); button->onRightClick = menu; }
     power->isLit = [&p, b] { return p.readBand (b).on; };
@@ -709,7 +752,7 @@ void EqPanel::setBand (int b)
     listen->onClick = [this] { setSolo (! solo); };
     previous->onClick = [this] { step (-1); };
     next->onClick = [this] { step (1); };
-    split->onClick = [this, &p, &v, b] { st::showMenu (eqbands::splitMenu (p, v, b), split.get()); };
+    split->onClick = [this, &p, b] { st::showMenu (eqbands::splitMenu (p, b), split.get()); };
     close->onClick = [&v] { v.setEqBand (-1); };
     for (auto [button, x] : row) { juce::ignoreUnused (x); button->tick (0.0); }
     repaint();

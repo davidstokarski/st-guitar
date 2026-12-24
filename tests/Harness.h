@@ -14,6 +14,8 @@
 namespace test
 {
 void check (bool ok, const juce::String& what);       // prints failures, counts both
+/** For what this machine can't test: says so, and the last line counts it. */
+void skip (const juce::String& what);
 /** True when presets and settings written by the tests cannot end up among the user's own (always on macOS). */
 bool homeIsScratch();
 struct Suite { Suite (const char* name, std::function<void()> run); };
@@ -33,10 +35,23 @@ float get (StGuitarProcessor&, const juce::String& id);
 juce::String text (StGuitarProcessor&, const juce::String& id, float plainValue);
 /** The view the window opens with, and every part glowing at 0.7 (as the pictures). */
 void showView (StGuitarProcessor&, stg::View);
-/** Plays `blocks` blocks of the test guitar (tests/Guitar.h) through the plug-in (continues between calls). */
+/** Plays `blocks` blocks of the test guitar (tests/Guitar.h) through the plug-in (continues between calls, and starts anew with each
+    suite: what one plays doesn't depend on those that ran before it). */
 void runGuitar (StGuitarProcessor&, int blocks, int blockSize = 512);
 /** A processor prepared to play (stereo or mono in, stereo out). */
 std::unique_ptr<StGuitarProcessor> prepared (double sampleRate = 48000.0, int blockSize = 512, int inputs = 2);
+/** Runs the message loop, so that timers and what is put off for later get their turn (macOS). */
+void runMessages (double seconds);
 /** Milliseconds of work of this thread, for timing drawing (clock time on Windows). */
 double threadMs();
+/** The least it took this thread in several runs, in ms: other work on the machine only ever adds to it. */
+double leastMs (const std::function<void()>& work, int runs = 3);
+/** Whether so many ms are within a limit that holds on a computer with a screen: GitHub's machines get the shell's slack. */
+inline bool within (double ms, double limitMs) { return ms < limitMs * st::paintTimeSlack(); }
+/** Times a frame: `frame (i)` does the i-th of `count` and returns its ms. A busy machine only ever adds time, so while the
+    median is over the limit the same frames are done again, up to five times, and each counts with its least. */
+void frameTime (const juce::String& what, double limitMs, int count, const std::function<double (int)>& frame);
+/** Runs the window as a screen does: each frame draws what was asked for into `screen` (2x), over what was there. Returns the
+    frames that drew something, and the part of the window they drew on average. */
+std::pair<int, float> watch (StGuitarEditor&, juce::Image& screen, int frames, const std::function<void (int)>& before);
 }

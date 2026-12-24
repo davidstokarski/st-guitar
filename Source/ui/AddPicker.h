@@ -5,8 +5,8 @@ namespace stg
 {
 
 /** What opens from a dashed place: pictures of what can be added, as they look on the board or in the rack, without names,
-    in rows that scroll. The one under the pointer glows; a click adds it and closes the picker, Esc or a click beside it
-    just closes it.
+    in rows that scroll. The one under the pointer glows; a click adds it and closes the picker, Esc (closeIfOpen) or a click
+    beside it just closes it.
 
     A child of its view, as large as the view (what lies beside the panel is where a click closes it). The pictures are taken
     of the view's own hardware each time it opens (so the knobs stand as they will), one per frame, easing in. */
@@ -36,6 +36,8 @@ public:
     /** Other choices while it is open (undo, a preset). */
     void setChoices (std::vector<Choice>);
     void close();
+    /** Whether there was something to close. */
+    bool closeIfOpen() { const bool was = isOpened; if (was) close(); return was; }
     /** Closes at once (its view goes). */
     void dismiss();
     bool isOpen() const noexcept { return isOpened; }

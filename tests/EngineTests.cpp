@@ -47,7 +47,7 @@ static test::Suite silence ("engine: silence in, silence out", []
     }
 });
 
-static test::Suite finite ("engine: never NaN, also after broken input", []
+static test::Suite finiteSuite ("engine: never NaN, also after broken input", []
 {
     auto p = test::prepared();
     auto r = play (*p, 40, [] (int64_t t) { return 4.0f * noise (t); });
@@ -159,6 +159,15 @@ static test::Suite taps ("engine: meters, levels and the tuner", []
     play (*p, 4, noise);                               // it fades out
     const auto r = play (*p, 20, noise);
     test::check (r.peak < 1.0e-3f, "the tuner mutes: " + juce::String (r.peak));
+    p->getEngine().tunerMutes.store (false);
+    play (*p, 20, noise);
+    test::check (play (*p, 20, noise).peak > 1.0e-2f, "unless it is told not to");
+    p->getEngine().tunerMutes.store (true);
+    play (*p, 20, noise);
+    p->setNonRealtime (true);
+    play (*p, 20, noise);
+    test::check (play (*p, 20, noise).peak > 1.0e-2f, "a bounce is never muted, even while the tuner is open");
+    p->setNonRealtime (false);
     p->getEngine().tunerOpen.store (false);
 });
 

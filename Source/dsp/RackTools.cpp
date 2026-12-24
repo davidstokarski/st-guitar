@@ -38,33 +38,36 @@ void Cut::process (float* l, float* r, int n, float hz) noexcept
         if (std::abs (goal - corner) < 0.002) corner = goal;
         design();
     }
-    const double g1 = a1, g2 = a2, g3 = a3;
-    const auto run = [&] (float* x, double& z1, double& z2, auto tap)
+    // both channels at once
+    const Double2 g1 = pair (a1), g2 = pair (a2), g3 = pair (a3), two = pair (2.0);
+    Double2 p = pair (s1[0], s1[1]), q = pair (s2[0], s2[1]);
+    const auto run = [&] (auto tap)
     {
-        double p = z1, q = z2;
         for (int i = 0; i < n; ++i)
         {
-            const double v0 = x[i], v3 = v0 - q;
-            const double v1 = g1 * p + g2 * v3, v2 = q + g2 * p + g3 * v3;
-            p = 2.0 * v1 - p;
-            q = 2.0 * v2 - q;
-            x[i] = (float) tap (v0, v1, v2);
+            const Double2 v0 = pair (l[i], r != nullptr ? r[i] : 0.0f), v3 = v0 - q;
+            const Double2 v1 = g1 * p + g2 * v3, v2 = q + g2 * p + g3 * v3;
+            p = two * v1 - p;
+            q = two * v2 - q;
+            const Double2 y = tap (v0, v1, v2);
+            l[i] = (float) first (y);
+            if (r != nullptr) r[i] = (float) second (y);
         }
-        z1 = flushDenormal (p);
-        z2 = flushDenormal (q);
     };
-    const double damping = k;
-    const auto both = [&] (auto tap) { run (l, s1[0], s2[0], tap); if (r != nullptr) run (r, s1[1], s2[1], tap); };
-    if (lowCut) both ([damping] (double v0, double v1, double v2) { return v0 - damping * v1 - v2; });
-    else        both ([] (double, double, double v2) { return v2; });
+    const Double2 damping = pair (k);
+    if (lowCut) run ([damping] (Double2 v0, Double2 v1, Double2 v2) { return v0 - damping * v1 - v2; });
+    else        run ([] (Double2, Double2, Double2 v2) { return v2; });
+    s1[0] = flushDenormal (first (p));
+    s1[1] = flushDenormal (second (p));
+    s2[0] = flushDenormal (first (q));
+    s2[1] = flushDenormal (second (q));
 }
 
 //==============================================================================
 void EchoLine::prepare (int maximum)
 {
-    const int size = juce::nextPowerOfTwo (maximum + 16);
-    for (auto& d : data) d.assign ((size_t) size, 0.0f);
-    mask = size - 1;
+    size = maximum + 16;                                 // no power of two: seconds at 192 kHz are megabytes
+    for (auto& d : data) d.assign ((size_t) (size + kBehind), 0.0f);
     pos = filled = 0;
 }
 
@@ -82,12 +85,13 @@ void Insert::reset() noexcept
     sending.setCurrentAndTarget (0.0f);
     dry.setCurrentAndTarget (1.0f);
     wet.setCurrentAndTarget (0.0f);
-    running = active = starts = false;
+    running = active = starts = open = false;
     quiet = 0;
 }
 
-bool Insert::begin (bool on, float mix) noexcept
+bool Insert::begin (bool on, float mix, bool holds) noexcept
 {
+    const bool atOnce = std::exchange (open, false);
     active = on && mix > 0.0005f;
     starts = active && ! running;
     if (! active && ! running) return false;
@@ -95,8 +99,9 @@ bool Insert::begin (bool on, float mix) noexcept
     if (starts) { running = true; wet.setCurrentAndTarget (level); }
     // switched off, the effect keeps its level and rings out; only the mix turns it down
     if (on) wet.setTarget (active ? level : 0.0f);
-    dry.setTarget (active ? juce::jmin (1.0f, 2.0f - 2.0f * mix) : 1.0f);
+    dry.setTarget (active && ! holds ? juce::jmin (1.0f, 2.0f - 2.0f * mix) : 1.0f);
     sending.setTarget (active ? 1.0f : 0.0f);
+    if (atOnce) for (auto* s : { &sending, &dry }) s->setCurrentAndTarget (s->getTarget());
     return true;
 }
 
@@ -116,9 +121,9 @@ void Insert::send (const float* const* x, float* l, float* r, int n) noexcept
     }
 }
 
-void Insert::finish (float* const* x, const float* l, const float* r, int n, int hold) noexcept
+void Insert::finish (float* const* x, const float* l, const float* r, int n, int hold, float loudest) noexcept
 {
-    const float peak = juce::jmax (peakOf (l, n), peakOf (r, n));
+    const float peak = loudest >= 0.0f ? loudest : juce::jmax (peakOf (l, n), peakOf (r, n));
     quiet = ! active && sending.getCurrent() <= 0.0f && peak < 1.0e-5f ? quiet + n : 0;
     if (dry.isSmoothing() || wet.isSmoothing())
         for (int i = 0; i < n; ++i)

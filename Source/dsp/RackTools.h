@@ -8,6 +8,14 @@ namespace stg::fx
 
 /** One-pole coefficient for a step of n samples at once. */
 inline float blockCoeff (double ms, double fs, int n) noexcept { return (float) (1.0 - std::exp (-(double) n / (ms * 0.001 * fs))); }
+/** From 0 to 1 without a corner at either end. */
+template <typename T> T smooth (T x) noexcept { x = juce::jlimit (T (0), T (1), x); return x * x * (T (3) - T (2) * x); }
+/** The cubic between b and c through both, `t` of the way: a and d are the samples on either side. */
+inline float cubic (float a, float b, float c, float d, float t) noexcept
+{
+    const float m1 = 0.5f * (c - a), m2 = 0.5f * (d - b), e = b - c;
+    return ((2.0f * e + m1 + m2) * t - 3.0f * e - 2.0f * m1 - m2) * t * t + m1 * t + b;
+}
 inline float peakOf (const float* x, int n) noexcept { const auto r = juce::FloatVectorOperations::findMinAndMax (x, n); return juce::jmax (-r.getStart(), r.getEnd()); }
 inline float peakOf (const float* const* x, int n) noexcept { return juce::jmax (peakOf (x[0], n), peakOf (x[1], n)); }
 
@@ -38,24 +46,29 @@ public:
     void prepare (int maximumDelay);
     /** Forgets everything, at no cost. */
     void clear() noexcept { filled = 0; }
-    void write (float l, float r) noexcept { data[0][(size_t) pos] = l; data[1][(size_t) pos] = r; }
-    void advance() noexcept { pos = (pos + 1) & mask; if (filled <= mask) ++filled; }
-    int maximum() const noexcept { return mask - 8; }
+    void write (float l, float r) noexcept
+    {
+        data[0][(size_t) pos] = l;
+        data[1][(size_t) pos] = r;
+        if (pos < kBehind) { data[0][(size_t) (size + pos)] = l; data[1][(size_t) (size + pos)] = r; }
+    }
+    void advance() noexcept { if (++pos == size) pos = 0; if (filled < size) ++filled; }
+    int maximum() const noexcept { return size - 9; }
     /** delay >= 2 samples, read before the current sample is written. */
     float read (int channel, double delay) const noexcept
     {
         const int whole = (int) delay;
         if (whole + 3 > filled) return 0.0f;
         const float t = (float) (delay - (double) whole);
-        const float* x = data[(size_t) channel].data();
-        const float a = x[(pos - whole + 1) & mask], b = x[(pos - whole) & mask], c = x[(pos - whole - 1) & mask], d = x[(pos - whole - 2) & mask];
-        const float m1 = 0.5f * (c - a), m2 = 0.5f * (d - b), e = b - c;
-        return ((2.0f * e + m1 + m2) * t - 3.0f * e - 2.0f * m1 - m2) * t * t + m1 * t + b;
+        const int first = pos - whole - 2;
+        const float* x = data[(size_t) channel].data() + (first < 0 ? first + size : first);
+        return cubic (x[3], x[2], x[1], x[0], t);
     }
 
 private:
+    static constexpr int kBehind = 3;                    // the first samples once more behind the last: a read never wraps
     std::array<std::vector<float>, 2> data;
-    int pos = 0, mask = 0, filled = 0;
+    int pos = 0, size = 0, filled = 0;
 };
 
 /** What Delay and Reverb have in common: the mix law (up to 50 % the dry sound stays as it is and the effect comes in, above
@@ -65,19 +78,24 @@ class Insert
 public:
     void prepare (double sampleRate) noexcept;
     void reset() noexcept;
-    /** First call of a chunk. False: nothing sounds any more, leave the input as it is. */
-    bool begin (bool on, float mix) noexcept;
+    /** After a reset, when nothing at all has sounded yet: the next chunk starts at its settings instead of fading in, so the
+        very first pick is sent and mixed like any other. */
+    void startOpen() noexcept { open = true; }
+    /** First call of a chunk. False: nothing sounds any more, leave the input as it is. `holds`: what sounds is a held tail that
+        nothing new gets into, so the dry sound stays, whatever the mix, to be played over it. */
+    bool begin (bool on, float mix, bool holds = false) noexcept;
     /** The effect has just come in (its content may be old). */
     bool justStarted() const noexcept { return starts; }
     bool isActive() const noexcept { return active; }
     /** What goes into the effect. */
     void send (const float* const* x, float* l, float* r, int n) noexcept;
-    /** Blends the effect's output into x. It has rung out once it stayed below -100 dB for `hold` samples. */
-    void finish (float* const* x, const float* l, const float* r, int n, int hold) noexcept;
+    /** Blends the effect's output into x. It has rung out once it stayed below -100 dB for `hold` samples. `loudest`: its peak
+        before it was ducked (one that is ducked to silence has not rung out), < 0: it was not. */
+    void finish (float* const* x, const float* l, const float* r, int n, int hold, float loudest = -1.0f) noexcept;
 
 private:
     st::dsp::LinearSmoother sending { 0.0f }, dry { 1.0f }, wet { 0.0f };
-    bool running = false, active = false, starts = false;
+    bool running = false, active = false, starts = false, open = false;
     int quiet = 0;
 };
 

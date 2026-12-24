@@ -78,6 +78,7 @@ AddPicker::AddPicker (Layout l) : layout (std::move (l))
     scroller.setViewedComponent (&content, false);
     scroller.setScrollBarsShown (true, false);
     scroller.setScrollBarThickness (bar);
+    scroller.setWantsKeyboardFocus (false);                     // the arrow keys are the host's
     scroller.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, style::lines().withAlpha (0.35f));
     scroller.onScroll = [this] { panel.repaint(); };
 }
@@ -138,11 +139,12 @@ void AddPicker::arrange()
     for (int i = 0; i < n; ++i)
         items[(size_t) i]->setBounds ((i % layout.columns) * layout.cellWidth, pad + (i / layout.columns) * layout.cellHeight, layout.cellWidth, layout.cellHeight);
 
-    // under the place, else above it, else over it; always inside the view, clear of the bar
+    // under the place, else above it, else over it (as the message that nothing is left always is); always inside the view,
+    // clear of the bar
     const int least = ViewBase::freeTop - ViewBase::top + 6, most = ViewBase::bottom - ViewBase::top - 12 - height;
     int y = place.getBottom() + 8;
     if (y > most) y = place.getY() - 8 - height;
-    if (y < least) y = juce::jlimit (least, juce::jmax (least, most), place.getCentreY() - height / 2);
+    if (n == 0 || y < least) y = juce::jlimit (least, juce::jmax (least, most), place.getCentreY() - height / 2);
     const int x = juce::jlimit (12, juce::jmax (12, getWidth() - 12 - width), place.getCentreX() - width / 2);
     panel.setBounds (juce::Rectangle<int> (x, y, width, height).expanded (margin));
     scroller.setBounds (margin + pad, margin + 2, width - pad - 4, height - 4);
@@ -164,7 +166,6 @@ void AddPicker::arrange()
 
 void AddPicker::tick (double dt)
 {
-    if (isOpened && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)) close();
     const bool eases = presence.tick (dt, 18.0f);
     if (eases || isVisible() != (presence.current > 0.001f))
     {

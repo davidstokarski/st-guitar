@@ -3,10 +3,11 @@
 #include <dsp/Rack.h>
 #include <dsp/Gate.h>
 #include <dsp/Doubler.h>
-#include <dsp/Tuner.h>
+#include <dsp/TunerNeedle.h>
+#include "TunerSounds.h"
 #include <map>
 
-// The gate, the doubler, the tuner and the units of the rack, measured: what they do to a guitar, to tones and to abuse.
+// The gate, the tuner and the units of the rack, measured: what they do to a guitar, to tones and to abuse.
 // Every number here is one the interface shows, docs/SPEC.md promises, or a player would hear. Much of it as ST AG measures
 // the effects these come from.
 namespace
@@ -19,6 +20,7 @@ using stg::Compressor;
 using stg::Gate;
 using stg::Doubler;
 using stg::Tuner;
+using stg::TunerNeedle;
 using test::check;
 using Buf = juce::AudioBuffer<float>;
 
@@ -90,6 +92,20 @@ Buf noise (double rate, double seconds, float peakDb, int seed = 7)
     for (int i = 0; i < b.getNumSamples(); ++i) for (int c = 0; c < 2; ++c) b.setSample (c, i, a * (r.nextFloat() * 2.0f - 1.0f));
     return b;
 }
+
+/** The Doubler with nothing between its two halves (with its amps and in the engine: tests/DoublerTests.cpp). */
+struct Doubled
+{
+    Doubler d;
+    void prepare (double rate) { d.prepare (rate); }
+    void process (float* const* x, int n, const DoublerParams& p) noexcept
+    {
+        float none[2][kMaxChunk] {};
+        float* sends[2] { none[0], none[1] };
+        d.split (x, n, p);
+        d.place (x, sends, n);
+    }
+};
 
 void add (Buf& to, const Buf& b, float gain = 1.0f) { for (int c = 0; c < 2; ++c) to.addFrom (c, 0, b, c, 0, juce::jmin (to.getNumSamples(), b.getNumSamples()), gain); }
 
@@ -202,31 +218,6 @@ float step (const Buf& b, double from, double rate, double to = 1.0e9)
     return most;
 }
 
-/** Third-octave levels, 63 Hz .. 12.5 kHz. */
-std::vector<double> thirds (const std::vector<float>& x, double rate)
-{
-    const int order = 13, size = 1 << order;
-    juce::dsp::FFT fft (order);
-    std::vector<double> power ((size_t) size / 2, 0.0);
-    std::vector<float> b ((size_t) size * 2);
-    for (size_t s = 0; s + (size_t) size <= x.size(); s += (size_t) size / 2)
-    {
-        std::fill (b.begin(), b.end(), 0.0f);
-        for (int i = 0; i < size; ++i) b[(size_t) i] = x[s + (size_t) i] * (float) (0.5 - 0.5 * std::cos (kTwoPi * i / size));
-        fft.performFrequencyOnlyForwardTransform (b.data());
-        for (size_t i = 0; i < power.size(); ++i) power[i] += (double) b[i] * b[i];
-    }
-    std::vector<double> out;
-    for (int k = -12; k <= 11; ++k)
-    {
-        const double hz = 1000.0 * std::exp2 (k / 3.0);
-        double e = 1.0e-20;
-        for (int i = (int) std::ceil (hz * std::exp2 (-1.0 / 6.0) * size / rate); i <= (int) (hz * std::exp2 (1.0 / 6.0) * size / rate) && i < size / 2; ++i) e += power[(size_t) i];
-        out.push_back (10.0 * std::log10 (e));
-    }
-    return out;
-}
-
 /** The first sample of a stretch that reaches `share` of its loudest. */
 int onset (const Buf& b, int c, int from, int to, float share)
 {
@@ -252,22 +243,19 @@ Decay decayOf (const Buf& response, double rate, double low, double high, int st
 /** Seconds of processing per second of audio, the fastest of a few rounds (other programs run too). */
 template <class F> double costOf (const Buf& in, double rate, F&& process)
 {
-    double best = 1.0e9;
     Buf b (2, kMaxChunk);
     juce::ScopedNoDenormals quick;
     const int blocks = in.getNumSamples() / kMaxChunk;
-    for (int round = 0; round < 6; ++round)
+    const double best = test::leastMs ([&]
     {
-        const auto start = juce::Time::getHighResolutionTicks();
         for (int k = 0; k < blocks; ++k)
         {
             for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, in, c, k * kMaxChunk, kMaxChunk);
             float* x[2] { b.getWritePointer (0), b.getWritePointer (1) };
             process (x, kMaxChunk);
         }
-        best = juce::jmin (best, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start));
-    }
-    return best * rate / (blocks * kMaxChunk);
+    }, 6);
+    return 0.001 * best * rate / (blocks * kMaxChunk);
 }
 
 //==============================================================================
@@ -339,22 +327,29 @@ test::Suite sAbsent ("fx: in the plug-in, a unit switched off (or at mix 0) is a
     };
     const RackId units[] { RackId::comp, RackId::delay, RackId::reverb };
     const juce::String mixes[] { ids::compMix, ids::delayMix, ids::reverbMix };
+    const auto withAll = []
+    {
+        auto p = test::prepared();
+        for (auto& on : { ids::compOn, ids::delayOn, ids::reverbOn }) test::set (*p, on, 1.0f);
+        return p;
+    };
     for (int k = 0; k < 3; ++k)
     {
-        auto without = test::prepared();
+        auto without = withAll();
         auto order = without->getRack();
         order.remove (units[k]);
         without->setRack (order);
         const auto reference = play (*without);
         for (bool byMix : { false, true })
         {
-            auto p = test::prepared();
+            auto p = withAll();
             if (byMix) test::set (*p, mixes[k], 0.0f); else test::set (*p, rackSwitch (units[k]), 0.0f);
             const auto out = play (*p);
             check (same (out, reference, 0, out.getNumSamples()), juce::String (rackName (units[k])) + (byMix ? " at mix 0" : " switched off") + " differs from the rack without it: "
                    + juce::String (difference (out, reference, 0, out.getNumSamples())));
         }
         check (reference.getMagnitude (0, reference.getNumSamples()) > 0.01f, "it plays");
+        check (! same (play (*withAll()), reference, 0, reference.getNumSamples()), juce::String (rackName (units[k])) + " is heard while it is on");
     }
 });
 
@@ -540,8 +535,9 @@ test::Suite sDelay ("fx: delay", []
     }
     // a new time glides there: no click, and it arrives
     auto hum = tone (fs, 3.0, 220.0, -12.0f);
-    for (auto [a, b] : { std::pair { 0.1f, 0.6f }, { 0.6f, 0.1f }, { 0.3f, 0.31f }, { 0.002f, 0.4f }, { 1.5f, 0.05f } })
+    for (const auto& change : { std::pair { 0.1f, 0.6f }, { 0.6f, 0.1f }, { 0.3f, 0.31f }, { 0.002f, 0.4f }, { 1.5f, 0.05f } })
     {
+        const float a = change.first, b = change.second;       // (lambdas can't hold on to structured bindings everywhere)
         DelayParams p;
         p.mix = 1.0f;
         p.feedback = 0.0f;
@@ -832,156 +828,287 @@ test::Suite sGate ("fx: gate", []
 });
 
 //==============================================================================
-// Doubler
-//==============================================================================
-test::Suite sDoubler ("fx: doubler", []
-{
-    for (double rate : { 48000.0, 96000.0 })
-    {
-        const auto in = strummed (rate, 8.0);
-        const int from = (int) (0.5 * rate), to = in.getNumSamples();
-        for (float ms : { 2.0f, 8.0f, 30.0f })
-        {
-            DoublerParams p;
-            p.on = true;
-            p.timeMs = ms;
-            Doubler d;
-            d.prepare (rate);
-            const auto out = through (in, [&] (float** x, int n, int) { d.process (x, n, p); });
-            double lr = 0.0, ll = 0.0, rr = 0.0;
-            std::vector<float> sum, was, side;
-            for (int i = from; i < to; ++i)
-            {
-                const float l = out.getSample (0, i), r = out.getSample (1, i);
-                lr += l * r;
-                ll += l * l;
-                rr += r * r;
-                sum.push_back (l + r);
-                side.push_back (l - r);
-                was.push_back (in.getSample (0, i) + in.getSample (1, i));
-            }
-            const double alike = lr / std::sqrt (ll * rr), balance = 10.0 * std::log10 (ll / rr);
-            const auto a = thirds (sum, rate), b = thirds (was, rate), c = thirds (side, rate);
-            double lost = 0.0, gained = 0.0;
-            for (size_t k = 0; k < a.size(); ++k) { lost = juce::jmin (lost, a[k] - b[k]); gained = juce::jmax (gained, a[k] - b[k]); }
-            const double lows = juce::jmax (c[0] - b[0], c[1] - b[1]);              // 63 and 80 Hz
-            const auto name = num (ms, 0) + " ms at " + num (rate / 1000.0, 0) + " kHz";
-            std::cout << "  " << name << ": correlation " << num (alike) << ", sides " << num (balance) << " dB apart, mono sum " << num (lost) << " .. +" << num (gained)
-                      << " dB in thirds, sides at 63-80 Hz " << num (lows, 0) << " dB" << std::endl;
-            check (alike > 0.05 && alike < 0.7, name + ": no clear image, " + num (alike));
-            check (std::abs (balance) < 0.5, name + ": lopsided by " + num (balance) + " dB");
-            check (lows < -20.0, name + ": the lows leave the middle, " + num (lows, 0) + " dB");
-            check (lost > -3.0 && gained < 3.0, name + ": in mono a third-octave changes by " + num (lost) + " / +" + num (gained) + " dB");
-        }
-    }
-});
-
-//==============================================================================
 // Tuner
 //==============================================================================
+/** What the tuner shows over a sound: its detector and the needle its view follows. */
 struct TunerLog
 {
-    std::vector<Tuner::Reading> readings;
-    std::vector<double> times;
+    struct Shown { double time; int note; double cents; };
+    std::vector<Shown> all;
+
+    /** The worst error (cents) between two times, -1 if a wrong note (or none) shows. */
+    double error (double from, double to, double midi) const
+    {
+        double worst = 0.0;
+        for (const auto& s : all)
+            if (s.time >= from && s.time <= to)
+            {
+                const double off = 100.0 * (s.note - midi) + s.cents;
+                if (s.note < 0 || std::abs (off) > 45.0) return -1.0;
+                worst = juce::jmax (worst, std::abs (off));
+            }
+        return worst;
+    }
+    /** Milliseconds from `pick` until the note shows, -1 = never. */
+    double first (double pick, double midi) const
+    {
+        for (const auto& s : all) if (s.time > pick && s.note >= 0 && std::abs (100.0 * (s.note - midi) + s.cents) < 45.0) return 1000.0 * (s.time - pick);
+        return -1.0;
+    }
+    /** Milliseconds in which something shows that is not this note (midi < 0: anything at all). */
+    double wrong (double from, double to, double midi) const
+    {
+        double ms = 0.0;
+        for (size_t i = 1; i < all.size(); ++i)
+            if (const auto& s = all[i]; s.time >= from && s.time <= to && s.note >= 0 && (midi < 0.0 || std::abs (100.0 * (s.note - midi) + s.cents) >= 45.0)) ms += 1000.0 * (s.time - all[i - 1].time);
+        return ms;
+    }
 };
 
-TunerLog listen (const Buf& sound, double rate, float ref = 440.0f)
+TunerLog listen (const Buf& sound, double rate, float ref = 440.0f, int chunk = kMaxChunk)
 {
     Tuner t;
     t.prepare (rate);
+    TunerNeedle needle;
     TunerLog log;
-    through (sound, [&] (float** x, int n, int at) { t.process (x, n, ref); log.readings.push_back (t.read()); log.times.push_back ((at + n) / rate); });
+    through (sound, [&] (float** x, int n, int at)
+    {
+        t.process (x, n);
+        needle.follow (t.read(), ref, n / rate);
+        log.all.push_back ({ (at + n) / rate, needle.rings() ? needle.note() : -1, needle.cents() });
+    }, chunk);
     return log;
 }
 
-/** The worst error (cents) between two times, -1 if a wrong note (or none) shows. */
-double tunerError (const TunerLog& log, double from, double to, int note, double cents)
-{
-    double worst = 0.0;
-    for (size_t i = 0; i < log.readings.size(); ++i)
-        if (log.times[i] >= from && log.times[i] <= to)
-        {
-            if (log.readings[i].note != note) return -1.0;
-            worst = juce::jmax (worst, std::abs (log.readings[i].cents - cents));
-        }
-    return worst;
-}
+double midiOf (double hz, double ref = 440.0) { return 69.0 + 12.0 * std::log2 (hz / ref); }
 
-test::Suite sTunerTones ("fx: tuner reads tones from 55 Hz to 1 kHz", []
+test::Suite sTunerTones ("fx: tuner reads tones from 27 Hz to 1.4 kHz", []
 {
-    const double hzs[] { 55.0, 58.27, 61.735, 65.4, 73.42, 82.41, 98.0, 123.47, 146.83, 196.0, 261.63, 329.63, 440.0, 587.33, 783.99, 1000.0 };
+    const double hzs[] { 27.5, 30.87, 41.2, 55.0, 61.735, 73.42, 82.41, 98.0, 123.47, 146.83, 196.0, 261.63, 329.63, 440.0, 587.33, 783.99, 1000.0, 1318.5 };
     juce::Random rng (12);
     for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
     {
         double worst = 0.0, slowest = 0.0;
-        int wrong = 0;
         for (double base : hzs)
         {
-            const double hz = base * std::pow (2.0, (rng.nextDouble() * 60.0 - 30.0) / 1200.0);
-            const double midi = 69.0 + 12.0 * std::log2 (hz / 440.0);
-            const int note = (int) std::lround (midi);
-            const auto log = listen (tone (rate, 1.2, hz, -24.0f), rate);
-            const double error = tunerError (log, 0.45, 1.2, note, 100.0 * (midi - note));
-            double first = -1.0;
-            for (size_t i = 0; i < log.readings.size() && first < 0.0; ++i) if (log.readings[i].note == note) first = log.times[i];
-            if (error < 0.0) ++wrong; else worst = juce::jmax (worst, error);
+            double hz = base * std::pow (2.0, (rng.nextDouble() * 60.0 - 30.0) / 1200.0);
+            // a steady tone nobody picked at the mains' frequency or twice that is hum
+            for (double m : { 50.0, 60.0, 100.0, 120.0 }) if (std::abs (hz / m - 1.0) < 0.013) hz = 0.98 * m;
+            const auto log = listen (tone (rate, 1.0, hz, -24.0f), rate);
+            const double error = log.error (0.8, 1.0, midiOf (hz)), first = log.first (0.0, midiOf (hz));
+            worst = juce::jmax (worst, error);
             slowest = juce::jmax (slowest, first);
-            check (error >= 0.0 && error <= 2.0, num (hz) + " Hz at " + num (rate, 0) + ": " + (error < 0.0 ? juce::String ("the wrong note") : "off by " + num (error) + " cents"));
+            check (error >= 0.0 && error <= 0.1, num (hz) + " Hz at " + num (rate, 0) + ": " + (error < 0.0 ? juce::String ("the wrong note") : "off by " + num (error, 3) + " cents"));
+            check (first > 0.0 && first < 260.0, num (hz) + " Hz, not picked, shows after " + num (first, 0) + " ms");
         }
-        std::cout << "  " << juce::roundToInt (rate) << " Hz: worst " << num (worst, 3) << " cents, wrong notes " << wrong << ", shown within " << juce::roundToInt (slowest * 1000.0) << " ms" << std::endl;
+        std::cout << "  " << juce::roundToInt (rate) << " Hz: worst " << num (worst, 3) << " cents, shown within " << juce::roundToInt (slowest) << " ms" << std::endl;
     }
+    // against another reference pitch
+    check (std::abs (listen (tone (48000.0, 0.6, 442.0, -24.0f), 48000.0, 442.0f).all.back().cents) < 0.05, "442 Hz is A4 when A4 is 442 Hz");
+    check (std::abs (listen (tone (48000.0, 0.6, 440.0, -24.0f), 48000.0, 442.0f).all.back().cents + 7.85) < 0.1, "and 440 Hz is 7.9 cents flat then");
+    // a host with tiny or odd blocks
+    for (int chunk : { 1, 7, 16 }) check (listen (tone (48000.0, 0.6, 82.41, -24.0f), 48000.0, 440.0f, chunk).error (0.3, 0.6, midiOf (82.41)) >= 0.0, "E2 in chunks of " + juce::String (chunk));
 });
 
-test::Suite sTunerStrings ("fx: tuner reads plucked strings, a seven-string's low B too", []
+test::Suite sTunerStrings ("fx: tuner reads plucked strings from a five-string bass's low B up", []
 {
-    struct Case { const char* name; double hz, cents, stiffness, position; };
-    const Case cases[] = { { "A1 (baritone)", 55.0, 9.4, 2.2e-4, 0.15 }, { "B1 (7-string)", 61.735, -13.7, 2.0e-4, 0.15 }, { "E2", 82.407, 7.3, 1.3e-4, 0.18 },
-                           { "A2", 110.0, -3.1, 1.0e-4, 0.12 }, { "D3", 146.83, 18.4, 8.0e-5, 0.2 }, { "G3", 196.0, -24.6, 6.0e-5, 0.18 }, { "B3", 246.94, 2.2, 5.0e-5, 0.25 },
-                           { "E4", 329.63, -9.9, 4.0e-5, 0.18 }, { "A4", 440.0, 31.0, 3.0e-5, 0.1 }, { "E5", 659.26, -5.5, 3.0e-5, 0.3 }, { "B5", 987.77, 11.0, 3.0e-5, 0.2 } };
+    using namespace tunersound;
     for (double rate : { 44100.0, 48000.0, 96000.0 })
     {
-        double worst = 0.0;
         juce::String table;
-        for (const auto& c : cases)
+        double worst = 0.0;
+        for (int i = 0; i < numStrings; ++i)
         {
-            PickupGuitar g (rate, 2.2);
-            g.inharmonicity = c.stiffness;
-            const double hz = c.hz * std::pow (2.0, c.cents / 1200.0);
-            g.pluck (0.1, hz, 0.25, 2.5, c.position);
-            const auto log = listen (g.sound (-75.0), rate);
-            // what a tuner should read: the first partial, which the stiffness raises a little
-            const double midi = 69.0 + 12.0 * std::log2 (hz * std::sqrt (1.0 + c.stiffness) / 440.0);
-            const int note = (int) std::lround (midi);
-            const double end = 0.1 + 0.75 * 2.5 / (1.0 + std::pow (hz / 2200.0, 1.1));
-            const double error = tunerError (log, 0.55, juce::jmin (2.2, end), note, 100.0 * (midi - note));
+            const auto& string = strings[i];
+            Sound s (rate, 2.2);
+            Pluck p;
+            p.at = 0.2;
+            p.cents = 7.0 * ((i * 5) % 9 - 4);
+            p.glide = i < 7 ? 12.0 : 7.0;                                // it starts sharp and settles, as strings do
+            p.swing = 0.4;
+            s.pluck (string, p);
+            s.hiss (1.0e-4);
+            const auto log = listen (both (s.x), rate);
+            const double midi = midiOf (string.hz) + 0.01 * p.cents, first = log.first (p.at, midi);
+            const double error = log.error (1.4, juce::jmin (2.2, 0.2 + 0.6 * string.t60 / (1.0 + std::pow (string.hz / 1400.0, 1.1))), midi);
             worst = juce::jmax (worst, error);
-            if (rate == 48000.0) table << " " << c.name << " " << (error < 0.0 ? juce::String ("WRONG") : num (error)) << ",";
-            check (error >= 0.0 && error <= 2.0, juce::String (c.name) + " at " + num (rate, 0) + ": " + (error < 0.0 ? juce::String ("the wrong note") : "off by " + num (error) + " cents"));
+            table << " " << string.name << " " << num (first, 0) << " ms " << (error < 0.0 ? juce::String ("WRONG") : num (error)) << ",";
+            check (error >= 0.0 && error <= 0.7, juce::String (string.name) + " at " + num (rate, 0) + ": " + (error < 0.0 ? juce::String ("the wrong note") : "off by " + num (error) + " cents"));
+            check (first > 0.0 && first < (string.hz > 45.0 ? 100.0 : 140.0), juce::String (string.name) + " shows after " + num (first, 0) + " ms");
+            check (log.wrong (0.0, 2.2, midi) < 1.0, juce::String (string.name) + ": something else shows for " + num (log.wrong (0.0, 2.2, midi), 0) + " ms");
         }
-        std::cout << "  " << juce::roundToInt (rate) << " Hz: worst " << num (worst) << " cents" << std::endl;
-        if (table.isNotEmpty()) std::cout << "   " << table.dropLastCharacters (1) << std::endl;
+        std::cout << "  " << juce::roundToInt (rate) << " Hz: worst " << num (worst) << " cents once settled" << std::endl;
+        if (rate == 48000.0) std::cout << "   " << table.dropLastCharacters (1) << std::endl;
     }
 });
 
-test::Suite sTunerQuiet ("fx: tuner shows nothing for silence, noise or chords", []
+test::Suite sTunerOthers ("fx: tuner stays with the string that was picked last", []
 {
-    const auto shown = [] (const TunerLog& log, double from, double to)
+    using namespace tunersound;
+    // hum, before the pick and while the string dies away in it
+    for (double hz : { 50.0, 60.0 })
+        for (const char* n : { "E2", "A2", "D3", "G3", "B3", "E4" })
+        {
+            const auto& string = strings[byName (n)];
+            Sound s (fs, 4.0);
+            Pluck p;
+            p.level = 0.12;
+            s.pluck (string, p);
+            s.hum (hz, 0.002);
+            const auto log = listen (both (s.x), fs);
+            const double midi = midiOf (string.hz), first = log.first (p.at, midi), error = log.error (0.8, 1.1, midi);
+            check (log.wrong (0.0, 0.5, -1.0) < 1.0, "hum of " + num (hz, 0) + " Hz shows a note");
+            check (first > 0.0 && first < 100.0 && error >= 0.0 && error < 3.0, juce::String (n) + " over the hum: " + num (first, 0) + " ms, off by " + num (error));
+            check (log.wrong (0.5, 4.0, midi) < 150.0, juce::String (n) + " turns into something else for " + num (log.wrong (0.5, 4.0, midi), 0) + " ms");
+        }
+    // from string to string, the one before still ringing
+    const std::pair<const char*, const char*> pairs[] { { "E2", "A2" }, { "A2", "D3" }, { "D3", "G3" }, { "G3", "B3" }, { "B3", "E4" }, { "A2", "E2" } };
+    for (const auto& [before, now] : pairs)
     {
-        int count = 0;
-        for (size_t i = 0; i < log.readings.size(); ++i) if (log.times[i] >= from && log.times[i] <= to) count += log.readings[i].note >= 0 ? 1 : 0;
-        return count;
-    };
-    check (shown (listen (silence (fs, 2.0), fs), 0.0, 2.0) == 0, "silence shows a note");
-    for (float db : { -70.0f, -40.0f, -12.0f }) check (shown (listen (noise (fs, 2.0, db), fs), 0.0, 2.0) == 0, "noise at " + num (db, 0) + " dB shows a note");
-    const double chords[3][6] = { { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 }, { 61.7, 92.5, 123.5, 164.8, 185.0, 246.9 }, { 98.0, 123.5, 146.8, 196.0, 293.7, 392.0 } };
+        Sound s (fs, 3.0);
+        Pluck q, p;
+        q.at = 0.1;
+        q.level = 0.12;
+        p.at = 1.0;
+        s.pluck (strings[byName (before)], q);
+        s.pluck (strings[byName (now)], p);
+        s.hiss (6.0e-5);
+        const auto log = listen (both (s.x), fs);
+        const double midi = midiOf (strings[byName (now)].hz), first = log.first (1.0, midi), error = log.error (1.3, 3.0, midi);
+        check (first > 0.0 && first < 130.0 && error >= 0.0 && error < 2.0, juce::String (now) + " after " + before + ": " + num (first, 0) + " ms, off by " + num (error));
+    }
+});
+
+test::Suite sTunerSinks ("fx: tuner keeps a high note that dies away in the hum, and hears a string tuned to the hum", []
+{
+    using namespace tunersound;
+    // E5 is almost the eleventh partial of 60 Hz: what is left of it and the hum have a period in common
+    int turned = 0, notes = 0;
+    juce::String last;
+    for (double level : { 0.002, 0.0014, 0.001 })
+        for (double t60 : { 2.5, 4.0 })
+            for (unsigned seed = 0; seed < 4; ++seed)
+            {
+                StringSpec high = strings[byName ("E5")];
+                high.t60 = t60;
+                Sound s (fs, 2.2);
+                s.rng.seed (seed);
+                Pluck p;
+                p.at = 0.3;
+                s.pluck (high, p);
+                s.hum (60.0, level);
+                s.hiss (1.2e-4);
+                const auto log = listen (both (s.x), fs);
+                ++notes;
+                if (log.wrong (0.3, 2.2, 76.0) < 1.0) continue;
+                ++turned;
+                for (const auto& v : log.all) if (v.note >= 0 && v.note != 76) last = juce::String (v.note) + " at " + num (v.time) + " s";
+            }
+    check (turned == 0, "E5 turned into the hum's note in " + juce::String (turned) + " of " + juce::String (notes) + " notes (" + last + ")");
+    // a string that really is at 60 Hz, picked over the hum after an E5
+    for (double hz : { 60.0, 60.3 })
+    {
+        Sound s (fs, 3.5);
+        Pluck p, q;
+        p.at = 0.3;
+        q.at = 1.8;
+        s.pluck (strings[byName ("E5")], p);
+        s.pluck ({ "", hz, 1.6e-4, 7.0 }, q);
+        s.hum (60.0, 0.001);
+        s.hiss (1.2e-4);
+        const auto log = listen (both (s.x), fs);
+        const double first = log.first (1.8, midiOf (hz)), error = log.error (2.1, 3.2, midiOf (hz));
+        check (first > 0.0 && first < 150.0 && error >= 0.0 && error < 5.0, "a string at " + num (hz, 1) + " Hz over the hum: " + num (first, 0) + " ms, off by " + num (error));
+    }
+});
+
+test::Suite sTunerQuiet ("fx: tuner shows nothing for silence, noise, hum or chords", []
+{
+    using namespace tunersound;
+    const auto shown = [] (const Buf& b) { return listen (b, fs).wrong (0.0, 10.0, -1.0); };
+    check (shown (silence (fs, 2.0)) < 1.0, "silence shows a note");
+    for (float db : { -70.0f, -40.0f, -12.0f }) check (shown (noise (fs, 2.0, db)) < 1.0, "noise at " + num (db, 0) + " dB shows a note");
+    for (double hz : { 50.0, 60.0 })
+        for (double level : { 0.0005, 0.002, 0.01 })
+        {
+            Sound s (fs, 2.0);
+            s.hum (hz, level);
+            check (shown (both (s.x)) < 1.0, "mains hum of " + num (hz, 0) + " Hz shows a note");
+        }
+    const std::vector<double> chords[] { { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 }, { 61.7, 92.5, 123.5, 164.8, 185.0, 246.9 }, { 98.0, 123.5, 146.8, 196.0, 293.7, 392.0 }, { 130.81, 164.81, 196.0, 261.63, 329.63 },
+                                         { 82.41, 123.47, 164.81 }, { 110.0, 164.81, 220.0 }, { 146.83, 220.0, 293.66, 369.99 }, { 82.41, 110.0, 146.83, 196.0, 246.94, 329.63 } };
     for (const auto& c : chords)
     {
         PickupGuitar g (fs, 2.5);
         int s = 0;
         for (double hz : c) g.pluck (0.1 + 0.012 * s++, hz, 0.22, 2.2);
-        const int n = shown (listen (g.sound(), fs), 0.1, 2.0);
-        check (n == 0, "a chord from " + num (c[0], 1) + " Hz shows a note " + juce::String (n) + " times");
+        const double ms = shown (g.sound());
+        check (ms < 1.0, "a chord from " + num (c[0], 1) + " Hz shows a note for " + num (ms, 0) + " ms");
     }
+});
+
+test::Suite sTunerStrums ("fx: tuner never shows a note of a chord that nobody plays", []
+{
+    const std::vector<int> shapes[] { { 40, 47, 52, 56, 59, 64 }, { 40, 47, 52, 55, 59, 64 }, { 45, 52, 57, 61, 64 }, { 50, 57, 62, 66 }, { 43, 47, 50, 55, 59, 67 }, { 48, 52, 55, 60, 64 }, { 41, 48, 53, 57, 60, 65 },
+                                      { 47, 51, 57, 59, 66 }, { 40, 47 }, { 45, 52, 57 }, { 38, 45, 50 }, { 35, 42, 47 }, { 40, 45, 50, 55, 59, 64 }, { 55, 59 } };
+    juce::Random rng (3);
+    double early = 0.0, wrong = 0.0;
+    for (const auto& shape : shapes)
+        for (int stroke = 0; stroke < 3; ++stroke)
+        {
+            // however hard each string is hit, a few cents out as they are when one tunes, and however long each rings
+            PickupGuitar g (fs, 2.0);
+            g.rng.setSeed (rng.nextInt64());
+            double at = 0.1;
+            const double spread = 0.003 + 0.02 * rng.nextDouble();
+            for (int m : shape)
+            {
+                g.pluck (at, 440.0 * std::exp2 ((m + 0.1 * rng.nextDouble() - 0.05 - 69.0) / 12.0), 0.06 + 0.12 * rng.nextDouble(), 2.0 + 2.0 * rng.nextDouble(), 0.08 + 0.15 * rng.nextDouble());
+                at += spread;
+            }
+            const auto log = listen (g.sound(), fs);
+            early += log.wrong (0.0, 0.5, -1.0);
+            for (const auto& s : log.all)
+                if (s.note >= 0)
+                {
+                    bool played = false;
+                    for (int m : shape) played = played || std::abs (100.0 * (s.note - m) + s.cents) < 25.0;
+                    if (! played) wrong += 1000.0 * kMaxChunk / fs;
+                }
+        }
+    check (early < 1.0, "strums show a note at once, for " + num (early, 0) + " ms");
+    check (wrong < 1.0, "a note nobody plays shows for " + num (wrong, 0) + " ms");
+});
+
+test::Suite sTunerNeedle ("fx: tuner's needle is calm, keeps its note at the border and lights in tune", []
+{
+    TunerNeedle n;
+    const auto run = [&] (double midi, double seconds, double wobble = 0.0)
+    {
+        double least = 1.0e9, most = -1.0e9;
+        for (int i = 0; i < (int) (60.0 * seconds); ++i)
+        {
+            const double m = midi + 0.01 * wobble * (i % 2 == 0 ? 1.0 : -1.0);
+            n.follow ({ (float) (440.0 * std::exp2 ((m - 69.0) / 12.0)), -20.0f }, 440.0f, 1.0 / 60.0);
+            if (i > 20) { least = juce::jmin (least, (double) n.cents()); most = juce::jmax (most, (double) n.cents()); }
+        }
+        return most - least;
+    };
+    run (40.10, 0.05);
+    check (n.note() == 40 && std::abs (n.cents() - 10.0f) < 0.1f, "a stroke comes in at its place");
+    check (run (40.10, 1.0, 1.0) < 0.35, "a wobble of 2 cents is held to a third of a cent");
+    run (40.0, 0.6);
+    check (n.isInTune(), "in tune after a moment");
+    run (40.025, 0.5);
+    check (n.isInTune(), "2.5 cents off it stays lit");
+    run (40.05, 0.5);
+    check (! n.isInTune(), "5 cents off it goes out");
+    run (40.53, 0.5);
+    check (n.note() == 40 && n.cents() > 50.0f, "just past the border it is still the same note, " + num (n.cents(), 1) + " cents sharp");
+    run (40.60, 0.5);
+    check (n.note() == 41 && std::abs (n.cents() + 40.0f) < 0.5f, "then the next one");
+    n.follow ({}, 440.0f, 0.5);
+    check (! n.rings() && n.note() == 41 && ! n.isInTune(), "the last note is remembered");
 });
 
 //==============================================================================
@@ -1038,7 +1165,8 @@ test::Suite sRates ("fx: the same at every sample rate", []
         }
         {
             DoublerParams p;
-            Doubler d;
+            p.on = true;
+            Doubled d;
             d.prepare (rate);
             const auto out = through (strummed (rate, 4.0), [&] (float** x, int n, int) { d.process (x, n, p); });
             double s = 0.0, m = 0.0;
@@ -1105,22 +1233,23 @@ test::Suite sJumps ("fx: no clicks when a setting jumps", []
         jumps<Reverb> (room + " to the others", vary (r, [t] (auto& q) { q.type = (ReverbType) ((t + 1) % 3); }, [t] (auto& q) { q.type = (ReverbType) ((t + 2) % 3); }), 1.6f);
     }
     GateParams g;
-    jumps<Gate> ("gate threshold, below the sound", vary (g, [] (auto& q) { q.thresholdDb = -90.0f; }, [] (auto& q) { q.thresholdDb = -30.0f; }), 1.7f);   // it opens as fast as for a pick
+    jumps<Gate> ("gate threshold, below the sound", vary (g, [] (auto& q) { q.thresholdDb = -90.0f; }, [] (auto& q) { q.thresholdDb = -30.0f; }));
     DoublerParams w;
-    jumps<Doubler> ("doubler time", vary (w, [] (auto& q) { q.timeMs = 2.0f; }, [] (auto& q) { q.timeMs = 30.0f; }), 1.5f);
+    w.on = true;
+    jumps<Doubled> ("doubler time", vary (w, [] (auto& q) { q.timeMs = 2.0f; }, [] (auto& q) { q.timeMs = 30.0f; }), 1.5f);
 });
 
 test::Suite sStress ("fx: stress, extremes and abuse", []
 {
     juce::Random r (5);
     const auto any = [&] (float a, float b) { const int k = r.nextInt (5); return k == 0 ? a : k == 1 ? b : a + r.nextFloat() * (b - a); };
-    struct Chain { Gate gate; Doubler doubler; Compressor comp; Delay delay; Reverb reverb; };
+    struct Chain { Gate gate; Doubled doubler; Compressor comp; Delay delay; Reverb reverb; };
     struct Settings { GateParams gate; DoublerParams doubler; CompParams comp; DelayParams delay; ReverbParams reverb; };
     const auto settings = [&]
     {
         Settings s;
         s.gate = { true, any (-90, -20), any (0, 1), any (1, 300), r.nextInt (5) == 0 };
-        s.doubler = { true, any (2, 30) };
+        s.doubler = { r.nextInt (4) > 0, any (2, 30), any (0, 1), any (0, 1) };
         s.comp = { true, any (-60, 0), any (1, 20), any (0.1f, 100), any (10, 1000), any (0, 24), any (0, 1) };
         s.delay = { r.nextInt (4) > 0, r.nextBool(), any (0.001f, 2), any (0, 0.95f), any (0, 10), any (0, 1) };
         s.reverb = { r.nextInt (4) > 0, (ReverbType) r.nextInt (3), any (0, 200), any (0, 10), any (0.2f, 12), any (0, 10), any (0, 1) };
@@ -1207,9 +1336,10 @@ test::Suite sCost ("fx: cost", []
         gate.prepare (rate);
         GateParams gp;
         one ("gate", [&] (float** x, int n) { gate.process (x, n, gp); });
-        Doubler doubler;
+        Doubled doubler;
         doubler.prepare (rate);
         DoublerParams dp;
+        dp.on = true;
         one ("doubler", [&] (float** x, int n) { doubler.process (x, n, dp); });
         Compressor comp;
         comp.prepare (rate);
@@ -1228,7 +1358,7 @@ test::Suite sCost ("fx: cost", []
         const double rev = one ("reverb", [&] (float** x, int n) { reverb.process (x, n, rp); });
         Tuner tuner;
         tuner.prepare (rate);
-        one ("tuner", [&] (float** x, int n) { tuner.process (x, n, 440.0f); });
+        one ("tuner", [&] (float** x, int n) { tuner.process (x, n); });
         DelayParams lr;
         lr.mix = 0.0f;
         ReverbParams rr;

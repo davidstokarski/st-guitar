@@ -91,7 +91,7 @@ private:
     volume and takes a pedal in front well. Gain is its preamp volume (bright when it is low), Low, Mid and High the passive tone
     network, Presence opens the power amp's top, and Master is what the power tubes get: up to about the middle it sets the level,
     beyond that they give in, too. Low input: one stage less. Power is the engine's switch, standby handled here, as in Amp.
-    (The code and the parameters call it `brit`, whatever its name is on screen.) Owner: `build/amp`. */
+    (The code and the parameters call it `brit`, whatever its name is on screen.) */
 class Brit : public circuit::Head<BritCircuit> {};
 
 } // namespace stg

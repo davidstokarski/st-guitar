@@ -10,6 +10,7 @@ namespace
 {
     constexpr double kEarHz = 60.0;                      // the detector's low cut: the lowest notes don't pump it
     constexpr double kWindowMs = 1.2, kPeakFallMs = 10.0;
+    constexpr double kCatchMs = 12.0;                    // half a wave of the lowest notes: their peak is in it
     constexpr float kSqrt2 = 1.41421356f;
 
     float curveGain (float threshold, float slope, float level) noexcept
@@ -45,6 +46,7 @@ void Compressor::reset() noexcept
     gain = 1.0f;
     step = 0.0f;
     count = 0;
+    catching = (int) (0.001 * kCatchMs * fs);
     fresh = true;
     reduction.store (0.0f, std::memory_order_relaxed);
 }
@@ -108,7 +110,7 @@ void Compressor::process (float* const* x, int n, const CompParams& p) noexcept
     // the level needs a moment itself (its window): what is left of the attack belongs to the gain
     const auto coeff = [this] (double ms) { return blockCoeff (juce::jmax (0.02, ms), fs, tick); };
     // and the level itself takes a moment to fall (its peak): what is left of the release belongs to the gain
-    const float attack = coeff ((double) p.attackMs - 0.25), release = coeff (juce::jmax (0.6 * (double) p.releaseMs, (double) p.releaseMs - 10.0));
+    const float attack = coeff (catching > 0 ? 0.1 : (double) p.attackMs - 0.25), release = coeff (juce::jmax (0.6 * (double) p.releaseMs, (double) p.releaseMs - 10.0));
     const float window = coeff (kWindowMs), fall = coeff (kPeakFallMs);
     const double bend = std::tan (kPi * kEarHz / fs), earG = bend / (1.0 + bend);
 
@@ -141,6 +143,7 @@ void Compressor::process (float* const* x, int n, const CompParams& p) noexcept
         deepest = juce::jmax (deepest, amount);
     }
     peak = flushDenormal (peak);
+    catching = juce::jmax (0, catching - n);
 
     // makeup, then the mix with what came in
     if (makeup.isSmoothing() || ! juce::exactlyEqual (makeup.getCurrent(), 1.0f))

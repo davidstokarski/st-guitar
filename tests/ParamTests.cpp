@@ -1,4 +1,5 @@
 #include "Harness.h"
+#include "FrozenParameters.h"
 
 using namespace stg;
 
@@ -33,7 +34,10 @@ static test::Suite ids_ ("parameters: every id, once", []
                                  ids::softOn, ids::softGain, ids::softTone, ids::softVolume,
                                  ids::compOn, ids::compThresh, ids::compRatio, ids::compAttack, ids::compRelease, ids::compMakeup, ids::compMix,
                                  ids::delayOn, ids::delayTime, ids::delaySync, ids::delayNote, ids::delayFeedback, ids::delayTone, ids::delayMix, ids::delayPingPong,
-                                 ids::reverbOn, ids::reverbType, ids::reverbPre, ids::reverbSize, ids::reverbDecay, ids::reverbDamp, ids::reverbMix };
+                                 ids::reverbOn, ids::reverbType, ids::reverbPre, ids::reverbSize, ids::reverbDecay, ids::reverbDamp, ids::reverbMix,
+                                 ids::phaserOn, ids::phaserSpeed, ids::phaserFeedback, ids::delayType, ids::delayMod, ids::delayDuck, ids::reverbMod, ids::reverbDuck, ids::reverbHold, ids::reverbLow, ids::reverbDiffusion, ids::reverbShimmer, ids::reverbDwell,
+                                 ids::doublerWidth, ids::doublerLoose, ids::inputChannel,
+                                 ids::chorusOn, ids::chorusMode, ids::chorusRate, ids::chorusDepth, ids::chorusTone, ids::chorusWidth, ids::chorusMix };
     for (int s = 0; s < limits::numSides; ++s)
     {
         for (auto& x : ids::micSuffixes) expected.add (ids::mic (s, x.toRawUTF8()));
@@ -49,6 +53,59 @@ static test::Suite ids_ ("parameters: every id, once", []
     test::check (ids::mic (0, "pos") == "micl_pos" && ids::mic (1, "room") == "micr_room", "mic ids: " + ids::mic (0, "pos"));
     test::check (ids::cab (0) == "cabl_model" && ids::cab (1) == "cabr_model", "cab ids");
     test::check (ids::band (0, "freq") == "eq_b1_freq" && ids::band (7, "dyn_tilt") == "eq_b8_dyn_tilt", "band ids: " + ids::band (0, "freq"));
+});
+
+namespace
+{
+    /** A parameter in the words of the frozen list. */
+    juce::String describe (juce::RangedAudioParameter& p)
+    {
+        const auto n = [] (float v) { return juce::String (std::abs (v) < 5.0e-5f ? 0.0f : v, 3); };
+        juce::String choices;
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (&p)) choices = juce::String (p.getNumSteps()) + ":" + c->choices.joinIntoString ("|");
+        if (dynamic_cast<juce::AudioParameterBool*> (&p) != nullptr) choices = "off|on";
+        return p.paramID + ";" + p.getName (100) + ";" + n (p.convertFrom0to1 (0.0f)) + ";" + (choices.isEmpty() ? n (p.convertFrom0to1 (0.5f)) : juce::String()) + ";"
+               + n (p.convertFrom0to1 (1.0f)) + ";" + n (p.convertFrom0to1 (p.getDefaultValue())) + ";" + choices;
+    }
+}
+
+static test::Suite frozenSuite ("parameters: frozen", []
+{
+    StGuitarProcessor p;
+    const int known = (int) std::size (frozen::parameters);
+    for (int i = 0; i < p.getParameters().size(); ++i)
+    {
+        auto* prm = dynamic_cast<juce::RangedAudioParameter*> (p.getParameters()[i]);
+        if (prm == nullptr) { test::check (false, "parameter " + juce::String (i) + " has no range"); continue; }
+        const auto now = describe (*prm);
+        if (i >= known) test::check (false, "new parameter, append it to FrozenParameters.h:\n    \"" + now + "\",");
+        else test::check (now == frozen::parameters[i], "parameter " + juce::String (i) + " should be\n    " + frozen::parameters[i] + "\nit now is\n    " + now);
+    }
+    test::check (p.getParameters().size() >= known, "no parameter is missing");
+});
+
+static test::Suite growing ("parameters: a list that grows moves no automation", []
+{
+    StGuitarProcessor p;
+    for (const auto& id : { ids::ampModel, ids::cab (0), ids::cab (1), ids::mic (0, "model"), ids::mic (1, "model"), ids::reverbType, ids::delayType, ids::chorusMode })
+    {
+        auto& prm = p.param (id);
+        auto* choice = dynamic_cast<juce::AudioParameterChoice*> (&prm);
+        if (choice == nullptr) { test::check (false, id + " is a choice"); continue; }
+        const int last = choice->choices.size() - 1;
+        test::check (prm.getNumSteps() == 16, id + " has 16 steps for the host: " + juce::String (prm.getNumSteps()));
+        bool places = true, names = true;
+        for (int i = 0; i < 16; ++i)
+        {
+            const float v = (float) i / 15.0f;             // what a host has stored for entry i
+            prm.setValueNotifyingHost (v);
+            const int wanted = juce::jmin (i, last);
+            places = places && choice->getIndex() == wanted && juce::roundToInt (test::get (p, id)) == wanted;
+            names = names && prm.getText (v, 100) == choice->choices[wanted] && std::abs (prm.getValueForText (choice->choices[wanted]) - (float) wanted / 15.0f) < 1.0e-6f;
+        }
+        test::check (places, id + ": entry i is at i / 15, and past the last one it stays the last");
+        test::check (names, id + ": and so do the names");
+    }
 });
 
 static test::Suite defaults ("parameters: defaults and ranges", []
@@ -81,6 +138,10 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::mic (0, "phase"), 0.0f);                                    near (ids::mic (1, "phase"), 0.0f);
     near (ids::compRatio, 4.0f);       near (ids::delayTime, 380.0f);      near (ids::reverbDecay, 2.4f);   near (ids::reverbType, (float) ReverbType::hall);
     near (ids::delayNote, (float) getNoteValueNames().indexOf ("1/8 dotted"));
+    near (ids::delayType, (float) DelayType::clean); near (ids::delayDuck, 0.0f); near (ids::reverbDuck, 0.0f); near (ids::reverbHold, 0.0f);
+    near (ids::delayMod, 3.0f);        near (ids::reverbMod, 4.0f);        near (ids::reverbLow, 5.0f);     near (ids::reverbDiffusion, 7.0f);
+    near (ids::reverbShimmer, 5.0f);   near (ids::reverbDwell, 3.0f);      near (ids::doublerWidth, 100.0f); near (ids::doublerLoose, 50.0f);
+    near (ids::chorusRate, 0.5f);      near (ids::inputChannel, (float) InputChannel::automatic);
 
     // the EQ that goes with the amp and the cab at their defaults
     struct B { bool used; int shape; float hz, gain, q; };
@@ -120,7 +181,9 @@ static test::Suite choices ("parameters: choices in their order", []
     };
     test::check (names (ids::oversampling) == juce::StringArray { "1x", "2x", "4x" }, "oversampling: " + names (ids::oversampling).joinIntoString (", "));
     test::check (names (ids::ampInput) == juce::StringArray { "High", "Low" }, "inputs: " + names (ids::ampInput).joinIntoString (", "));
-    test::check (names (ids::reverbType) == juce::StringArray { "Room", "Hall", "Plate" }, "reverbs: " + names (ids::reverbType).joinIntoString (", "));
+    test::check (names (ids::reverbType) == juce::StringArray { "Room", "Hall", "Plate", "Cloud", "Spring", "Shimmer" }, "reverbs: " + names (ids::reverbType).joinIntoString (", "));
+    test::check (names (ids::delayType) == juce::StringArray { "Clean", "Tape", "Analog", "Smear", "Reverse" }, "delays: " + names (ids::delayType).joinIntoString (", "));
+    test::check (names (ids::chorusMode) == juce::StringArray { "Classic", "Ensemble", "Wide" }, "choruses: " + names (ids::chorusMode).joinIntoString (", "));
     test::check (names (ids::mic (0, "model")) == micNames() && names (ids::mic (1, "model")) == micNames(), "mics: " + names (ids::mic (0, "model")).joinIntoString (", "));
     test::check (micNames().size() == 5 && micNames()[(int) MicModel::dynamic57] == micName (MicModel::dynamic57), "mic names");
     test::check (names (ids::cab (0)) == juce::StringArray { "4x12 Modern", "4x12 Reaper", "2x12 Chime", "2x12 Glass", "4x12 Storm" } && names (ids::cab (1)) == cabNames() && cabNames().size() == (int) CabModel::count, "the cabs, in the order sessions store");

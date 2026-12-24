@@ -55,6 +55,15 @@ juce::Path textOutline (const juce::String& s, float x, float baseline, const ju
 
 juce::Font engraved (float size, float tracking) { return art::font (size, st::fonts::Weight::semibold, tracking); }
 
+juce::Font captionFont() { return art::font (captionSize, st::fonts::Weight::medium, 0.08f); }
+
+float captionWidth (const juce::String& s) { return juce::GlyphArrangement::getStringWidth (captionFont(), upper (s)); }
+
+art::Feature roundCaption (const juce::String& s, float x, float baseline)
+{
+    return art::Feature::box (juce::Rectangle<float> (captionWidth (s) + 8.0f, captionSize + 3.0f).withCentre ({ x, baseline - 0.36f * captionSize }), 7.0f);
+}
+
 juce::String upper (const juce::String& s) { return s.toUpperCase(); }
 
 juce::Path dashed (const juce::Path& p, float dash, float gap, float width)
@@ -146,11 +155,11 @@ void InkText::build()
     tint.set (drawAll (colour), all);
 }
 
-void InkText::paint (juce::Graphics& g, float level)
+void InkText::paint (juce::Graphics& g, float level, float opacity)
 {
     if (dirty) build();
-    grey.paint (g, 1.0f);
-    tint.paint (g, style::inkGrowth * juce::jlimit (0.0f, 1.0f, level));
+    grey.paint (g, opacity);
+    tint.paint (g, opacity * style::inkGrowth * juce::jlimit (0.0f, 1.0f, level));
 }
 
 //==============================================================================
@@ -254,9 +263,7 @@ void HardwareControl::paint (juce::Graphics& g)
         const float u = std::sqrt (std::abs (toHere.getDeterminant()));
         const auto f = art::font (valueSize * u, st::fonts::Weight::semibold);
         const auto text = withMinus (param.getText (normValue, 32));
-        // wide enough to cover the caption under it
-        const float w = juce::jmax (juce::GlyphArrangement::getStringWidth (f, text) + 12.0f * u, (valueCover + 10.0f) * u);
-        const auto box = juce::Rectangle<float> (w, valueSize * 1.9f * u).withCentre ({ at.x, at.y - valueSize * 0.36f * u });
+        const auto box = valueBox (text).transformedBy (toHere);
         g.setColour (style::hardwareFace());
         g.fillRoundedRectangle (box, box.getHeight() * 0.5f);
         g.setColour (style::lines().withAlpha (0.22f));
@@ -272,7 +279,23 @@ void HardwareControl::showValueAt (juce::Point<float> artBaseline, float size, f
     valueAt = artBaseline;
     valueSize = size;
     valueCover = coverWidth;
+    entryArea = juce::Rectangle<float> (64.0f, 16.0f).withCentre ({ artBaseline.x, artBaseline.y - 0.36f * size });
+    // (measuring takes long: texts that differ only in their digits count as one, written with the widest digit)
+    constexpr int values = 24;
+    juce::StringArray shapes;
+    for (int i = 0; i <= values; ++i) shapes.addIfNotAlreadyThere (withMinus (param.getText ((float) i / (float) values, 32)).replaceCharacters ("012356789", "444444444"));
+    for (const auto& s : shapes) artArea = artArea.getUnion (valueBox (s));
 }
+
+juce::Rectangle<float> HardwareControl::valueBox (const juce::String& text) const
+{
+    if (! showsValue) return {};
+    // wide enough to cover the caption under it
+    const float w = juce::jmax (juce::GlyphArrangement::getStringWidth (art::font (valueSize, st::fonts::Weight::semibold), text) + 12.0f, valueCover + 8.0f);
+    return juce::Rectangle<float> (w, 1.6f * valueSize).withCentre ({ valueAt.x, valueAt.y - 0.36f * valueSize });
+}
+
+juce::Component& HardwareControl::fieldHost() { return owner; }
 
 void HardwareControl::mouseEnter (const juce::MouseEvent&) { repaint(); }
 void HardwareControl::mouseExit (const juce::MouseEvent&)  { repaint(); }
@@ -317,35 +340,20 @@ void HardwareControl::mouseUp (const juce::MouseEvent&)
 
 void HardwareControl::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (kind == Kind::toggle || e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown()) return;
-    const auto area = entryArea.transformedBy (owner.toLocal().translated ((float) -getX(), (float) -getY())).getSmallestIntegerContainer();
-    openValueEntry (area.withSizeKeepingCentre (juce::jmax (area.getWidth(), 64), juce::jmax (area.getHeight(), 20)));
+    // (what is chosen by clicking it in the picture has been chosen by the press before)
+    if (kind == Kind::toggle || choiceAt != nullptr || e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown()) return;
+    const auto area = entryArea.transformedBy (owner.toLocal()).getSmallestIntegerContainer();
+    openValueEntry (area.withSizeKeepingCentre (juce::jmax (area.getWidth(), 64), juce::jmax (area.getHeight(), 20)).constrainedWithin (owner.getLocalBounds()) - getPosition());
 }
 
 void HardwareControl::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (auto* shelf = findParentComponentOfClass<Shelf>(); shelf != nullptr && shelf->takesWheel (w)) return;
-    const float dy = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
-    if (juce::exactlyEqual (dy, 0.0f)) return;
-    const float sign = (dy > 0.0f ? 1.0f : -1.0f) * (w.isReversed ? -1.0f : 1.0f);
     switch (kind)
     {
-        case Kind::toggle: setNormalisedAsGesture (sign > 0.0f ? 1.0f : 0.0f); break;
-        case Kind::choice:
-        {
-            const float i = std::round (param.convertFrom0to1 (normValue)) + sign;
-            setNormalisedAsGesture (param.convertTo0to1 (juce::jlimit (param.getNormalisableRange().start, param.getNormalisableRange().end, i)));
-            break;
-        }
-        case Kind::knob:
-        {
-            // at least the parameter's own step (semitones)
-            const auto range = param.getNormalisableRange();
-            const float own = range.interval >= 1.0f ? range.interval / (range.end - range.start) : 0.0f;
-            const float step = juce::jmax (own, e.mods.isShiftDown() ? 0.002f : 0.02f);
-            setNormalisedAsGesture (normValue + step * sign * (own > 0.0f ? 1.0f : juce::jmin (4.0f, 1.0f + std::abs (dy) * 4.0f)));
-            break;
-        }
+        case Kind::toggle: wheelFlips (e, w); break;
+        case Kind::choice: wheelSteps (e, w); break;
+        case Kind::knob:   wheelTurns (e, w); break;
     }
 }
 
@@ -388,8 +396,10 @@ HardwareControl& Hardware::addControl (const juce::String& id, HardwareControl::
 
 HardwareControl* Hardware::findControl (const juce::String& id) const
 {
-    for (auto& c : controls) if (c->getParameter().getParameterID() == id) return c.get();
-    return nullptr;
+    HardwareControl* found = nullptr;
+    for (auto& c : controls)
+        if (c->getParameter().getParameterID() == id && (found == nullptr || ! found->isVisible())) found = c.get();
+    return found;
 }
 
 void Hardware::finish()
@@ -435,6 +445,14 @@ void Hardware::paint (juce::Graphics& g)
         ink.paint (g, paintedGlow);
     }
     paintLive (g);
+}
+
+void Hardware::release()
+{
+    body.release();
+    ink.release();
+    composite.release();
+    for (auto& c : controls) c->release();
 }
 
 juce::Image Hardware::takePicture (float scale, float pictureLevel)

@@ -1,7 +1,5 @@
 #include "Amp.h"
 
-#include <cstring>
-
 namespace stg
 {
 
@@ -116,6 +114,7 @@ void Amp::prepare (double sampleRate, int)
 {
     tubes = &sharedTubes();
     fs = inner.prepare (sampleRate);
+    twins.prepare (sampleRate);
     for (size_t i = 0; i < (size_t) numStages; ++i)
     {
         stageRates[i] = tubes->stages[i].rateFor (fs);
@@ -157,7 +156,7 @@ void Amp::reset() noexcept
     }
     fresh = true;
     silent = false;
-    linked = true;
+    twins.reset();
 }
 
 //==============================================================================
@@ -258,12 +257,7 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
         silent = false;
     }
 
-    // a mono guitar comes in as two equal channels: then one runs and the other is a copy (bit for bit what it would be)
-    if (linked && std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) != 0)
-    {
-        channels[1] = channels[0];
-        linked = false;
-    }
+    if (twins.part (x, n)) channels[1] = channels[0];
 
     for (int start = 0; start < n; start += kBlock)
     {
@@ -304,12 +298,12 @@ void Amp::process (float* const* x, int n, const AmpParams& p) noexcept
                 now.resonance += step.resonance;
             }
             if (tone) now.stack.add (step.stack);
-            for (int ch = 0; ch < (linked ? 1 : 2); ++ch)
+            for (int ch = 0; ch < twins.channels(); ++ch)
             {
                 auto& c = channels[(size_t) ch];
                 x[ch][i] = circuit::settled (inner.run ((double) x[ch][i], c.inner, [this, &c, &now] (double v) { return tick (c, v, now); }));
             }
-            if (linked) x[1][i] = x[0][i];
+            if (twins.linked()) x[1][i] = x[0][i];
         }
     }
 

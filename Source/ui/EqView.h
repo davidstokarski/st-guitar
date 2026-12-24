@@ -19,11 +19,13 @@ namespace stg
     Alt: dynamic range; cuts step their slope), double-click on the display adds a band there, double-click a handle types its
     values (Tab: the next one), Cmd-click a handle resets its gain, Alt-click turns it off or on, right-click a handle for its
     menu; drag the small arrow for the dynamic range; a click beside everything lets go of the band; Delete removes the
-    chosen band, Escape lets go of it. The chosen band is ViewState's `eqBand`.
+    chosen band, Escape (the window) leaves the sketch, then lets go of the band. The chosen band is ViewState's `eqBand`.
 
     Drawing: the frame, grid, scales and range box are one image (made once per size and range); each band's woven lines an
-    image of its own (made again only when that band changes); the curve's glow a small blurred image; the analyser, the
-    curve's line and the handles are drawn every frame. */
+    image of its own (made again only when that band changes), the curve with its glow a row of small ones (only those where it
+    changes); the handles are drawn when they are painted. Everything that is a function of x (these lines, the analyser) is
+    written pixel by pixel, which costs a fraction of stroking paths. Every frame asks only for the columns where the analyser's lines or the curve have
+    moved since they were last drawn: nothing while the guitar rests. */
 class EqView : public ViewBase, public juce::TooltipClient
 {
 public:
@@ -31,6 +33,7 @@ public:
     ~EqView() override;
     void tick (double dt) override;
     void shown (bool) override;
+    void release() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     juce::String getTooltip() override;
@@ -43,6 +46,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType) override;
+    bool closeTopmost() override;
 
     /** The picture's numbers (mockup/gtr/eq.mjs with y = 198, h = 752), in its 1600 x 1018 frame. */
     struct Geometry
@@ -80,6 +85,9 @@ public:
     void setSketching (bool);
     bool isSketching() const noexcept { return sketching; }
 
+    /** What a right-click beside the handles opens. */
+    juce::PopupMenu displayMenu (juce::Point<float> at);
+
     EqPanel& getPanel() noexcept { return panel; }
     /** Opens the field for a band's value: 0 frequency, 1 gain, 2 Q, 3 dynamic range. */
     void typeValue (int band, int field = 0);
@@ -92,6 +100,13 @@ private:
     using Samples = std::vector<float>;
 
     EqPanel panel;
+    /** The bands for a screen reader, which can't see the handles: up and down choose one, pressing adds one. */
+    struct BandList : public juce::Component
+    {
+        explicit BandList (EqView& v) : owner (v) { setTitle ("EQ bands"); setInterceptsMouseClicks (false, false); }
+        std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+        EqView& owner;
+    } bandList { *this };
     float range = 12.0f;
     juce::AffineTransform toLocal, toArt;            // the picture's units <-> the view's coordinates
 
@@ -120,12 +135,15 @@ private:
     double sampleRate = 0.0;
     bool curvesChanged = true, eqEnabled = true;
     st::Animated eqOn, panelIn, panelX, areaIn;
+    float panelMiddle() const;                              // where the panel goes: at the chosen band, inside the display and beside the buttons at its left
     float level = 0.7f;
     int drawings = 0;
 
     int numSamples() const noexcept { return (int) xs.size(); }
     float sampleAt (const Samples&, float artX) const noexcept;
-    bool updateCurves (double dt);
+    /** `line`: the dynamics moved the curve, all else stands. */
+    enum class Moved { nothing, line, everything };
+    Moved updateCurves (double dt);
     void addUp();
     float artX (float hz) const noexcept;
     float artY (float db) const noexcept;
@@ -135,18 +153,33 @@ private:
     // ---- the analyser
     std::unique_ptr<st::SpectrumAnalyzer> post, pre;
     std::vector<juce::Point<float>> analyserTop, analyserPre;
-    std::array<std::vector<juce::Point<float>>, 8> analyserLines;     // in component pixels, the frame being drawn
-    std::array<juce::Image, 2> analyserEnds;
+    juce::Image analyserImage;                       // the part of it that is being painted, at the screen's pixels
+    std::vector<float> analyserHeights, analyserY, analyserAcross, analyserDown;    // one for each of its columns; rows
     int analyserMode = 1;
-    bool updateAnalyser (double dt);
+    void updateAnalyser (double dt);
     void heights (const st::SpectrumAnalyzer&, std::vector<juce::Point<float>>&) const;
 
-    // ---- what is drawn once: the frame, grid and scales (back), the frame's red lines and halo (tint, put down along the
-    // edges only), the labels; the curve's glow when the curve changes
-    eqart::SoftLayer back, tint, gainLabels, footLabels, rangeLabel;
-    std::array<eqart::SoftLayer, 4> tintStrips;
+    // ---- what is drawn again: the lines' heights (the view's pixels) as they were when they were last asked to be drawn
+    std::vector<float> drawnTop, drawnPre;
+    std::array<std::vector<float>, 5> drawnSums;
+    std::array<juce::Point<float>, limits::numBands + 1> drawnHandles;             // and the arrow of the range
+    void repaintAnalyser();
+    void repaintCurve (float enough);
+    bool curveMoving = false;
+    /** The columns, some 90 pixels each, where `now` lies more than `enough` elsewhere than `drawn`; down to `foot`, or (0)
+        as far as the line goes. */
+    void repaintMoved (std::vector<float>& drawn, const std::vector<float>& now, float x0, float step, float enough, float reach, float foot);
+
+    // ---- what is drawn once: the frame, grid and scales (back), with the frame's red lines and halo along its edges, which
+    // follow the level; the curve with its glow when it changes. All of it in the screen's own pixels, so that nothing is resampled
+    juce::Point<float> phase;                        // where the view's corner falls between two of them
+    juce::Point<float> onScreen (juce::Point<float> art, float scale) const noexcept;             // the picture's units -> pixels
+    juce::Rectangle<float> onPixels (juce::Rectangle<float> area, float scale) const noexcept;    // an area of the view, out to whole pixels
+    eqart::SoftLayer back;
+    struct Edge { eqart::SoftLayer clean, red; };    // a strip of the back, and what goes over it
+    std::array<Edge, 4> edges;
     float backScale = 0.0f, backRange = 0.0f;
-    eqart::Tiles curveGlow, curveTiles;
+    eqart::Tiles curveTiles;
     bool curveDirty = true;
     void renderBack (float scale);
     void renderCurve (float scale);
@@ -179,9 +212,11 @@ private:
     void catchUp();
     void showRangeMenu();
     void showAnalyserMenu();
-    void showDisplayMenu (juce::Point<float>);
     int wheelBand = -1;
+    juce::String wheelSuffix;                        // what of it is being turned
+    float wheelAt = 0.0f, wheelLeftAt = 0.0f;        // where the turn has got to, and what the parameter made of that
     double wheelLeft = 0.0;
+    Wheel wheel;
     void endWheel();
 
     // ---- EQ Sketch
@@ -200,6 +235,7 @@ private:
     void say (const juce::String&, juce::Point<float>);
 
     std::unique_ptr<juce::TextEditor> entry, retired;
+    juce::String entryShown;                         // what the field said when it opened: the value may be a finer one
     int entryBand = -1, entryField = 0;
     void commitEntry (bool apply, bool next);
 

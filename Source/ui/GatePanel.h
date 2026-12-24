@@ -1,8 +1,7 @@
 #pragma once
-#include "../PluginProcessor.h"
-#include "../art/Kit.h"
+#include "BarPanel.h"
 #include "LevelRaster.h"
-#include "Style.h"
+#include "ParameterControl.h"
 
 namespace stg
 {
@@ -33,7 +32,7 @@ private:
     below it the noise that is taken away. The threshold is a line to drag, anywhere along it or by its handle: Shift =
     fine, double-click types a value, Cmd-click (Ctrl on Windows) or Alt-click resets, the wheel nudges, right-click gives
     the menu, like every control. The noise floor the gate has learned is the dotted line. */
-class GateLevels : public st::ParameterControl
+class GateLevels : public ParameterControl
 {
 public:
     static constexpr float rangeDb = 96.0f;
@@ -61,6 +60,7 @@ private:
     LevelRaster raster;
     st::Animated threshold;         // glides when a preset or automation moves it
     st::Animated lit, noiseShown, on;
+    juce::uint32 lastHeard = 0;     // the history's frame up to which there was something to see
     float seconds = 4.0f, floorDb = -120.0f, held = 0.0f, lastY = 0.0f;
     bool hover = false, dragging = false;
 
@@ -89,7 +89,7 @@ private:
 
 //==============================================================================
 /** A knob drawn like the amp's, with its value and caption under it and the family's gestures. */
-class LineKnob : public st::ParameterControl
+class LineKnob : public ParameterControl
 {
 public:
     LineKnob (StGuitarProcessor&, const juce::String& paramId, const juce::String& caption, const juce::String& tooltip);
@@ -115,8 +115,8 @@ private:
     void childBoundsChanged (juce::Component*) override;
 };
 
-/** Plain text that is a switch; a small light comes on in front of it while it is on. */
-class TextSwitch : public st::ParameterControl
+/** Plain text that is a switch; a small light comes on in front of it while it is on. No undo step (Delta is none). */
+class TextSwitch : public ParameterControl
 {
 public:
     TextSwitch (StGuitarProcessor&, const juce::String& paramId, const juce::String& text, const juce::String& tooltip);
@@ -134,20 +134,11 @@ private:
 /** Everything the gate has, under its fader in the bar: a click on the fader opens it, another one, Esc or a click on the
     view behind it closes it (the bar stays usable while it is open). The gate is ST DN's, and so are its controls: the
     levels with the threshold line, Threshold, Strength and Release, the detection light, the live response, the display's
-    time, and Delta (hear only what is taken away). It eases in and out from under the fader.
-
-    A child of the editor's content (window coordinates). */
-class GatePanel : public juce::Component
+    time, and Delta (hear only what is taken away). */
+class GatePanel : public BarPanel
 {
 public:
     explicit GatePanel (StGuitarProcessor&);
-    ~GatePanel() override;
-
-    void setOpen (bool);
-    void toggle() { setOpen (! open); }
-    bool isOpen() const noexcept { return open; }
-    float getPresence() const noexcept { return presence.current; }
-    void tick (double dt);
 
     /** The panel in the window (px). */
     static juce::Rectangle<float> area() noexcept { return { 44.0f, 121.0f, 560.0f, 316.0f }; }
@@ -155,13 +146,14 @@ public:
     LineKnob& getKnob (int i) noexcept { return i == 0 ? threshold : i == 1 ? strength : release; }
     TextSwitch& getDelta() noexcept { return delta; }
     const GateReadout& getReadout() const noexcept { return readout; }
+    /** How much time the levels show: 2, 4, 8 or 16 s (kept in uiState "gateSeconds"). */
     void setSeconds (float);
     float getSeconds() const noexcept { return seconds; }
+    /** Delta off, if it is on: what is heard only through the panel's switch never stays on behind a closed panel. */
+    void endDelta();
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    bool hitTest (int x, int y) override;
-    void mouseDown (const juce::MouseEvent&) override {}
 
 private:
     StGuitarProcessor& proc;
@@ -171,17 +163,12 @@ private:
     LineKnob threshold, strength, release;
     TextSwitch delta;
     st::FlatButton time { "", "How much time the display shows" };
-    st::Animated presence;
-    bool open = false;
     float seconds = 4.0f, paintedLight = -1.0f;
     bool paintedPlaying = false;
     juce::String paintedNumber;
-    juce::Image frame;                                  // the panel itself for one pixel scale
-    float frameScale = 0.0f;
 
-    static constexpr int margin = 26;                   // room for the shadow
-    void place();
-    void renderFrame (float scale);
+    void openChanged() override { if (! isOpen()) endDelta(); }
+    void tickContent (double dt) override;
     juce::Rectangle<int> lightArea() const;
 };
 

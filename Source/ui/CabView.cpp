@@ -1,4 +1,5 @@
 #include "CabView.h"
+#include "SpokenPart.h"
 
 namespace stg
 {
@@ -30,15 +31,17 @@ namespace
 //==============================================================================
 /** A mic on the cab, to drag over the speakers. Bound to the side's position (typed by double-click, the wheel, the menu);
     a drag also sets the speaker. */
-struct CabView::MicHandle : public st::ParameterControl
+struct CabView::MicHandle : public ParameterControl
 {
     MicHandle (CabView& o, int s)
-        : st::ParameterControl (o.proc.param (ids::mic (s, "pos")), &o.proc.undoManager), owner (o), side (s),
+        : ParameterControl (o.proc.param (ids::mic (s, "pos")), &o.proc.undoManager), owner (o), side (s),
           speaker (o.proc.param (ids::mic (s, "speaker")))
     {
         setTooltip (juce::String (s == 0 ? "Left" : "Right") + " mic: drag it over the speakers (how far from the middle sets the position)");
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        setAccessible (false);                      // the panel's Position is the same
     }
+    ~MicHandle() override { if (dragging) speaker.endChangeGesture(); }      // (the position's ends by itself)
 
     CabView& owner;
     const int side;
@@ -85,6 +88,7 @@ struct CabView::MicHandle : public st::ParameterControl
                     if (cabHasSpeaker (cab, i)) m.addItem (nameOf (i), true, i == now, [safe = juce::Component::SafePointer<MicHandle> (this), i]
                     {
                         if (safe == nullptr) return;
+                        safe->owner.proc.beginUndoStep ("Speaker");
                         safe->speaker.beginChangeGesture();
                         safe->setSpeaker (i);
                         safe->speaker.endChangeGesture();
@@ -95,10 +99,11 @@ struct CabView::MicHandle : public st::ParameterControl
         }
         if (e.mods.isAltDown() || e.mods.isCommandDown())
         {
+            owner.proc.beginUndoStep ("Mic");
+            resetToDefault();                       // (starts a step itself: what follows joins it)
             speaker.beginChangeGesture();
             speaker.setValueNotifyingHost (speaker.getDefaultValue());
             speaker.endChangeGesture();
-            resetToDefault();
             owner.setMicAngle (side, defaultAngles[side]);
             owner.tick (0.0);
             return;
@@ -148,9 +153,7 @@ struct CabView::MicHandle : public st::ParameterControl
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
-        if (std::abs (d) < 1.0e-4f) return;
-        setNormalisedAsGesture (juce::jlimit (0.0f, 1.0f, param.getValue() + (d > 0 ? 1.0f : -1.0f) * (e.mods.isShiftDown() ? 0.002f : 0.02f)));
+        wheelTurns (e, w, 0.02f, 0.002f, false);
         owner.tick (0.0);
     }
 };
@@ -160,6 +163,7 @@ struct CabView::HeadLink : public juce::Component, public juce::SettableTooltipC
 {
     explicit HeadLink (CabView& o) : owner (o)
     {
+        setTitle ("Open the amp");
         setTooltip ("The amp: click to open it");
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
@@ -169,6 +173,10 @@ struct CabView::HeadLink : public juce::Component, public juce::SettableTooltipC
     void mouseUp (const juce::MouseEvent& e) override
     {
         if (! e.mods.isPopupMenu() && contains (e.getPosition()) && ! e.mouseWasDraggedSinceMouseDown()) owner.view.setView (View::amp);
+    }
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return SpokenPart::button (*this, [this] { owner.view.setView (View::amp); });
     }
 };
 
@@ -185,6 +193,7 @@ CabView::CabView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::ca
     {
         panels[(size_t) side] = std::make_unique<MicPanel> (proc, view, side);
         addAndMakeVisible (*panels[(size_t) side]);
+        panels[(size_t) side]->onProblem = [this, side] (const juce::String& problem) { report (side, problem); };
         const auto m = proc.readMic (side);
         micAlpha[(size_t) side].snap (! m.on ? 0.3f : proc.hasImpulseResponse (side) ? 0.45f : 1.0f);
     }
@@ -201,6 +210,7 @@ CabView::CabView (StGuitarProcessor& p, ViewState& v) : ViewBase (p, v, View::ca
         const auto name = juce::String (cabName (c)).replace ("x12", juce::String::charToString ((juce::juce_wchar) 0x00d7) + "12");
         auto spot = std::make_unique<HotSpot> (proc.param (ids::cab (0)), &proc.undoManager, HotSpot::Kind::select,
                                                name + ": click to play through this cab, right-click to put it on one side only");
+        spot->setTitle (juce::String (cabName (c)) + " cab");
         spot->selectValue = (float) i;
         spot->onSelect = [this, c] { chooseCab (c, true, true); };
         spot->onChosen = [this] { view.setCabs (proc.readMic (0).cab, true, true); };      // (Cmd-click: the first cab, on both)
@@ -234,7 +244,7 @@ void CabView::chooseCab (CabModel c, bool leftSide, bool rightSide)
     const std::array<bool, 2> asked { leftSide, rightSide }, file { proc.hasImpulseResponse (0), proc.hasImpulseResponse (1) };
     const bool replace = ! (leftSide && rightSide) || (file[0] && file[1]);
     bool begun = false;
-    auto begin = [&] { if (! begun) proc.undoManager.beginNewTransaction (juce::String ("Cab ") + cabName (c)); begun = true; };
+    auto begin = [&] { if (! begun) proc.beginUndoStep (juce::String ("Cab ") + cabName (c)); begun = true; };
     for (int side = 0; side < 2; ++side)
     {
         if (! asked[(size_t) side]) continue;
@@ -299,6 +309,12 @@ void CabView::placeHandles()
     }
 }
 
+void CabView::release()
+{
+    art.release();
+    for (auto& p : panels) p->release();
+}
+
 //==============================================================================
 void CabView::tick (double dt)
 {
@@ -354,7 +370,112 @@ void CabView::tick (double dt)
         for (auto& p : panels) p->tick (dt);
         dock.tick (dt);
     }
+    for (int side = 0; side < 2; ++side)
+    {
+        auto& n = notes[(size_t) side];
+        n.left = juce::jmax (0.0, n.left - dt);
+        n.shown.setTarget (dropSide == side || n.left > 0.0 ? 1.0f : 0.0f);
+        if (n.shown.tick (dt, 14.0f)) repaint (sideArea (side).getSmallestIntegerContainer());
+    }
     if (dirty) repaint();
+}
+
+//==============================================================================
+juce::Rectangle<float> CabView::sideArea (int side) const
+{
+    return juce::Rectangle<float> (side == 0 ? 14.0f : 806.0f, 214.0f, 780.0f, 750.0f).transformedBy (fromMockup());
+}
+
+bool CabView::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return std::any_of (files.begin(), files.end(), [] (const juce::String& f) { return MicPanel::isImpulseFile (juce::File (f)); });
+}
+
+void CabView::fileDragMove (const juce::StringArray& files, int x, int)
+{
+    for (auto& f : files)
+        if (const juce::File file (f); MicPanel::isImpulseFile (file)) { dropAt (x < getWidth() / 2 ? 0 : 1, file.getFileNameWithoutExtension()); return; }
+}
+
+void CabView::filesDropped (const juce::StringArray& files, int x, int)
+{
+    dropAt (-1, {});
+    for (auto& f : files)
+        if (const juce::File file (f); MicPanel::isImpulseFile (file)) { panels[x < getWidth() / 2 ? 0 : 1]->playFile (file); break; }
+    tick (0.0);
+}
+
+void CabView::dropAt (int side, const juce::String& file)
+{
+    if (side >= 0)
+    {
+        auto& n = notes[(size_t) side];
+        n.lit = true;
+        n.left = 0.0;
+        n.text = file;
+    }
+    if (std::exchange (dropSide, side) != side) repaint();
+}
+
+/** An empty text: all is well again. */
+void CabView::report (int side, const juce::String& problem)
+{
+    auto& n = notes[(size_t) side];
+    n.left = problem.isEmpty() ? 0.0 : 7.0;
+    if (problem.isEmpty()) return;
+    n.lit = false;
+    n.text = problem;
+    juce::AccessibilityHandler::postAnnouncement (problem, juce::AccessibilityHandler::AnnouncementPriority::medium);
+    repaint();
+}
+
+void CabView::paintOverChildren (juce::Graphics& g)
+{
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto& n = notes[(size_t) side];
+        if (n.shown.current <= 0.001f) continue;
+        const juce::Graphics::ScopedSaveState state (g);
+        g.setOpacity (1.0f);
+        const float shown = n.shown.current;
+        const auto colour = style::sideColour (proc.readMic (side).cab, false);
+        const auto toView = fromMockup();
+        const float u = art::kMockupUnit;
+        if (n.lit)
+        {
+            const auto area = sideArea (side).reduced (6.0f * u);
+            g.setColour (style::well().withAlpha (0.72f * shown));
+            g.fillRoundedRectangle (area, 26.0f * u);
+            g.setColour (colour.withAlpha (0.1f * shown));
+            g.fillRoundedRectangle (area, 26.0f * u);
+            g.setColour (style::hot (colour, 0.35f).withAlpha (0.95f * shown));
+            g.drawRoundedRectangle (area, 26.0f * u, 1.5f);
+        }
+        // over the cab's half, beside the panel
+        const auto box = juce::Rectangle<float> (384.0f, n.lit ? 96.0f : 112.0f).withCentre ({ side == 0 ? 570.0f : 1030.0f, 590.0f }).transformedBy (toView);
+        g.setColour (style::hardwareBox().withAlpha (0.94f * shown));
+        g.fillRoundedRectangle (box, 14.0f * u);
+        g.setColour ((n.lit ? style::hot (colour, 0.35f) : style::lines()).withAlpha ((n.lit ? 0.9f : 0.6f) * shown));
+        g.drawRoundedRectangle (box, 14.0f * u, 1.0f);
+        auto words = box.reduced (18.0f * u, 12.0f * u);
+        if (n.lit)
+        {
+            g.setColour (style::text().withMultipliedAlpha (shown));
+            g.setFont (art::font (14.0f, st::fonts::Weight::semibold));
+            g.drawText (side == 0 ? "Left side" : "Right side", words.removeFromTop (words.getHeight() * 0.52f), juce::Justification::centred);
+            g.setColour (style::textDim().withMultipliedAlpha (shown));
+            const auto font = art::font (11.5f, st::fonts::Weight::medium);
+            g.setFont (font);
+            g.drawText (MicPanel::shortened (n.text, [&] (const juce::String& t) { return juce::GlyphArrangement::getStringWidth (font, t) < words.getWidth(); }),
+                        words, juce::Justification::centred);
+        }
+        else
+        {
+            g.setColour (style::text().withMultipliedAlpha (shown));
+            g.setFont (art::font (11.5f, st::fonts::Weight::medium));
+            g.drawFittedText (n.text, words.getSmallestIntegerContainer(), juce::Justification::centred, 4, 0.9f);
+        }
+    }
 }
 
 void CabView::paint (juce::Graphics& g)

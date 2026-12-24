@@ -38,7 +38,7 @@ namespace eqbands
     int add (StGuitarProcessor&, ViewState&, const New&);
     void remove (StGuitarProcessor&, int band);
     /** Two bands out of one, for left and right or mid and side. False when none is free or the band isn't stereo. */
-    bool split (StGuitarProcessor&, ViewState&, int band, bool midSide);
+    bool split (StGuitarProcessor&, int band, bool midSide);
     bool canSplit (const StGuitarProcessor&, int band);
     void toggle (StGuitarProcessor&, int band);
     /** Dynamics on or off; a band without a range gets one (-6 dB). */
@@ -53,12 +53,13 @@ namespace eqbands
     /** Two rings for stereo, a ring for the others (the letter is drawn by the caller). */
     juce::Path placementGlyph (Placement, juce::Point<float> centre, float radius);
 
+    // The menus are of a band that is chosen. What they do can come after the window has closed: it needs the processor only.
     juce::PopupMenu shapeMenu (StGuitarProcessor&, int band, bool withSlope);
     juce::PopupMenu slopeMenu (StGuitarProcessor&, int band);
     juce::PopupMenu placementMenu (StGuitarProcessor&, int band);
-    juce::PopupMenu splitMenu (StGuitarProcessor&, ViewState&, int band);
+    juce::PopupMenu splitMenu (StGuitarProcessor&, int band);
     /** Everything about a band: shape, slope, placement, dynamics, split, delete. `type` opens the field for a value. */
-    juce::PopupMenu bandMenu (StGuitarProcessor&, ViewState&, int band, std::function<void()> type);
+    juce::PopupMenu bandMenu (StGuitarProcessor&, int band, std::function<void()> type);
 }
 
 } // namespace stg

@@ -1,7 +1,5 @@
 #include "Drive.h"
 
-#include <cstring>
-
 namespace stg
 {
 
@@ -48,6 +46,7 @@ namespace
 void Drive::prepare (double sampleRate, int)
 {
     fs = inner.prepare (sampleRate);
+    twins.prepare (sampleRate);
     gDcIn = circuit::onePoleGain (10.0, fs);
     gMids = circuit::onePoleGain (1.0 / (2.0 * circuit::kPi * kGroundR * kGroundC), fs);
     gDcOut = circuit::onePoleGain (15.0, fs);
@@ -60,7 +59,7 @@ void Drive::reset() noexcept
 {
     channels = {};
     fresh = true;
-    linked = true;
+    twins.reset();
 }
 
 void Drive::update() noexcept
@@ -103,12 +102,7 @@ void Drive::process (float* const* x, int n, const DriveParams& p) noexcept
         for (auto* e : { &drive, &tone, &level }) e->snap (e->target);
         update();
     }
-    // a mono guitar comes in as two equal channels: then one runs and the other is a copy (bit for bit what it would be)
-    if (linked && std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) != 0)
-    {
-        channels[1] = channels[0];
-        linked = false;
-    }
+    if (twins.part (x, n)) channels[1] = channels[0];
 
     for (int start = 0; start < n; start += kBlock)
     {
@@ -129,12 +123,12 @@ void Drive::process (float* const* x, int n, const DriveParams& p) noexcept
                 now = { mix (from.leak, set.leak), mix (from.t1, set.t1), mix (from.t2, set.t2), mix (from.t3, set.t3),
                         mix (from.treble, set.treble), mix (from.level, set.level) };
             }
-            for (int ch = 0; ch < (linked ? 1 : 2); ++ch)
+            for (int ch = 0; ch < twins.channels(); ++ch)
             {
                 auto& c = channels[(size_t) ch];
                 x[ch][i] = circuit::settled (inner.run ((double) x[ch][i], c.inner, [this, &c, &now] (double v) { return tick (c, v, now); }));
             }
-            if (linked) x[1][i] = x[0][i];
+            if (twins.linked()) x[1][i] = x[0][i];
         }
     }
     for (auto& c : channels)

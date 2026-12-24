@@ -13,7 +13,7 @@ namespace stg
     Volume is 6 dB a step.
 
     Power is the engine's switch and standby is handled here, as in Amp. Runs inside the oversampled section: prepare() gets the
-    oversampled rate and the longest oversampled block. Owner: `build/amp`. */
+    oversampled rate and the longest oversampled block. */
 class Reaper
 {
 public:
@@ -112,7 +112,7 @@ private:
     circuit::Eased drive, low, mid, high, presence, volume;
     double ease = 0.0;
     bool fresh = true, silent = false;
-    bool linked = true;                                                    // both channels have only ever had the same input
+    circuit::Twins twins;
     float standbyGain = 1.0f, standbyStep = 0.001f;
     std::atomic<float> lamp { 1.0f };
 

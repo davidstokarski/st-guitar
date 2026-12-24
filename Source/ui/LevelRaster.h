@@ -4,6 +4,22 @@
 namespace stg
 {
 
+/** What pictures written pixel by pixel share. */
+namespace raster
+{
+    /** Where a component's top left falls between two device pixels, at `scale` device pixels to a px of its own. */
+    juce::Point<float> pixelPhase (const juce::Component&, float scale);
+    /** Draws a line given as one y per pixel column (premultiplied ARGB, all in image px). `across` = its opacity per
+        column, `down` = per row. Level stretches take the distance across the line from its slope; where it is steep,
+        the true distance to the pieces around the pixel, so edges of any slope come out smooth. `before`: how many columns
+        of `y` come before the image's first (it is a tile of a longer line). */
+    void strokeColumns (juce::Image::BitmapData&, const std::vector<float>& y, float width, juce::Colour, float alpha,
+                        const std::vector<float>& across, const std::vector<float>& down, int before = 0);
+    /** Fills an image, whatever was in it, with a colour between such a line and a level one at `base`, whichever is higher. */
+    void fillColumns (juce::Image::BitmapData&, const std::vector<float>& y, float base, juce::Colour, float alpha,
+                      const std::vector<float>& across, const std::vector<float>& down);
+}
+
 /** A level history in which the threshold is the surface of water.
 
     Above the surface: the output, one bright line with a soft fill and fainter lines nested below it, cut off at the

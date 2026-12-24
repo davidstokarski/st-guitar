@@ -10,8 +10,7 @@ namespace stg
     Level at noon (5) is about unity at Drive 0.
 
     Runs inside the oversampled section: prepare() gets the oversampled rate and the longest oversampled block. The engine
-    calls process() only while the pedal is on (it fades the switch itself); reset() follows when it comes back on.
-    Owner: `build/amp`. */
+    calls process() only while the pedal is on (it fades the switch itself); reset() follows when it comes back on. */
 class Drive
 {
 public:
@@ -46,7 +45,7 @@ private:
     double fs = 96000.0;                                // the rate inside
     circuit::Eased drive, tone, level;
     bool fresh = true;
-    bool linked = true;                                 // both channels have only ever had the same input: run one, copy it
+    circuit::Twins twins;
     double gDcIn = 0.0, gMids = 0.0, gDcOut = 0.0, ease = 0.0, capacitor = 0.0;
 
     void update() noexcept;

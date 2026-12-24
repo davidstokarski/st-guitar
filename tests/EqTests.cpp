@@ -794,22 +794,22 @@ static test::Suite eqCpu ("eq: cpu", []
     const auto sound = playing (fs, 4.0);
     auto cost = [&] (const char* name, bool withSpectral, EqParams p, bool moving = false)
     {
-        double best = 1.0e9;
+        double best = 1.0e9;                                                       // ms
         for (int round = 0; round < 3; ++round)
         {
             Eq eq;
             eq.prepare (fs, withSpectral);
             auto x = sound;
-            const auto start = juce::Time::getHighResolutionTicks();
+            const double start = test::threadMs();
             run (eq, x, p, [&] (int pos, EqParams& q)
             {
                 if (! moving) return;
                 for (auto& b : q.bands) if (b.used) b.freq *= pos % 8192 < 4096 ? 1.002f : 1.0f / 1.002f;
             });
-            best = juce::jmin (best, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start));
+            best = juce::jmin (best, test::threadMs() - start);
         }
-        const double percent = 100.0 * best / 4.0;
-        std::cout << "  " << name << ": " << juce::String (percent, 3) << " % of one core (" << juce::String (1000.0 * best / 4.0, 2) << " ms per second of audio)" << std::endl;
+        const double percent = 0.1 * best / 4.0;
+        std::cout << "  " << name << ": " << juce::String (percent, 3) << " % of one core (" << juce::String (best / 4.0, 2) << " ms per second of audio)" << std::endl;
         return percent;
     };
     const double idle = cost ("nothing to do", false, {});
@@ -821,20 +821,19 @@ static test::Suite eqCpu ("eq: cpu", []
     p.bands[3].spectral = true;
     const double withSpectral = cost ("the same, the dynamic band spectral", true, p);
    #if ! JUCE_DEBUG
-    // generous: the machine may be busy with other things
-    test::check (idle < 0.1 && design < 3.0 && withSpectral < 6.0, "too expensive");
+    test::check (test::within (idle, 0.1) && test::within (design, 3.0) && test::within (withSpectral, 6.0), "too expensive");
    #endif
 
     // what a display asks for in a frame: 600 points of every curve
     float sum = 0.0f;
     const auto f = frequencies (600, 20.0, 20000.0);
-    const auto start = juce::Time::getHighResolutionTicks();
-    for (int frame = 0; frame < 20; ++frame)
+    const double ms = test::leastMs ([&]
+    {
         for (auto hz : f)
             for (int b = 0; b < 6; ++b) sum += Eq::bandDb (p.bands[(size_t) b], b == 3 ? -2.3f : 0.0f, fs, hz);
-    const double ms = 1000.0 * juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) / 20.0;
+    }, 20);
     std::cout << "  all curves of the display, 600 points each: " << juce::String (ms, 3) << " ms per frame" << std::endl;
-    test::check (std::isfinite (sum) && ms < 3.0, "the curves are too slow for the display");
+    test::check (std::isfinite (sum) && test::within (ms, 3.0), "the curves are too slow for the display");
 });
 
 static test::Suite eqPlugin ("eq: in the plug-in", []

@@ -37,6 +37,9 @@ juce::Colour chimeColour()  { return juce::Colour (0xffdc8c5e); }
 juce::Colour glassColour()  { return juce::Colour (0xffa6dcf0); }
 juce::Colour britColour()   { return juce::Colour (0xffc07bff); }
 juce::Colour driveColour()  { return juce::Colour (0xff4fca7f); }
+juce::Colour inTune()       { return juce::Colour (0xff57d68a); }
+juce::Colour inTarget()     { return inTune(); }
+juce::Colour clipped()      { return juce::Colour (0xffff4a43); }
 juce::Colour growlColour()  { return juce::Colour (0xffe9c84a); }
 juce::Colour chugColour()   { return juce::Colour (0xff3fc6c4); }
 juce::Colour transposeColour() { return juce::Colour (0xfff07ab2); }
@@ -44,9 +47,11 @@ juce::Colour thickenColour() { return juce::Colour (0xff8593f7); }
 juce::Colour bendColour()   { return juce::Colour (0xffaad651); }
 juce::Colour squeezeColour() { return juce::Colour (0xffe0cfa8); }
 juce::Colour emberColour()   { return juce::Colour (0xffff7f3f); }
+juce::Colour swirlColour()   { return juce::Colour (0xffd884f2); }
 juce::Colour compColour()   { return juce::Colour (0xfff3a14b); }
 juce::Colour delayColour()  { return juce::Colour (0xff62a6f5); }
 juce::Colour reverbColour() { return juce::Colour (0xffa873f2); }
+juce::Colour chorusColour() { return juce::Colour (0xff52d3b4); }
 juce::Colour grey()         { return juce::Colour (0xff8f8d98); }
 
 juce::Colour ampColour (AmpModel m)
@@ -68,7 +73,7 @@ juce::Colour cabFace (CabModel c)
          : c == CabModel::brit4x12 ? ampFace (AmpModel::brit) : hardwareFace();
 }
 juce::Colour pedalColour (PedalId p) { return partColour (pedalPart (p)); }
-juce::Colour rackColour (RackId r)  { return r == RackId::comp ? compColour() : r == RackId::delay ? delayColour() : reverbColour(); }
+juce::Colour rackColour (RackId r)  { return partColour (rackPart (r)); }
 juce::Colour sideColour (CabModel c, bool ir) { return ir ? grey() : cabColour (c); }
 
 juce::Colour partColour (Part p)
@@ -83,9 +88,11 @@ juce::Colour partColour (Part p)
         case Part::bend:   return bendColour();
         case Part::squeeze: return squeezeColour();
         case Part::soft:   return emberColour();
+        case Part::phaser: return swirlColour();
         case Part::comp:   return compColour();
         case Part::delay:  return delayColour();
         case Part::reverb: return reverbColour();
+        case Part::chorus: return chorusColour();
         case Part::amp: case Part::cabLeft: case Part::cabRight: case Part::eq: case Part::count:
         default: return red();
     }

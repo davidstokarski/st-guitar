@@ -19,12 +19,6 @@ namespace
        #endif
     }
 
-    float wheelOf (const juce::MouseWheelDetails& w)
-    {
-        const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
-        return w.isReversed ? -d : d;
-    }
-
     juce::String decibels (float db) { return withMinus (juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1)) + " dB"; }
 }
 
@@ -87,9 +81,12 @@ bool GateLevels::hits (juce::Point<float> p) const { return p.x >= 0.0f && p.x <
 
 void GateLevels::tick (double dt)
 {
-    reader.update();
+    // the display scrolls while anything that can be seen is on it: silence looks the same wherever it stands
+    if (const int came = reader.update(); came > 0)
+        if (const auto peak = reader.peakOfNewest (came); juce::jmax (peak.inDb, peak.outDb) > -rangeDb) lastHeard = reader.end();
     const double before = scroll.getPosition();
-    bool dirty = std::abs (scroll.update (dt, reader.end(), reader.getFrameRate()) - before) > 1.0e-3;
+    const bool scrolls = std::abs (scroll.update (dt, reader.end(), reader.getFrameRate()) - before) > 1.0e-3;
+    bool dirty = scrolls && (double) (reader.end() - lastHeard) < ((double) seconds + 0.5) * reader.getFrameRate();
     const float set = param.convertFrom0to1 (normValue);
     threshold.setTarget (set);
     if (dragging) threshold.snap (set);
@@ -225,11 +222,9 @@ void GateLevels::mouseDoubleClick (const juce::MouseEvent& e)
 
 void GateLevels::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float turn = wheelOf (w);
-    if (! hits (e.position) || dragging || juce::exactlyEqual (turn, 0.0f)) return;
-    const float db = param.convertFrom0to1 (normValue) + (turn > 0.0f ? 0.5f : -0.5f) * (e.mods.isShiftDown() ? 0.2f : 1.0f);
-    const auto& range = param.getNormalisableRange();
-    setNormalisedAsGesture (param.convertTo0to1 (juce::jlimit (range.start, range.end, db)));
+    if (! hits (e.position)) return;
+    const float decibel = 1.0f / param.getNormalisableRange().getRange().getLength();
+    wheelTurns (e, w, 0.5f * decibel, 0.1f * decibel, false);
 }
 
 //==============================================================================
@@ -331,7 +326,7 @@ void LineKnob::rebuild()
         const bool unit = text.containsChar (' ');                      // "15.0 ms", but "100%"
         art::valueText (art, 0.0f, bottom + 20.0f, unit ? text.upToLastOccurrenceOf (" ", false, false) : text, unit ? text.fromLastOccurrenceOf (" ", false, false) : juce::String(), 14.5f);
     }
-    art::caption (art, 0.0f, bottom + 37.0f, caption, style::ink (style::red(), 0.7f), 10.0f);
+    art::caption (art, 0.0f, bottom + 38.5f, caption, style::ink (style::red(), 0.7f), 12.5f, juce::Justification::horizontallyCentred, 0.1f);
 }
 
 void LineKnob::paint (juce::Graphics& g) { art.paint (g, 0.7f); }
@@ -373,15 +368,12 @@ void LineKnob::mouseDoubleClick (const juce::MouseEvent& e)
 
 void LineKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float turn = wheelOf (w);
-    if (juce::exactlyEqual (turn, 0.0f)) return;
-    const float step = (e.mods.isShiftDown() ? 0.002f : 0.02f) * juce::jmin (4.0f, 1.0f + std::abs (turn) * 4.0f);
-    setNormalisedAsGesture (juce::jlimit (0.0f, 1.0f, normValue + (turn > 0.0f ? step : -step)));
+    wheelTurns (e, w);
 }
 
 //==============================================================================
 TextSwitch::TextSwitch (StGuitarProcessor& p, const juce::String& id, const juce::String& t, const juce::String& tooltip)
-    : ParameterControl (p.param (id), &p.undoManager), text (t)
+    : ParameterControl (p.param (id)), text (t)
 {
     setTooltip (tooltip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -407,9 +399,20 @@ void TextSwitch::mouseDown (const juce::MouseEvent& e)
     setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f);
 }
 
+namespace
+{
+    float nearestSeconds (float s) noexcept { return s < 3.0f ? 2.0f : s < 6.0f ? 4.0f : s < 12.0f ? 8.0f : 16.0f; }
+    float keptSeconds (StGuitarProcessor& p)
+    {
+        static const juce::Identifier id ("gateSeconds");
+        return nearestSeconds ((float) (double) p.uiState.getProperty (id, 4.0));
+    }
+}
+
 //==============================================================================
 GatePanel::GatePanel (StGuitarProcessor& p)
-    : proc (p), readout (p), levels (p), response (p, readout),
+    : BarPanel (area(), { { 188.0f, 0.14f }, { 284.0f, 0.1f } }),       // the levels, the controls and the foot, apart from each other
+      proc (p), readout (p), levels (p), response (p, readout),
       threshold (p, ids::gateThreshold, "Threshold", "Threshold: anything quieter is treated as noise. Set it just above the noise, so the pick attack and your quietest notes pass"),
       strength (p, ids::gateStrength, "Strength", "Strength: how far the noise is turned down"),
       release (p, ids::gateRelease, "Release", "Release: how fast the noise is turned down once a note has faded. Short for tight stops, long for notes that ring out"),
@@ -426,48 +429,31 @@ GatePanel::GatePanel (StGuitarProcessor& p)
                            .setAction ([safe = juce::Component::SafePointer<GatePanel> (this), s] { if (safe != nullptr) safe->setSeconds (s); }));
         st::showMenu (m, &time);
     };
-    setSeconds ((float) (double) proc.uiState.getProperty ("gateSeconds", 4.0));
-    setVisible (false);
-    place();
+    setSeconds (keptSeconds (proc));
+    resized();
 }
-
-GatePanel::~GatePanel() = default;
 
 void GatePanel::setSeconds (float s)
 {
-    seconds = s < 3.0f ? 2.0f : s < 6.0f ? 4.0f : s < 12.0f ? 8.0f : 16.0f;
+    seconds = nearestSeconds (s);
     proc.uiState.setProperty ("gateSeconds", seconds, nullptr);
     levels.setSeconds (seconds);
     time.setButtonText (juce::String ((int) seconds) + " s");
     time.setDimmedText ("Time  ");
 }
 
-void GatePanel::setOpen (bool o)
+void GatePanel::endDelta()
 {
-    if (open == o) return;
-    open = o;
-    presence.setTarget (o ? 1.0f : 0.0f);
-    // what is heard only through the panel's switch never stays on behind a closed panel
-    if (! o && proc.param (ids::gateListen).getValue() >= 0.5f) proc.param (ids::gateListen).setValueNotifyingHost (0.0f);
+    auto& listen = proc.param (ids::gateListen);
+    if (listen.getValue() < 0.5f) return;
+    listen.beginChangeGesture();
+    listen.setValueNotifyingHost (0.0f);
+    listen.endChangeGesture();
 }
 
-void GatePanel::place()
+void GatePanel::tickContent (double dt)
 {
-    const auto a = area().toNearestInt().expanded (margin);
-    setBounds (a.translated (0, -juce::roundToInt ((1.0f - presence.current) * 9.0f)));
-}
-
-void GatePanel::tick (double dt)
-{
-    if (open && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)) setOpen (false);
-    const bool eases = presence.tick (dt, 18.0f);
-    if (eases || isVisible() != (presence.current > 0.001f))
-    {
-        setVisible (presence.current > 0.001f);
-        setAlpha (presence.current);
-        place();
-    }
-    if (! isVisible()) return;
+    if (const float s = keptSeconds (proc); ! juce::exactlyEqual (s, seconds)) setSeconds (s);      // a session loaded meanwhile
     readout.tick (dt);
     levels.tick (dt);
     response.tick (dt);
@@ -490,39 +476,15 @@ void GatePanel::resized()
     delta.setBounds (x + w - 72, y + h - 27, 62, 20);
 }
 
-bool GatePanel::hitTest (int x, int y) { return getLocalBounds().reduced (margin).contains (x, y); }
-
-void GatePanel::renderFrame (float scale)
-{
-    frameScale = scale;
-    frame = juce::Image (juce::Image::ARGB, juce::roundToInt ((float) getWidth() * scale), juce::roundToInt ((float) getHeight() * scale), true);
-    juce::Graphics g (frame);
-    g.addTransform (juce::AffineTransform::scale (scale));
-    const auto b = getLocalBounds().toFloat().reduced ((float) margin);
-    st::paint::softShadow (g, b.translated (0.0f, 6.0f), 13.0f, 16.0f, 0.62f);
-    g.setColour (style::hardwareBox());
-    g.fillRoundedRectangle (b, 13.0f);
-    g.setColour (style::rest (style::red()).withAlpha (0.55f));
-    g.drawRoundedRectangle (b.reduced (0.5f), 12.5f, 1.0f);
-    g.setColour (style::lines().withAlpha (0.1f));
-    g.drawRoundedRectangle (b.reduced (3.0f), 10.0f, 0.7f);
-    // levels, controls and foot, apart from each other
-    st::paint::fadedLine (g, { b.getX() + 14.0f, b.getY() + 188.0f }, { b.getRight() - 14.0f, b.getY() + 188.0f }, style::lines().withAlpha (0.14f), 0.7f, 0.1f);
-    st::paint::fadedLine (g, { b.getX() + 14.0f, b.getBottom() - 32.0f }, { b.getRight() - 14.0f, b.getBottom() - 32.0f }, style::lines().withAlpha (0.1f), 0.7f, 0.1f);
-}
-
 void GatePanel::paint (juce::Graphics& g)
 {
-    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    if (frame.isNull() || std::abs (scale - frameScale) > 0.01f) renderFrame (scale);
-    g.setOpacity (1.0f);
-    g.drawImage (frame, getLocalBounds().toFloat());
+    BarPanel::paint (g);
 
     // the detection light and its words
     paintedLight = readout.light;
     paintedPlaying = readout.playing;
     paintedNumber = readout.number;
-    const juce::Point<float> c ((float) margin + 24.0f, (float) margin + 224.0f);
+    const auto c = inside (24.0f, 224.0f);
     auto disc = [&] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c); };
     const auto red = style::red();
     if (paintedLight > 0.0f)

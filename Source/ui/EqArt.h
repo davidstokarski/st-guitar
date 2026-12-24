@@ -18,16 +18,21 @@ juce::Path smooth (const std::vector<juce::Point<float>>&);
 /** Straight segments through points. */
 juce::Path polyline (const std::vector<juce::Point<float>>&);
 
-/** Multiplies the alpha of an image's rows between `y0` (full) and `y1` (gone) by a ramp, and clears the rows below. y in
-    image pixels. */
-void fadeRows (juce::Image&, float y0, float y1);
-/** Multiplies every pixel by columns[x] * rows[y] (sizes of the image; 1 keeps, 0 clears). */
-void mask (juce::Image&, const std::vector<float>& columns, const std::vector<float>& rows);
+/** An image at a part of its opacity. Drawing one at less than full opacity is many times slower than at full, so a glow that
+    follows the level keeps a copy multiplied by it, in steps of 1/48, and that is put down at full. */
+struct Faded
+{
+    /** The image itself at full opacity. `top`: another one as large that goes over it. */
+    const juce::Image& of (const juce::Image&, float opacity, const juce::Image& top = {}, float topOpacity = 0.0f);
+    void clear() { copy = {}; step = topStep = -1; }
+
+private:
+    juce::Image copy;
+    int step = -1, topStep = -1;
+};
 
 /** Something drawn once into an image and put down where it belongs each frame (blurred when `sigma` > 0): render(), then
-    draw(). Give it an area of whole pixels and the pixel scale of the screen to put it down without resampling.
-    Drawing an image at less than full opacity is many times slower than at full, so for an opacity below 1 (a glow that
-    follows the level) it keeps a copy multiplied by the opacity, in steps of 1/48, and puts that down at full. */
+    draw(). Give it an area of whole pixels and the pixel scale of the screen to put it down without resampling. */
 struct SoftLayer
 {
     juce::Image image;
@@ -38,35 +43,38 @@ struct SoftLayer
     /** Takes an image drawn elsewhere. */
     void set (juce::Image, juce::Rectangle<float> area, float pixelsPerUnit);
     void draw (juce::Graphics&, float opacity) const;
-    void clear() { image = {}; copy = {}; step = -1; }
+    /** With another one of the same place over it, in one go. */
+    void draw (juce::Graphics&, float opacity, const SoftLayer& over, float overOpacity) const;
+    void clear() { image = {}; faded.clear(); }
 
 private:
-    mutable juce::Image copy;
-    mutable int step = -1;
+    mutable Faded faded;
 };
 
-/** A drawing along lines across an area (the curve, its glow), kept as tiles of image that each cover only the rows the
-    lines pass through in their columns: cheap to put down every frame, drawn again only when the lines change. */
+/** A drawing along lines across an area (the curve with its glow), kept as tiles of image that each cover only the rows the
+    lines pass through in their columns: cheap to put down every frame, drawn again only when the lines change. They have the
+    screen's own pixels: a tile that must be resampled takes longer to put down than ten that need not. */
 struct Tiles
 {
     struct Tile
     {
-        juce::Image image;                       // what is put down: `width` wide (the margins cut off after `post`)
-        juce::Rectangle<int> area;               // where it goes (component pixels)
+        juce::Image image;                       // empty where nothing passes
+        juce::Rectangle<int> area;               // where it goes
         std::vector<std::vector<juce::Point<float>>> seen;   // the points of each line it was drawn from
+        mutable Faded faded;
     };
-    std::vector<Tile> tiles;                     // one for each column of `width`; empty where nothing passes
-    float scale = 1.0f;
-    int width = 64, margin = 12;
+    std::vector<Tile> tiles;                     // one for each column of `width`
+    float scale = 1.0f;                          // the screen's pixels to one of the component
+    juce::Point<float> phase;                    // where the component's corner falls between two of them (raster::pixelPhase)
+    int width = 96, margin = 24;
 
-    /** `lines`: points in component coordinates, sorted by x, at the same x each time. Each tile is `tileWidth` wide and is
-        drawn `margin` beyond what the lines cover. `paint` draws a tile (component coordinates; `x0, x1` the columns it
-        covers, margins included), `post` works on its image afterwards (blur, more lines, fades; `area` its place, margins
-        included). A tile whose lines did not move since the last time is kept as it was. Returns the tiles drawn again. */
-    int render (juce::Rectangle<int> bounds, float pixelScale, int tileWidth, int tileMargin,
+    /** Everything in the screen's pixels from the component's corner, `phase` included. `lines`: points sorted by x, at the
+        same x each time. A tile covers the rows its lines pass (those `margin` beside it too, which may shine in) and `margin`
+        above and below. `paint` writes one that is empty; `area` is its place. A tile whose lines did not move since the last
+        time is kept as it was. Returns how many were drawn again. */
+    int render (juce::Rectangle<int> bounds, float pixelScale, juce::Point<float> pixelPhase, int tileWidth, int tileMargin,
                 const std::vector<const std::vector<juce::Point<float>>*>& lines,
-                const std::function<void (juce::Graphics&, float x0, float x1)>& paint,
-                const std::function<void (juce::Image&, juce::Rectangle<int> area)>& post);
+                const std::function<void (juce::Image::BitmapData&, juce::Rectangle<int> area)>& paint);
     void draw (juce::Graphics&, float opacity) const;
     void clear() { tiles.clear(); }
 
@@ -75,7 +83,12 @@ private:
     size_t lastLines = 0;
 };
 
-/** The part of a line (points sorted by x) between x0 and x1, with one point more on each side. */
-juce::Path section (const std::vector<juce::Point<float>>&, float x0, float x1);
+/** Lays one premultiplied image over another at a place in it, at an opacity per column and per row of the lower one. */
+void layOver (juce::Image::BitmapData& to, const juce::Image::BitmapData& from, juce::Point<int> at, const std::vector<float>& across, const std::vector<float>& down);
+/** Clears what lies outside of the round corners of a box (the image's pixels). */
+void cutCorners (juce::Image::BitmapData&, juce::Rectangle<float> box, float radius);
+/** Lays a small premultiplied image (a glow, soft anyway) over a larger one, smoothly between its pixels: pixel (x, y) of the
+    larger one lies at `from` + (x, y) * `step` of the small one, whole numbers being its pixels' centres. `down`: opacity per row. */
+void layEnlarged (juce::Image::BitmapData& to, const juce::Image::BitmapData& small, juce::Point<float> from, float step, const std::vector<float>& down);
 
 } // namespace stg::eqart

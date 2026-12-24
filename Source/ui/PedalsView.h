@@ -23,6 +23,7 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { hover.setTarget (1.0f); }
     void mouseExit (const juce::MouseEvent&) override { hover.setTarget (0.0f); }
     void mouseUp (const juce::MouseEvent&) override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
     const juce::String text;
@@ -48,6 +49,8 @@ public:
     ~PedalsView() override;
     void tick (double dt) override;
     void shown (bool) override;
+    bool closeTopmost() override;
+    void release() override { board.release(); for (auto& u : pedals) u->release(); }
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { shelf.scrollBy (w); }
@@ -61,7 +64,7 @@ public:
     void lift (PedalId, float x);
     void dragTo (float x);
     void drop();
-    void cancelDrag();
+    bool cancelDrag() override;
     bool isDragging() const noexcept { return lifted != PedalId::count; }
     /** The menu of a pedal (right-click). */
     juce::PopupMenu menuFor (PedalId);

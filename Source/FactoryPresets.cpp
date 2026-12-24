@@ -67,20 +67,58 @@ namespace
                  { ids::mic (side, "dist"), cm }, { ids::mic (side, "level"), level }, { ids::mic (side, "pan"), pan },
                  { ids::mic (side, "room"), room } };
     }
+    /** The phaser in front of the amp: one turn of it takes 5 s at Speed 1, 2 s at 3. */
+    Values swirl (float speed, bool edge = false) { return { { ids::phaserOn, 1.0f }, { ids::phaserSpeed, speed }, { ids::phaserFeedback, on (edge) } }; }
+    /** The part played twice, one take a side. */
+    Values doubled (float ms) { return { { ids::doublerOn, 1.0f }, { ids::doublerTime, ms }, { ids::doublerWidth, 100.0f }, { ids::doublerLoose, 50.0f } }; }
+    Values gate (float threshold, float release = 15.0f) { return { { ids::gateOn, 1.0f }, { ids::gateThreshold, threshold }, { ids::gateRelease, release } }; }
+    /** What makes a preset as loud as the others (tests/PresetSoundTests.cpp measures it). */
+    Values output (float db) { return { { ids::outputGain, db } }; }
+
+    // The rack. Every preset says what each unit does, so none plays because it is on in a new session; one that only waits
+    // is set to something that suits the sound. `makeup` gives back what the compressor takes from the preset's own part, so that
+    // switching it or the whole rack off changes the feel and hardly the level.
     Values comp (bool isOn, float thr, float ratio, float attack, float release, float makeup, float mix = 100.0f)
     {
         return { { ids::compOn, on (isOn) }, { ids::compThresh, thr }, { ids::compRatio, ratio }, { ids::compAttack, attack },
                  { ids::compRelease, release }, { ids::compMakeup, makeup }, { ids::compMix, mix } };
     }
-    Values delay (bool isOn, const char* note, float fb, float tone, float mix, bool pingPong = false)
+    Values noComp() { return comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f); }
+    /** A delay in time with the song. `mod` is the machine's movement (what that is depends on the type), `duck` how far the
+        repeats step back while the guitar plays. */
+    Values delay (bool isOn, DelayType t, const char* note, float fb, float tone, float mix, bool pingPong = false, float mod = 3.0f, float duck = 0.0f)
     {
-        return { { ids::delayOn, on (isOn) }, { ids::delaySync, 1.0f }, { ids::delayNote, (float) juce::jmax (0, getNoteValueNames().indexOf (note)) },
-                 { ids::delayFeedback, fb }, { ids::delayTone, tone }, { ids::delayMix, mix }, { ids::delayPingPong, on (pingPong) } };
+        return { { ids::delayOn, on (isOn) }, { ids::delayType, index (t) }, { ids::delaySync, 1.0f },
+                 { ids::delayNote, (float) juce::jmax (0, getNoteValueNames().indexOf (note)) }, { ids::delayFeedback, fb }, { ids::delayTone, tone },
+                 { ids::delayMix, mix }, { ids::delayPingPong, on (pingPong) }, { ids::delayMod, mod }, { ids::delayDuck, duck } };
     }
-    Values reverb (bool isOn, ReverbType t, float pre, float size, float decay, float damp, float mix)
+    Values delay (bool isOn, const char* note, float fb, float tone, float mix, bool pingPong = false) { return delay (isOn, DelayType::clean, note, fb, tone, mix, pingPong); }
+    /** For rhythm: a delay that waits. */
+    Values noDelay() { return delay (false, "1/8 dotted", 30.0f, 5.0f, 15.0f); }
+    /** One time in milliseconds, whatever the song's tempo (after a delay()). */
+    Values freeTime (float ms) { return { { ids::delaySync, 0.0f }, { ids::delayTime, ms } }; }
+    Values chorus (ChorusMode m, float hz, float depth, float tone, float mix)
+    {
+        return { { ids::chorusOn, 1.0f }, { ids::chorusMode, index (m) }, { ids::chorusRate, hz }, { ids::chorusDepth, depth }, { ids::chorusTone, tone },
+                 { ids::chorusWidth, 100.0f }, { ids::chorusMix, mix } };
+    }
+    Values reverb (bool isOn, ReverbType t, float pre, float size, float decay, float damp, float mix, float mod = 4.0f, float low = 5.0f, float duck = 0.0f)
     {
         return { { ids::reverbOn, on (isOn) }, { ids::reverbType, index (t) }, { ids::reverbPre, pre }, { ids::reverbSize, size },
-                 { ids::reverbDecay, decay }, { ids::reverbDamp, damp }, { ids::reverbMix, mix } };
+                 { ids::reverbDecay, decay }, { ids::reverbDamp, damp }, { ids::reverbMix, mix }, { ids::reverbMod, mod }, { ids::reverbLow, low },
+                 { ids::reverbDuck, duck }, { ids::reverbHold, 0.0f } };
+    }
+    Values noReverb() { return reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f); }
+    /** What only some types have (after a reverb()). */
+    Values diffusion (float amount) { return { { ids::reverbDiffusion, amount } }; }
+    Values shimmer (float amount) { return { { ids::reverbShimmer, amount } }; }
+    Values dwell (float amount) { return { { ids::reverbDwell, amount } }; }
+    /** For tight rhythm: no echo, and just enough of a short room that the amp doesn't stand in a void. Palm mutes stay apart: the
+        gaps between them are about 30 dB down. */
+    Values dryRack (float makeup)
+    {
+        return comp (true, -18.0f, 4.0f, 10.0f, 120.0f, makeup) + noDelay() + reverb (true, ReverbType::room, 8.0f, 3.0f, 0.7f, 5.5f, 7.0f)
+             + Values { { ids::mic (0, "room"), -18.0f } };
     }
     /** A band of the EQ: slot, shape, frequency, gain, Q (and a dynamic range). */
     Values band (int b, Shape shape, float hz, float gain, float q, float range = 0.0f)
@@ -88,9 +126,9 @@ namespace
         return { { ids::band (b, "used"), 1.0f }, { ids::band (b, "shape"), index (shape) }, { ids::band (b, "freq"), hz },
                  { ids::band (b, "gain"), gain }, { ids::band (b, "q"), q }, { ids::band (b, "dyn_range"), range } };
     }
-    std::function<void (juce::ValueTree&)> chain (const char* pedals, const char* rack)
+    std::function<void (juce::ValueTree&)> chain (const juce::String& pedals, const juce::String& rack)
     {
-        return [p = juce::String (pedals), r = juce::String (rack)] (juce::ValueTree& state)
+        return [p = pedals, r = rack] (juce::ValueTree& state)
         {
             juce::ValueTree t ("CHAIN");
             t.setProperty ("pedals", p, nullptr);
@@ -102,163 +140,296 @@ namespace
 
 void registerFactoryPresets (st::PresetManager& p)
 {
-    // The defaults with steeper cuts.
-    p.addFactoryPreset ("Heavy Rhythm", "Rhythm",
-        Values { { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } },   // 24 dB/oct
-        chain ("drive", "comp,delay,reverb"));
+    const Values steep { { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } };          // the EQ's cuts at 24 dB/oct
+    const Values open = gate (-74.0f);                                                                  // for what is played softly
+    const juce::String usual = "comp,delay,reverb";
+    // The more gain an amp has, the more of the pickup's hum it lifts: the leads with the most shut at -58 dB. That costs a held
+    // note a third of a second.
 
-    // Tighter and doubled: a harder gate, the drive as a clean boost, the second take wide.
+    // The defaults with steeper cuts, dry and tight.
+    p.addFactoryPreset ("Heavy Rhythm", "Rhythm",
+        steep + output (-3.5f) + dryRack (5.7f),
+        chain ("drive", usual));
+
+    // Tighter and doubled: a harder gate, the drive as a clean boost, a second take on the other side.
     p.addFactoryPreset ("Tight Doubled", "Rhythm",
-        Values { { ids::gateThreshold, -56.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 12.0f } }
+        gate (-56.0f) + doubled (8.0f) + output (-2.0f)
         + drive (true, 1.2f, 6.8f, 8.2f) + amp (6.6f, 5.0f, 4.4f, 6.2f, 6.0f, 5.6f, 4.2f)
         + mic (0, MicModel::dynamic57, 0, 0.18f, 1.0f, 0.0f, -35.0f, limits::roomOffDb)
         + mic (1, MicModel::dynamic421, 1, 0.34f, 3.0f, 0.0f, 35.0f, limits::roomOffDb)
-        + delay (false, "1/8 dotted", 30.0f, 5.0f, 15.0f) + reverb (true, ReverbType::room, 8.0f, 3.5f, 0.9f, 5.0f, 10.0f),
-        chain ("drive", "comp,delay,reverb"));
+        + comp (true, -18.0f, 4.0f, 10.0f, 120.0f, 5.3f) + noDelay() + reverb (true, ReverbType::room, 8.0f, 3.5f, 0.8f, 5.0f, 8.0f),
+        chain ("drive", usual));
 
-    // One stage less in the amp, no pedal, a little more room.
+    // Two stages less in the amp and its gain right up: it crunches when the pick digs in. The mics hear the room.
     p.addFactoryPreset ("Crunch Room", "Rhythm",
-        Values { { ids::gateThreshold, -70.0f } }
-        + drive (false, 3.8f, 6.2f, 7.4f) + amp (6.2f, 4.8f, 5.6f, 7.0f, 6.4f, 4.6f, 7.0f, true, true)
-        + mic (0, MicModel::dynamic57, 0, 0.2f, 4.0f, 0.0f, -35.0f, -10.0f)
-        + mic (1, MicModel::large87, 2, 0.34f, 25.0f, 0.0f, 35.0f, -4.0f)
-        + reverb (true, ReverbType::room, 12.0f, 4.5f, 1.4f, 5.5f, 16.0f),
-        chain ("drive", "comp,delay,reverb"));
+        gate (-68.0f) + output (-3.3f)
+        + drive (false, 3.8f, 6.2f, 7.4f) + amp (9.5f, 4.8f, 5.6f, 7.0f, 6.4f, 4.6f, 5.5f, true, true)
+        + mic (0, MicModel::dynamic57, 0, 0.2f, 4.0f, 0.0f, -35.0f, -12.0f)
+        + mic (1, MicModel::large87, 2, 0.34f, 25.0f, 0.0f, 35.0f, -6.0f)
+        + comp (true, -10.0f, 3.0f, 4.0f, 140.0f, 2.5f) + noDelay() + reverb (true, ReverbType::room, 12.0f, 4.0f, 0.9f, 5.5f, 10.0f),
+        chain ("drive", usual));
 
-    // The amp barely driven, the delay and the plate carry it.
+    // The amp barely driven, the pedal and a quick compressor hold the picks down; the delay and the plate carry it.
     p.addFactoryPreset ("Clean Space", "Clean",
-        Values { { ids::gateOn, 0.0f }, { ids::eqOn, 1.0f } }
-        + drive (false, 3.8f, 6.2f, 7.4f) + amp (2.6f, 4.6f, 5.4f, 7.6f, 6.6f, 4.0f, 9.0f, true)
+        Values { { ids::gateOn, 0.0f }, { ids::eqOn, 1.0f } } + output (-5.3f)
+        + squeeze (5.0f, 5.2f, 4.0f, 0.1f, 220.0f, 1.5f) + drive (false, 3.8f, 6.2f, 7.4f) + amp (3.0f, 4.6f, 5.4f, 7.6f, 6.6f, 4.0f, 7.0f, true)
         + mic (0, MicModel::small84, 0, 0.26f, 12.0f, 0.0f, -35.0f, -8.0f)
         + mic (1, MicModel::ribbon121, 3, 0.4f, 18.0f, 0.0f, 35.0f, -8.0f)
-        + comp (true, -26.0f, 3.0f, 18.0f, 180.0f, 3.0f)
-        + delay (true, "1/4 dotted", 34.0f, 4.5f, 22.0f, true)
-        + reverb (true, ReverbType::plate, 24.0f, 7.0f, 3.2f, 3.6f, 26.0f)
+        + comp (true, -26.0f, 3.0f, 0.3f, 180.0f, 12.5f)
+        + delay (true, "1/4 dotted", 28.0f, 4.5f, 18.0f, true)
+        + reverb (true, ReverbType::plate, 24.0f, 7.0f, 3.0f, 3.6f, 22.0f)
         + band (2, Shape::bell, 400.0f, 3.0f, 0.7f) + band (3, Shape::bell, 2600.0f, 1.2f, 0.9f),
-        chain ("drive", "comp,delay,reverb"));
+        chain ("squeeze,drive", usual));
 
     // A singing lead: the drive pushes the amp, echoes after the reverb.
     p.addFactoryPreset ("Lead Echo", "Lead",
-        Values { { ids::gateThreshold, -66.0f } }
+        gate (-58.0f) + output (-8.7f)
         + drive (true, 2.6f, 6.0f, 8.6f) + amp (8.0f, 5.0f, 6.2f, 6.0f, 6.4f, 5.4f, 5.0f)
         + mic (0, MicModel::dynamic57, 0, 0.26f, 2.0f, 0.0f, -20.0f, -12.0f)
         + mic (1, MicModel::ribbon121, 3, 0.48f, 15.0f, 0.0f, 20.0f, limits::roomOffDb)
-        + delay (true, "1/4", 42.0f, 5.0f, 28.0f, true)
-        + reverb (true, ReverbType::hall, 30.0f, 7.5f, 3.6f, 4.8f, 24.0f)
+        + comp (true, -18.0f, 4.0f, 10.0f, 120.0f, 7.3f) + delay (true, "1/4", 40.0f, 5.0f, 26.0f, true)
+        + reverb (true, ReverbType::hall, 30.0f, 7.5f, 3.2f, 4.8f, 22.0f)
         + band (2, Shape::bell, 400.0f, 6.0f, 0.7f) + band (3, Shape::bell, 1800.0f, 2.8f, 0.8f, -2.0f),
         chain ("drive", "comp,reverb,delay"));
 
-    // Bright and close: the ribbon on the edge of the cone, the drive on top of a cleaner amp.
+    // A round, vocal lead through the ribbon; every echo comes back darker than the last and sinks under the playing.
+    p.addFactoryPreset ("Dark Repeats", "Lead",
+        gate (-64.0f) + output (-1.9f)
+        + drive (true, 3.0f, 5.0f, 7.4f) + amp (6.2f, 5.0f, 7.2f, 5.0f, 4.8f, 5.0f, 4.0f)
+        + mic (0, MicModel::ribbon121, 0, 0.3f, 4.0f, 0.0f, -25.0f, -14.0f)
+        + mic (1, MicModel::dynamic421, 1, 0.42f, 5.0f, 0.0f, 25.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::bucket, "1/4", 46.0f, 4.2f, 30.0f, false, 4.0f, 25.0f)
+        + reverb (true, ReverbType::plate, 20.0f, 5.0f, 1.8f, 5.4f, 10.0f),
+        chain ("drive", usual));
+
+    // Bright and close: the ribbon on the edge of the cone, a dynamic at the cap, the drive on top of an amp with little gain.
     p.addFactoryPreset ("Ribbon Edge", "Rhythm",
-        drive (true, 5.2f, 5.6f, 6.4f) + amp (5.4f, 4.4f, 5.0f, 6.6f, 6.4f, 5.0f, 6.4f, false, true)
-        + mic (0, MicModel::ribbon121, 1, 0.52f, 6.0f, 0.0f, -30.0f, -14.0f)
-        + mic (1, MicModel::dynamic57, 2, 0.12f, 1.0f, 0.0f, 30.0f, limits::roomOffDb)
-        + reverb (true, ReverbType::room, 10.0f, 4.0f, 1.1f, 5.0f, 12.0f),
-        chain ("drive", "comp,delay,reverb"));
+        gate (-62.0f) + output (-7.5f)
+        + drive (true, 3.4f, 6.0f, 6.4f) + amp (4.6f, 4.4f, 5.0f, 6.6f, 6.4f, 5.0f, 6.4f)
+        + dryRack (9.3f)
+        + mic (0, MicModel::ribbon121, 1, 0.52f, 6.0f, 0.7f, -30.0f, -16.0f)
+        + mic (1, MicModel::dynamic57, 2, 0.12f, 1.0f, 0.0f, 30.0f, limits::roomOffDb),
+        chain ("drive", usual));
 
-    // Five semitones down without new strings; the picks lose their boom, so fast mutes stay apart.
+    // Five semitones down without new strings; the picks lose their boom, so fast mutes stay apart. Few mids, a lot of edge.
     p.addFactoryPreset ("Low Tuned", "Rhythm",
-        Values { { ids::gateThreshold, -58.0f }, { ids::gateRelease, 9.0f } }
-        + transpose (-5) + chug (5.5f, 260.0f) + drive (true, 1.6f, 6.6f, 8.0f) + amp (6.8f, 5.0f, 4.2f, 6.4f, 5.8f, 5.0f, 4.4f),
-        chain ("transpose,chug,drive", "comp,delay,reverb"));
+        gate (-58.0f, 9.0f) + output (-4.2f)
+        + transpose (-5) + chug (5.5f, 260.0f) + drive (true, 1.6f, 6.6f, 8.0f) + amp (6.6f, 5.4f, 2.2f, 7.0f, 6.8f, 5.6f, 4.6f)
+        + mic (0, MicModel::dynamic57, 0, 0.22f, 2.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::dynamic421, 1, 0.3f, 3.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + dryRack (6.2f) + Values { { ids::band (0, "freq"), 66.0f } },
+        chain ("transpose,chug,drive", usual));
 
-    // The dirt under everything: slow, wide, heavy.
+    // The dirt under everything, slow and wide; the drive behind it keeps the picks clear, the EQ makes room for a bass.
     p.addFactoryPreset ("Growl Wall", "Rhythm",
-        Values { { ids::gateThreshold, -60.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 14.0f }, { ids::outputGain, -3.0f } }
-        + transpose (-7) + growl (4.0f) + chug (3.5f, 180.0f) + amp (5.8f, 5.2f, 4.6f, 6.2f, 5.6f, 5.4f, 4.6f),
-        chain ("transpose,chug,growl", "comp,delay,reverb"));
+        gate (-60.0f) + doubled (9.0f) + output (-5.4f)
+        + transpose (-7) + growl (2.5f) + chug (3.5f, 180.0f) + drive (true, 1.5f, 7.0f, 8.0f) + amp (5.8f, 4.0f, 5.4f, 6.8f, 5.6f, 4.4f, 4.6f)
+        + dryRack (7.5f) + Values { { ids::band (0, "freq"), 75.0f }, { ids::band (1, "gain"), -3.0f } },
+        chain ("transpose,chug,growl,drive", usual));
 
-    // A riff with its octave below, like a second player.
+    // A riff with its octave below, like a second player: the amp leaner in the lows, more of it in the mids.
     p.addFactoryPreset ("Octave Below", "Rhythm",
-        thicken (4.5f, 260.0f) + drive (true, 2.4f, 6.2f, 7.6f) + amp (6.4f, 4.6f, 4.8f, 6.4f, 5.8f, 4.6f, 4.6f),
-        chain ("thicken,drive", "comp,delay,reverb"));
+        gate (-62.0f) + output (-6.3f)
+        + thicken (4.5f, 260.0f) + drive (true, 1.6f, 6.2f, 7.6f) + amp (5.6f, 3.8f, 6.4f, 6.8f, 6.4f, 4.0f, 5.0f)
+        + dryRack (7.2f)
+        + mic (0, MicModel::dynamic421, 0, 0.24f, 2.0f, 0.0f, -30.0f, -18.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.44f, 8.0f, 0.0f, 30.0f, limits::roomOffDb),
+        chain ("thicken,drive", usual));
 
-    // The treadle on a singing lead: heel down as played, toe down an octave up. Map its position to a pedal or automate it.
+    // The treadle on a singing lead, all mids: heel down as played, toe down an octave up. Map its position to a pedal or automate it.
     p.addFactoryPreset ("Treadle Lead", "Lead",
-        Values { { ids::gateThreshold, -66.0f } }
-        + bend (12, 0.0f) + drive (true, 2.6f, 6.0f, 8.4f) + amp (7.8f, 5.0f, 6.0f, 6.0f, 6.2f, 5.2f, 5.0f)
-        + delay (true, "1/4", 38.0f, 5.0f, 24.0f, true)
-        + reverb (true, ReverbType::hall, 28.0f, 7.0f, 3.2f, 4.8f, 20.0f),
-        chain ("bend,drive", "comp,delay,reverb"));
+        gate (-58.0f) + output (-8.2f)
+        + bend (12, 0.0f) + drive (true, 2.6f, 6.0f, 8.4f) + amp (8.0f, 4.0f, 9.0f, 5.2f, 5.4f, 5.2f, 5.0f)
+        + mic (0, MicModel::dynamic421, 0, 0.34f, 4.0f, 0.0f, -30.0f, -16.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.44f, 8.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + comp (true, -18.0f, 4.0f, 10.0f, 120.0f, 7.3f) + delay (true, "1/4", 36.0f, 5.0f, 22.0f, true)
+        + reverb (true, ReverbType::hall, 28.0f, 7.0f, 2.8f, 4.8f, 18.0f)
+        + band (2, Shape::bell, 900.0f, 5.0f, 0.7f) + band (3, Shape::bell, 2000.0f, 2.5f, 1.8f, -3.0f),
+        chain ("bend,drive", usual));
 
     // The green head: it is tight by itself, so the pedal waits; the EQ as in Heavy Rhythm.
-    const Values steep { { ids::band (0, "slope"), 3.0f }, { ids::band (5, "slope"), 3.0f } };
     p.addFactoryPreset ("Reaper Rhythm", "Rhythm",
-        steep + drive (false, 1.2f, 6.2f, 7.4f) + reaper (5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f),
-        chain ("drive", "comp,delay,reverb"));
+        steep + gate (-62.0f) + output (0.3f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f) + dryRack (2.9f),
+        chain ("drive", usual));
+
+    // Two takes, hard left and right, each through both cabs. No effects: it stands in a mix as it is.
+    p.addFactoryPreset ("Reaper Wide", "Rhythm",
+        steep + gate (-60.0f, 10.0f) + doubled (9.0f) + output (-0.9f)
+        + drive (true, 1.0f, 6.4f, 7.6f) + reaper (4.4f, 5.2f, 5.8f, 5.2f, 5.2f, 5.0f) + Values { { ids::cab (1), index (CabModel::modern4x12) } }
+        + mic (0, MicModel::dynamic57, 0, 0.24f, 1.5f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::dynamic421, 1, 0.4f, 3.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + noDelay() + reverb (false, ReverbType::room, 8.0f, 3.0f, 0.7f, 5.5f, 7.0f),
+        chain ("drive", usual));
 
     // The same head for a guitar tuned far down: seven semitones lower, doubled, the picks without their boom.
     p.addFactoryPreset ("Reaper Drop", "Rhythm",
-        steep + Values { { ids::gateThreshold, -58.0f }, { ids::gateRelease, 9.0f }, { ids::doublerOn, 1.0f }, { ids::doublerTime, 12.0f } }
-        + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (6.0f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f),
-        chain ("transpose,chug,drive", "comp,delay,reverb"));
+        steep + gate (-58.0f, 9.0f) + doubled (8.5f) + output (-1.3f)
+        + transpose (-7) + chug (4.0f, 220.0f) + drive (false, 1.2f, 6.2f, 7.4f) + reaper (6.0f, 4.6f, 5.4f, 5.4f, 5.0f, 5.0f) + dryRack (3.8f),
+        chain ("transpose,chug,drive", usual));
+
+    // The green head's lead. The echoes wait: far down while the notes run, up again as soon as one is held or the line stops.
+    p.addFactoryPreset ("Ducked Lead", "Lead",
+        gate (-58.0f) + output (-3.0f)
+        + drive (true, 1.6f, 5.6f, 7.8f) + reaper (4.6f, 4.4f, 7.0f, 4.8f, 5.0f, 5.0f)
+        + mic (0, MicModel::dynamic57, 0, 0.28f, 2.0f, 0.0f, -20.0f, -14.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.45f, 10.0f, 0.0f, 20.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::tape, "1/4", 30.0f, 5.4f, 34.0f, true, 3.0f, 60.0f)
+        + reverb (true, ReverbType::hall, 30.0f, 6.0f, 2.0f, 5.0f, 12.0f, 4.0f, 5.0f, 30.0f),
+        chain ("drive", usual));
 
     // The copper head as it is played most: open chords that ring, a hard pick just breaks up.
-    const Values open { { ids::gateThreshold, -74.0f } };
     p.addFactoryPreset ("Chime Jangle", "Clean",
-        open + drive (false, 2.0f, 6.2f, 7.4f) + chime (2.0f, 4.0f, 4.6f, 5.6f, 2.5f, 4.4f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f)
-        + reverb (true, ReverbType::room, 10.0f, 4.5f, 1.3f, 4.4f, 16.0f),
-        chain ("drive", "comp,delay,reverb"));
+        open + output (-1.6f) + drive (false, 2.0f, 6.2f, 7.4f) + chime (2.0f, 4.0f, 4.6f, 5.6f, 2.5f, 4.4f)
+        + noComp() + noDelay() + reverb (true, ReverbType::room, 10.0f, 4.5f, 1.3f, 4.4f, 16.0f),
+        chain ("drive", usual));
+
+    // The phaser at its slowest under clean chords: one turn in more than four seconds.
+    p.addFactoryPreset ("Slow Swirl", "Clean",
+        open + output (-3.0f) + swirl (1.2f) + chime (2.4f, 3.2f, 4.8f, 5.4f, 3.0f, 4.8f)
+        + mic (0, MicModel::dynamic57, 0, 0.26f, 5.0f, 0.0f, -30.0f, -12.0f)
+        + mic (1, MicModel::large87, 3, 0.44f, 14.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + noDelay() + reverb (true, ReverbType::plate, 16.0f, 5.5f, 2.0f, 4.4f, 18.0f),
+        chain ("phaser", usual));
 
     // Turned up until the power tubes sing, the drive in front of it, dotted echoes.
     p.addFactoryPreset ("Chime Pushed", "Lead",
-        open + drive (true, 1.8f, 6.0f, 7.6f) + chime (3.5f, 6.6f, 4.2f, 5.4f, 4.0f, 4.0f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/8 dotted", 36.0f, 5.4f, 20.0f)
+        gate (-66.0f) + output (-1.9f) + drive (true, 1.8f, 6.0f, 7.6f) + chime (3.5f, 6.6f, 4.2f, 5.4f, 4.0f, 4.0f)
+        + noComp() + delay (true, "1/8 dotted", 36.0f, 5.4f, 20.0f)
         + reverb (true, ReverbType::plate, 18.0f, 5.5f, 2.0f, 4.6f, 16.0f),
-        chain ("drive", "comp,delay,reverb"));
+        chain ("drive", usual));
+
+    // Every chord opens into a cloud that comes up behind it and stays for six seconds; the notes themselves stay clear.
+    p.addFactoryPreset ("Chime Cloud", "Ambient",
+        open + output (-4.4f) + squeeze (4.4f, 5.0f, 4.0f, 0.3f, 240.0f, 3.0f) + chime (2.6f, 3.0f, 4.6f, 5.2f, 3.0f, 4.8f)
+        + mic (0, MicModel::small84, 0, 0.3f, 8.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::ribbon121, 3, 0.44f, 12.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::clean, "1/8 dotted", 34.0f, 4.6f, 16.0f, true, 4.0f, 30.0f)
+        + reverb (true, ReverbType::cloud, 20.0f, 7.0f, 6.0f, 4.6f, 38.0f, 5.0f, 3.6f) + diffusion (8.0f),
+        chain ("squeeze", usual));
 
     // The ice-blue head, clean, its own springs, every note as loud as the last.
     p.addFactoryPreset ("Glass Clean", "Clean",
-        open + squeeze (4.6f, 5.2f, 4.0f, 0.4f, 180.0f, 3.0f) + drive (false, 2.0f, 6.2f, 7.4f) + glass (3.4f, true, 4.0f, 5.5f, 5.0f, 3.2f, 4.8f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
-        chain ("squeeze,drive", "comp,delay,reverb"));
+        open + output (-3.8f) + squeeze (4.6f, 5.2f, 4.0f, 0.4f, 180.0f, 3.0f) + drive (false, 2.0f, 6.2f, 7.4f) + glass (3.4f, true, 4.0f, 5.5f, 5.0f, 3.2f, 4.8f)
+        + noComp() + noDelay() + noReverb(),
+        chain ("squeeze,drive", usual));
+
+    // Picked chords in a wide, slow chorus: bright, even, a plate behind it.
+    p.addFactoryPreset ("Glass Chorus", "Clean",
+        open + output (-5.0f) + squeeze (5.0f, 5.2f, 5.0f, 0.4f, 180.0f, 3.0f) + glass (3.0f, true, 3.8f, 4.8f, 5.6f, 0.0f, 5.0f)
+        + mic (0, MicModel::dynamic57, 0, 0.24f, 4.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::small84, 3, 0.4f, 10.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + chorus (ChorusMode::classic, 0.45f, 5.5f, 6.4f, 50.0f) + noDelay()
+        + reverb (true, ReverbType::plate, 22.0f, 5.5f, 2.0f, 4.0f, 16.0f),
+        chain ("squeeze", "comp,chorus,delay,reverb"));
 
     // Slow and deep: the amp's tremolo, plenty of springs.
     p.addFactoryPreset ("Glass Tremolo", "Clean",
-        open + drive (false, 2.0f, 6.2f, 7.4f) + glass (4.0f, false, 4.4f, 6.0f, 5.6f, 5.0f, 4.8f, 3.4f, 5.2f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
-        chain ("drive", "comp,delay,reverb"));
+        open + output (-1.7f) + drive (false, 2.0f, 6.2f, 7.4f) + glass (4.0f, false, 4.4f, 6.0f, 5.6f, 5.0f, 4.8f, 3.4f, 5.2f)
+        + noComp() + noDelay() + noReverb(),
+        chain ("drive", usual));
+
+    // A quick tremolo into a long tank that is driven hard, so it drips; the amp's own springs rest.
+    p.addFactoryPreset ("Surf Springs", "Clean",
+        open + output (-4.3f) + drive (false, 2.0f, 6.2f, 7.4f) + glass (4.2f, true, 4.4f, 4.6f, 5.8f, 0.0f, 5.0f, 6.6f, 4.4f)
+        + mic (0, MicModel::dynamic57, 0, 0.22f, 3.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::ribbon121, 3, 0.46f, 12.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + noDelay() + reverb (true, ReverbType::spring, 6.0f, 6.5f, 3.0f, 3.0f, 30.0f, 3.0f, 4.0f) + dwell (6.5f),
+        chain ("drive", usual));
 
     // On the edge: clean under the fingers, grinding under the pick, the drive as a push.
     p.addFactoryPreset ("Glass Edge", "Lead",
-        open + squeeze (5.0f, 5.4f, 4.0f, 0.5f, 200.0f, 4.0f) + drive (true, 2.4f, 5.6f, 7.0f) + glass (5.6f, false, 3.4f, 7.0f, 5.2f, 2.8f, 4.2f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 26.0f, 4.6f, 14.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
-        chain ("squeeze,drive", "comp,delay,reverb"));
+        gate (-66.0f) + output (-1.6f) + squeeze (5.0f, 5.4f, 4.0f, 0.5f, 200.0f, 4.0f) + drive (true, 2.4f, 5.6f, 7.0f) + glass (5.6f, false, 3.4f, 7.0f, 5.2f, 2.8f, 4.2f)
+        + noComp() + delay (true, "1/4", 26.0f, 4.6f, 14.0f) + noReverb(),
+        chain ("squeeze,drive", usual));
+
+    // Clean notes with an octave above growing out of their tail, the repeats dissolved into it.
+    p.addFactoryPreset ("Glass Shimmer", "Ambient",
+        open + output (-3.2f) + squeeze (4.6f, 5.2f, 4.0f, 0.3f, 260.0f, 2.6f) + glass (3.2f, false, 4.0f, 5.4f, 5.2f, 0.0f, 5.0f)
+        + mic (0, MicModel::small84, 0, 0.3f, 8.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::ribbon121, 3, 0.46f, 12.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::smear, "1/4 dotted", 34.0f, 4.6f, 16.0f, true, 5.0f, 35.0f)
+        + reverb (true, ReverbType::shimmer, 30.0f, 7.0f, 6.0f, 5.4f, 36.0f, 5.0f, 3.4f, 20.0f) + diffusion (8.0f) + shimmer (5.0f),
+        chain ("squeeze", usual));
+
+    // Hardly a pick left: a chord comes up over half a second and drifts away, its lows thin so that several can lie over each
+    // other. Hold keeps it; with less Mix there is more of the guitar to play over it.
+    p.addFactoryPreset ("Swell Pad", "Ambient",
+        open + output (-0.4f) + squeeze (6.4f, 4.4f, 8.0f, 0.05f, 500.0f, 0.0f) + glass (3.0f, false, 3.6f, 5.4f, 5.4f, 0.0f, 5.0f)
+        + mic (0, MicModel::ribbon121, 0, 0.36f, 8.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::large87, 3, 0.44f, 16.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + chorus (ChorusMode::ensemble, 0.3f, 5.0f, 5.6f, 45.0f)
+        + delay (true, DelayType::smear, "1/4", 40.0f, 4.6f, 26.0f, false, 8.0f)
+        + reverb (true, ReverbType::cloud, 40.0f, 8.5f, 9.0f, 4.8f, 80.0f, 6.0f, 0.0f) + diffusion (9.0f),
+        chain ("squeeze", "comp,chorus,delay,reverb"));
 
     // The violet head by itself: a barking crunch that answers the pick, both mics close.
     p.addFactoryPreset ("Storm Crunch", "Rhythm",
-        Values { { ids::gateThreshold, -68.0f } } + drive (false, 1.2f, 6.2f, 7.4f) + storm (6.2f, 5.4f, 6.4f, 5.6f, 4.6f, 3.2f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 30.0f, 5.0f, 15.0f)
-        + reverb (true, ReverbType::room, 10.0f, 4.5f, 1.2f, 5.0f, 12.0f),
-        chain ("drive", "comp,delay,reverb"));
+        gate (-68.0f) + output (1.8f) + drive (false, 1.2f, 6.2f, 7.4f) + storm (6.2f, 5.4f, 6.4f, 5.6f, 4.6f, 3.2f)
+        + noComp() + noDelay() + reverb (true, ReverbType::room, 10.0f, 4.0f, 0.9f, 5.0f, 10.0f),
+        chain ("drive", usual));
 
     // The drive as a boost in front, a singing lead.
     p.addFactoryPreset ("Storm Lead", "Lead",
-        Values { { ids::gateThreshold, -66.0f } } + drive (true, 1.4f, 5.6f, 8.0f) + storm (7.2f, 5.0f, 7.2f, 5.2f, 4.2f, 2.8f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 34.0f, 4.8f, 20.0f)
+        gate (-64.0f) + output (-2.5f) + drive (true, 1.4f, 5.6f, 8.0f) + storm (7.2f, 5.0f, 7.2f, 5.2f, 4.2f, 2.8f)
+        + noComp() + delay (true, "1/4", 34.0f, 4.8f, 20.0f)
         + reverb (true, ReverbType::hall, 24.0f, 6.0f, 2.4f, 4.8f, 16.0f),
-        chain ("drive", "comp,delay,reverb"));
+        chain ("drive", usual));
+
+    // The phaser in front of a cranked amp: the dirt chews on the sweep, slow enough for riffs, quick enough for a solo.
+    p.addFactoryPreset ("Storm Swirl", "Lead",
+        gate (-66.0f) + output (-0.5f) + swirl (2.6f) + drive (false, 1.4f, 5.8f, 7.8f) + storm (6.8f, 5.2f, 6.8f, 5.6f, 4.6f, 3.2f)
+        + mic (0, MicModel::dynamic57, 0, 0.24f, 2.0f, 0.0f, -30.0f, -14.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.46f, 8.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::tape, "1/8 dotted", 28.0f, 5.0f, 16.0f, false, 3.0f, 30.0f)
+        + reverb (true, ReverbType::plate, 18.0f, 5.0f, 1.8f, 4.8f, 12.0f),
+        chain ("phaser,drive", usual));
 
     // Little gain: clean under soft fingers, it breaks up when the pick digs in.
     p.addFactoryPreset ("Storm Breaks", "Clean",
-        open + drive (false, 2.0f, 6.2f, 7.4f) + storm (3.0f, 5.6f, 6.0f, 5.0f, 4.0f, 3.8f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f)
-        + reverb (true, ReverbType::plate, 16.0f, 5.0f, 1.8f, 4.6f, 14.0f),
-        chain ("drive", "comp,delay,reverb"));
+        open + output (-0.9f) + drive (false, 2.0f, 6.2f, 7.4f) + storm (3.0f, 5.6f, 6.0f, 5.0f, 4.0f, 3.8f)
+        + noComp() + noDelay() + reverb (true, ReverbType::plate, 16.0f, 5.0f, 1.8f, 4.6f, 14.0f),
+        chain ("drive", usual));
+
+    // One quick echo from a tape right behind the note, whatever the tempo, and a little of the springs: for walking lines and
+    // country picking.
+    p.addFactoryPreset ("Tape Slap", "Clean",
+        open + output (-3.4f) + ember (true, 3.0f, 5.6f, 5.4f) + storm (2.8f, 5.0f, 6.0f, 5.4f, 4.6f, 3.8f)
+        + mic (0, MicModel::dynamic57, 0, 0.22f, 3.0f, 0.0f, -28.0f, -10.0f)
+        + mic (1, MicModel::ribbon121, 3, 0.44f, 10.0f, 0.0f, 28.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::tape, "1/16 dotted", 8.0f, 6.0f, 24.0f, false, 4.0f) + freeTime (125.0f)
+        + reverb (true, ReverbType::spring, 0.0f, 4.0f, 1.2f, 4.0f, 8.2f, 2.0f, 4.0f) + dwell (4.0f),
+        chain ("soft", usual));
+
+    // The guitar answers itself backwards, a beat at a time, out of a cloud. Play little and leave gaps.
+    p.addFactoryPreset ("Reverse Tide", "Ambient",
+        gate (-70.0f) + output (-5.7f) + ember (true, 4.6f, 5.0f, 5.6f) + storm (3.4f, 5.0f, 6.4f, 5.0f, 4.0f, 3.6f)
+        + mic (0, MicModel::dynamic57, 0, 0.28f, 4.0f, 0.0f, -28.0f, limits::roomOffDb)
+        + mic (1, MicModel::ribbon121, 3, 0.46f, 10.0f, 0.0f, 28.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::reverse, "1/4", 30.0f, 5.2f, 46.0f, true, 6.0f)
+        + reverb (true, ReverbType::cloud, 0.0f, 6.0f, 4.0f, 5.0f, 26.0f, 5.0f, 3.6f) + diffusion (7.0f),
+        chain ("soft", usual));
 
     // The soft pedal into the violet head on the edge: it sings when the string is hit, and cleans up under soft fingers.
     p.addFactoryPreset ("Ember Blues", "Lead",
-        open + ember (true, 5.4f, 5.2f, 6.0f) + storm (3.6f, 5.4f, 6.8f, 5.2f, 4.2f, 3.3f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (true, "1/4", 24.0f, 4.4f, 12.0f)
+        gate (-66.0f) + output (-2.6f) + ember (true, 5.4f, 5.2f, 6.0f) + storm (3.6f, 5.4f, 6.8f, 5.2f, 4.2f, 3.3f)
+        + noComp() + delay (true, "1/4", 24.0f, 4.4f, 12.0f)
         + reverb (true, ReverbType::plate, 18.0f, 5.5f, 2.0f, 4.6f, 16.0f),
-        chain ("soft", "comp,delay,reverb"));
+        chain ("soft", usual));
 
     // Only a glow around a clean sound: the soft pedal low, the ice-blue head and its springs behind it.
     p.addFactoryPreset ("Ember Glow", "Clean",
-        open + ember (true, 2.6f, 5.6f, 5.4f) + glass (3.8f, false, 4.2f, 6.2f, 5.2f, 3.0f, 4.6f)
-        + comp (false, -18.0f, 4.0f, 10.0f, 120.0f, 0.0f) + delay (false, "1/8 dotted", 38.0f, 6.0f, 24.0f) + reverb (false, ReverbType::hall, 20.0f, 6.0f, 2.4f, 4.4f, 20.0f),
-        chain ("soft", "comp,delay,reverb"));
+        open + output (-2.0f) + ember (true, 2.6f, 5.6f, 5.4f) + glass (3.8f, false, 4.2f, 6.2f, 5.2f, 3.0f, 4.6f)
+        + noComp() + noDelay() + noReverb(),
+        chain ("soft", usual));
+
+    // Single notes that smear into long, soft trails between the sides and step back while the next one is played.
+    p.addFactoryPreset ("Smear Drift", "Ambient",
+        open + output (-2.8f) + squeeze (4.6f, 5.0f, 4.0f, 0.2f, 260.0f, 2.0f) + amp (2.8f, 4.4f, 5.6f, 7.0f, 6.0f, 4.2f, 7.0f, true)
+        + mic (0, MicModel::large87, 0, 0.3f, 8.0f, 0.0f, -30.0f, limits::roomOffDb)
+        + mic (1, MicModel::ribbon121, 3, 0.42f, 14.0f, 0.0f, 30.0f, limits::roomOffDb)
+        + noComp() + delay (true, DelayType::smear, "1/4 dotted", 58.0f, 4.8f, 44.0f, true, 7.0f, 35.0f)
+        + reverb (true, ReverbType::hall, 24.0f, 7.0f, 3.4f, 4.8f, 18.0f),
+        chain ("squeeze", usual));
 }
 
 } // namespace stg

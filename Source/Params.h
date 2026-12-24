@@ -8,6 +8,7 @@ namespace stg
 namespace ids
 {
     // Global
+    inline const juce::String inputChannel = "in_channel";     // which side of the input the guitar is on
     inline const juce::String inputGain     = "in_gain";
     inline const juce::String gateOn        = "gate_on";
     inline const juce::String gateThreshold = "gate_thr";
@@ -16,6 +17,8 @@ namespace ids
     inline const juce::String gateListen    = "gate_listen";  // hear only what the gate takes away
     inline const juce::String doublerOn     = "dbl_on";
     inline const juce::String doublerTime   = "dbl_time";
+    inline const juce::String doublerWidth  = "dbl_width";      // the two takes: 100 % = one a side, 0 = both in the middle
+    inline const juce::String doublerLoose  = "dbl_loose";      // how much each note of the second take differs
     inline const juce::String outputGain    = "out_gain";
     inline const juce::String oversampling  = "os";           // 1x, 2x, 4x
     inline const juce::String bypass        = "bypass";
@@ -63,6 +66,11 @@ namespace ids
     inline const juce::String thickenOn     = "thk_on";
     inline const juce::String thickenAmount = "thk_amount";
     inline const juce::String thickenCut    = "thk_cut";
+
+    // Swirl pedal: a phaser
+    inline const juce::String phaserOn       = "phs_on";
+    inline const juce::String phaserSpeed    = "phs_speed";
+    inline const juce::String phaserFeedback = "phs_fb";      // a switch: the last stage feeds the second one
 
     // Bend pedal: the treadle sweeps the pitch from the guitar's own (heel) to the range (toe)
     inline const juce::String bendOn       = "bnd_on";
@@ -147,6 +155,9 @@ namespace ids
     inline const juce::String delayTone     = "dly_tone";
     inline const juce::String delayMix      = "dly_mix";
     inline const juce::String delayPingPong = "dly_pp";
+    inline const juce::String delayType     = "dly_type";
+    inline const juce::String delayMod      = "dly_mod";      // how much the machine moves (what that is depends on the type)
+    inline const juce::String delayDuck     = "dly_duck";     // the repeats step back while the guitar plays
 
     // Reverb
     inline const juce::String reverbOn    = "rev_on";
@@ -156,6 +167,22 @@ namespace ids
     inline const juce::String reverbDecay = "rev_decay";
     inline const juce::String reverbDamp  = "rev_damp";
     inline const juce::String reverbMix   = "rev_mix";
+    inline const juce::String reverbMod   = "rev_mod";
+    inline const juce::String reverbDuck  = "rev_duck";
+    inline const juce::String reverbLow   = "rev_low";        // the lows: how long they ring, and the low cut
+    inline const juce::String reverbDiffusion = "rev_diffusion";    // Cloud
+    inline const juce::String reverbShimmer = "rev_shimmer";  // Shimmer: how much of the octave comes back
+    inline const juce::String reverbDwell = "rev_dwell";      // Spring: how hard the tank is driven
+    inline const juce::String reverbHold  = "rev_hold";       // the tail stays for good
+
+    // Chorus
+    inline const juce::String chorusOn    = "cho_on";
+    inline const juce::String chorusMode  = "cho_mode";
+    inline const juce::String chorusRate  = "cho_rate";
+    inline const juce::String chorusDepth = "cho_depth";
+    inline const juce::String chorusTone  = "cho_tone";
+    inline const juce::String chorusWidth = "cho_width";
+    inline const juce::String chorusMix   = "cho_mix";
 }
 
 namespace limits
@@ -163,7 +190,7 @@ namespace limits
     constexpr int numSides = 2;                 // mic sides: 0 = left, 1 = right
     constexpr int numSpeakers = 4;              // the places on a cab: 0 = upper left, 1 = upper right, 2 = lower left, 3 = lower right
     constexpr int numBands = 8;
-    constexpr int maxPedals = 8, maxRackUnits = 8;
+    constexpr int maxPedals = 12, maxRackUnits = 8;
     constexpr float roomOffDb = -60.0f;         // a room send at its minimum is off
     constexpr float maxIrSeconds = 1.0f;
     constexpr float maxMicDistanceCm = 30.0f;
@@ -174,7 +201,10 @@ enum class MicModel   { dynamic57, ribbon121, dynamic421, large87, small84, coun
 enum class CabModel   { modern4x12, reaper4x12, chime2x12, glass2x12, brit4x12, count };
 enum class AmpModel   { tight, reaper, chime, glass, brit, count };
 enum class AmpInput   { high, low };
-enum class ReverbType { room, hall, plate };
+enum class ReverbType { room, hall, plate, cloud, spring, shimmer, count };
+enum class DelayType  { clean, tape, bucket, smear, reverse, count };
+enum class ChorusMode { classic, ensemble, wide, count };
+enum class InputChannel { automatic, left, right, stereo, count };
 enum class Placement  { stereo, left, right, mid, side };
 using Shape = st::dsp::EqShape;
 
@@ -183,7 +213,10 @@ inline const juce::StringArray slopeNames { "6 dB/oct", "12 dB/oct", "18 dB/oct"
 inline const juce::StringArray placementNames { "Stereo", "Left", "Right", "Mid", "Side" };
 inline const juce::StringArray oversamplingNames { "1x", "2x", "4x" };
 inline const juce::StringArray ampInputNames { "High", "Low" };
-inline const juce::StringArray reverbTypeNames { "Room", "Hall", "Plate" };
+inline const juce::StringArray reverbTypeNames { "Room", "Hall", "Plate", "Cloud", "Spring", "Shimmer" };
+inline const juce::StringArray delayTypeNames { "Clean", "Tape", "Analog", "Smear", "Reverse" };
+inline const juce::StringArray inputChannelNames { "Auto", "Left", "Right", "Stereo" };
+inline const juce::StringArray chorusModeNames { "Classic", "Ensemble", "Wide" };
 
 /** Microphones are named by type and number only. */
 const char* micName (MicModel);
@@ -215,8 +248,8 @@ juce::StringArray getNoteValueNames();
 
 //==============================================================================
 /** The pedals there are, and the units of the rack. Their keys are what `apvts.state` stores ("drive", "comp,delay,reverb"). */
-enum class PedalId { drive, growl, chug, transpose, thicken, bend, squeeze, soft, count };
-enum class RackId  { comp, delay, reverb, count };
+enum class PedalId { drive, growl, chug, transpose, thicken, bend, squeeze, soft, phaser, count };
+enum class RackId  { comp, delay, reverb, chorus, count };
 const char* pedalKey (PedalId);
 const char* pedalName (PedalId);
 const char* rackKey (RackId);
@@ -234,7 +267,7 @@ juce::String rackSwitch (RackId);
 template <typename Id, int MaxSlots>
 struct ChainOrder
 {
-    static_assert (MaxSlots * 4 <= 32 && (int) Id::count < 15);
+    static_assert (MaxSlots * 4 <= 64 && (int) Id::count < 15 && MaxSlots >= (int) Id::count);
     std::array<Id, (size_t) MaxSlots> slots {};
     int size = 0;
 
@@ -269,13 +302,13 @@ struct ChainOrder
         for (; at < place; ++at) std::swap (slots[(size_t) at], slots[(size_t) at + 1]);
         for (; at > place; --at) std::swap (slots[(size_t) at], slots[(size_t) at - 1]);
     }
-    uint32_t pack() const noexcept
+    uint64_t pack() const noexcept
     {
-        uint32_t code = 0;
-        for (int i = 0; i < size; ++i) code |= (uint32_t) ((int) slots[(size_t) i] + 1) << (4 * i);
+        uint64_t code = 0;
+        for (int i = 0; i < size; ++i) code |= (uint64_t) ((int) slots[(size_t) i] + 1) << (4 * i);
         return code;
     }
-    static ChainOrder unpack (uint32_t code) noexcept
+    static ChainOrder unpack (uint64_t code) noexcept
     {
         ChainOrder o;
         for (int i = 0; i < MaxSlots; ++i)
@@ -307,7 +340,8 @@ juce::String withMinus (const juce::String&);
 /** A number from typed text (a real minus sign counts as one). */
 float parseNumber (const juce::String&);
 
-/** Parameters that belong to the session, never to a preset or an A/B slot: bypass, oversampling, listening to the gate. */
+/** Parameters that belong to the session, never to a preset or an A/B slot: bypass, oversampling, what comes in (its gain, its
+    channel), and what belongs to a moment: listening to the gate, the reverb's Hold. */
 juce::StringArray getSessionParameters();
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

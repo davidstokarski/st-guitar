@@ -1,4 +1,5 @@
 #pragma once
+#include "AmpBlocks.h"
 #include "Settings.h"
 
 namespace stg
@@ -15,9 +16,15 @@ namespace stg
     gain never follows single cycles), opening within a fraction of a millisecond. A sharp rise through the threshold (a pick
     attack) opens every stage at once for 20 ms, before their own detectors have made up their minds.
 
+    A dying chord wavers, as its strings beat against each other, and a high-gain amp would make a swell of every waver. So a
+    stage goes by the loudest of the last 200 ms, and once it has begun to shut it only shuts further, slowly enough to be a
+    fade: until a new note, or a level clearly over its threshold. A hand on the strings (the level falls faster than a string
+    does by itself) shuts it at the Release.
+
     Stage thresholds: the user's threshold is a full-band level. Noise is not equally loud in every band (hum is all lows,
     hiss all highs), so each stage's threshold sits below it by as much as the noise is weaker there. That shape (the noise
-    profile) is learned from whatever stays below the threshold, and saved with the session.
+    profile) is learned from whatever stays below the threshold, and saved with the session. A sound that stands still for a
+    second is noise too, even a little over the threshold (every string dies away), and then the gate works from just above it.
 
     The engine calls process() while the gate is on and watch() while it is off (it fades the switch itself); reset() follows
     when it comes back on. prepare() on the message thread; the readers below from any thread. */
@@ -25,9 +32,11 @@ class Gate
 {
 public:
     static constexpr int numStages = 6;
-    static constexpr float kneeDb = 6.0f;                 // full reduction this far below a stage's threshold
+    static constexpr float kneeDb = 6.0f;                 // a stage takes its whole range this far below its threshold
     static constexpr std::array<float, numStages> cornerHz { 0.0f, 250.0f, 600.0f, 1400.0f, 3000.0f, 6000.0f };
-    static constexpr std::array<float, numStages> rangeDb { 36.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f };   // at 100 %
+    static constexpr std::array<float, numStages> rangeDb { 36.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f };   // at 100 %, over the knee
+    static constexpr float closedDb = 66.0f;              // the full-band stage below its knee: shut
+    static constexpr float mostLiftDb = 12.0f;            // the noise raises the user's threshold by no more than this
 
     /** Message thread. May allocate. */
     void prepare (double sampleRate);
@@ -50,13 +59,17 @@ public:
     float getResponseDb (float hz) const noexcept;
     /** How far the full-band stage is open: its gain, 1 = open. */
     float getOpen() const noexcept { return open.load (std::memory_order_relaxed); }
+    /** For tests: how many channels it works out, 1 while the second one would only be a copy. */
+    int getChannels() const noexcept { return both ? 2 : 1; }
 
-    /** in / out / reduction / detector levels for the display (every 4 ms). */
+    /** in / out / reduction / detector levels for the display (every 4 ms); the detector is over the user's threshold when the
+        gate takes what comes in for playing. */
     st::LevelHistory history;
 
 private:
-    static constexpr int numChannels = 2, numBuckets = 5;
+    static constexpr int numChannels = 2, numBuckets = 5, numPast = 40, numSlots = 11;
     using Stages = std::array<float, numStages>;
+    using Flags = std::array<bool, numStages>;
     struct HighPass { double b0 = 0.0, a1 = 0.0, a2 = 0.0; };              // b1 = -2 b0, b2 = b0
 
     struct Channel
@@ -65,9 +78,16 @@ private:
         std::array<std::array<double, 4>, numStages> detector {};          // the other detectors' filters (stages 1..)
         std::array<double, numStages> low {};                              // the shelves' one-pole low-passes
         std::array<std::array<float, numBuckets>, numStages> buckets {};   // detector peaks, ~5 ms each
-        Stages level {}, gain {}, target {};
+        std::array<std::array<float, numPast>, numStages> past {};         // the buckets before those
+        Stages level {}, lately {};                                        // the loudest of the buckets, and of the past ones
+        Stages gain {}, target {}, shut {};                                // shut: how far into the knee, 0..1
+        Flags stopped {}, creeping {};                                     // a hand on the strings; opening without a new note
         Stages noiseDb {}, thresholdDb {};
+        std::array<Stages, numSlots> slots {};                             // the levels' means (dB), 100 ms each
+        Stages slotSum {};
+        int slotIndex = 0, slotCount = 0, bucketsInSlot = 0;
         std::array<float, numBuckets> recentDb {};                         // full-band level over the last 25 ms
+        float shown = 1.0f;                                                // its level against the user's threshold, not the lifted one
         int attackBuckets = 0;                                             // > 0: a pick attack holds every stage open
         bool learned = false;
         int quietMs = 0;
@@ -76,13 +96,15 @@ private:
     double fs = 48000.0;
     GateParams settings;
     std::array<Channel, numChannels> ch;
-    bool twins = true;                                                     // both channels have been the same since the reset
+    circuit::Twins twins;
+    bool both = false;                                                     // the second channel runs too, or follows the first
     std::array<std::array<HighPass, 2>, numStages> detectors {};           // 24 dB/oct (stages 1..)
     std::array<double, numStages> lowG {};
     double blockerG = 0.0;
     float openCoeff = 1.0f, closeCoeff = 1.0f;
-    float learnDown = 0.0f, learnUp = 0.0f;
-    int bucketLength = 240, bucketCount = 0, bucketIndex = 0;
+    float downCoeff = 0.0f;
+    float creepCoeff = 1.0f, fade = 1.0f;
+    int bucketLength = 240, bucketCount = 0, bucketIndex = 0, pastIndex = 0;
     int tickLength = 48, tickCount = 0;
     st::dsp::LinearSmoother listenAmount;
 
@@ -100,13 +122,16 @@ private:
     std::atomic<float> open { 0.0f };
 
     void take (const GateParams&) noexcept;
+    bool agree() const noexcept;
     float run (Channel&, float x) noexcept;
     void endBucket (int channels) noexcept;
     void endFrame() noexcept;
     void updateThresholds (Channel&) noexcept;
     void updateTarget (Channel&, int stage) noexcept;
     void detectAttack (Channel&) noexcept;
-    void learn (int channel) noexcept;
+    void openAll (Channel&) noexcept;
+    void learnDown (int channel) noexcept;
+    void learnSteady (int channel) noexcept;
     void publish (int channel) noexcept;
 };
 

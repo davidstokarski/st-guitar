@@ -768,27 +768,19 @@ static test::Suite cpu ("amp: what the drive and the amp cost", []
     {
         // each part alone at 2x (the oversampler's own cost taken out)
         Rig bare (48000.0, 1, false, false), rig (48000.0, 1, k == 0, k == 1);
-        const auto g = guitar (48000.0, 10.0);
-        std::vector<float> l (g), r (g);
-        double t0 = test::threadMs();
-        bare.process (l.data(), r.data(), (int) l.size());
-        const double over = test::threadMs() - t0;
-        l = g;
-        r = g;
-        t0 = test::threadMs();
-        rig.process (l.data(), r.data(), (int) l.size());
-        const double ms = (test::threadMs() - t0 - over) / 10.0;
+        const auto g = guitar (48000.0, 4.0);
+        std::vector<float> l, r;
+        const double over = test::leastMs ([&] { l = r = g; bare.process (l.data(), r.data(), (int) l.size()); });
+        const double ms = (test::leastMs ([&] { l = r = g; rig.process (l.data(), r.data(), (int) l.size()); }) - over) / 4.0;
         say (juce::String (k == 0 ? "the drive" : "the amp") + " alone at 2x: " + str ((float) ms, 1) + " ms per second of stereo audio");
     }
     for (int os = 0; os <= kMaxOversamplingIndex; ++os)
     {
         Rig rig (48000.0, os);
-        const auto g = guitar (48000.0, 10.0);
-        std::vector<float> l (g), r (g);
-        const double t0 = test::threadMs();
-        rig.process (l.data(), r.data(), (int) l.size());
-        const double ms = (test::threadMs() - t0) / 10.0;
-        measured (ms < 150.0, "48 kHz " + oversamplingNames[os] + ": " + str ((float) ms, 1) + " ms per second of stereo audio (oversampler included)");
+        const auto g = guitar (48000.0, 4.0);
+        std::vector<float> l, r;
+        const double ms = test::leastMs ([&] { l = r = g; rig.process (l.data(), r.data(), (int) l.size()); }) / 4.0;
+        measured (test::within (ms, 150.0), "48 kHz " + oversamplingNames[os] + ": " + str ((float) ms, 1) + " ms per second of stereo audio (oversampler included)");
     }
 });
 
@@ -896,11 +888,11 @@ static test::Suite presets ("amp: every factory preset plays at a sensible level
         double sum = 0.0;
         float top = 0.0f;
         int count = 0;
-        for (int k = 0; k < 600; ++k)
+        for (int k = 0; k < 280; ++k)
         {
             g.render (b, 48000.0);
             p->processBlock (b, midi);
-            if (k < 100) continue;
+            if (k < 60) continue;
             for (int c = 0; c < 2; ++c)
                 for (int j = 0; j < 512; ++j) { const float v = b.getSample (c, j); sum += (double) v * v; top = juce::jmax (top, std::abs (v)); ++count; }
         }

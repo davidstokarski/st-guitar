@@ -12,27 +12,6 @@ namespace
     juce::Path rr (float x, float y, float w, float h, float r) { return roundedBox ({ x, y, w, h }, r); }
     juce::Path seg (P a, P b) { return segment (a.x, a.y, b.x, b.y); }
 
-    /** Letters engraved round the bottom of a control at radius R, standing towards its middle (centred under it). */
-    void underText (LineArt& a, float x, float y, float R, const juce::String& text, juce::Colour ink)
-    {
-        const auto f = font (4.7f, st::fonts::Weight::medium, 0.1f);
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (f, text.toUpperCase(), 0.0f, 0.0f);
-        const float total = juce::GlyphArrangement::getStringWidth (f, text.toUpperCase());
-        juce::Path all;
-        for (int i = 0; i < ga.getNumGlyphs(); ++i)
-        {
-            auto& gl = ga.getGlyph (i);
-            if (gl.isWhitespace()) continue;
-            juce::Path p;
-            gl.createPath (p);
-            const float mid = 0.5f * (gl.getLeft() + gl.getRight()), s = mid - 0.5f * total, th = s / R;
-            p.applyTransform (juce::AffineTransform::translation (-mid, 0.0f).rotated (-th).translated (x + R * std::sin (th), y + R * std::cos (th)));
-            all.addPath (p);
-        }
-        a.top (all, ink);
-    }
-
     struct Obstacle { float x, r; };
 
     /** Lines across the front that drift and gather, and part round every control on their way (`flow` in amp5.mjs). */
@@ -105,6 +84,25 @@ namespace
                 reinterpret_cast<juce::PixelARGB*> (d.getPixelPointer (x, y))->multiplyAlpha (k);
         }
     }
+}
+
+juce::Path underText (float x, float y, float R, const juce::String& text, const juce::Font& f)
+{
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (f, text.toUpperCase(), 0.0f, 0.0f);
+    const float total = juce::GlyphArrangement::getStringWidth (f, text.toUpperCase());
+    juce::Path all;
+    for (int i = 0; i < ga.getNumGlyphs(); ++i)
+    {
+        auto& gl = ga.getGlyph (i);
+        if (gl.isWhitespace()) continue;
+        juce::Path p;
+        gl.createPath (p);
+        const float mid = 0.5f * (gl.getLeft() + gl.getRight()), s = mid - 0.5f * total, th = s / R;
+        p.applyTransform (juce::AffineTransform::translation (-mid, 0.0f).rotated (-th).translated (x + R * std::sin (th), y + R * std::cos (th)));
+        all.addPath (p);
+    }
+    return all;
 }
 
 //==============================================================================
@@ -381,7 +379,7 @@ void AmpArt::buildHead()
                 head.line (circle (x, fy, r * 0.5f), 0.26f, lw);
                 head.line (circle (x, fy, r * 0.27f), 0.18f, lw);
                 head.line (arc (x, fy, r * 0.87f, -70.0f, -15.0f), 0.6f, lw);
-                underText (head, x, y, r + 10.4f, c.caption, ink);
+                head.top (underText (x, y, r + 10.4f, c.caption, captionFont()), ink);
                 break;
             }
             case Control::Kind::jack:
@@ -394,7 +392,7 @@ void AmpArt::buildHead()
                 head.line (circle (x, fy, 4.0f), 0.85f, lw);
                 head.line (circle (x, fy, 2.4f), 0.5f, lw);
                 head.line (circle (x, fy, 1.2f), 0.3f, lw);
-                underText (head, x, y, 11.6f, c.caption, ink);
+                head.top (underText (x, y, 11.6f, c.caption, captionFont()), ink);
                 break;
             }
             case Control::Kind::lamp:

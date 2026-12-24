@@ -447,6 +447,8 @@ std::vector<float> CabDesign::design (const CabDesignInput& in, double sampleRat
     return ir;
 }
 
+std::vector<float> CabDesign::reference (double sampleRate) { return design (middle, sampleRate, (int) std::ceil (responseSeconds * sampleRate)); }
+
 //==============================================================================
 CabDesigner::CabDesigner() = default;
 CabDesigner::~CabDesigner() = default;
@@ -457,41 +459,17 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     length = juce::jmax (1, responseLength);
     size = juce::nextPowerOfTwo (juce::jmax (2 * length, (int) std::ceil (fs * 0.25)));
     bins = size / 2 + 1;
-    fft = std::make_unique<juce::dsp::FFT> (juce::roundToInt (std::log2 ((double) size)));
+    fft = sharedFft (juce::roundToInt (std::log2 ((double) size)));
 
     // The minimum phase depends on the whole band up to half the rate: it is made once at a high rate for every session, so
     // that 44.1 and 192 kHz get the same phase as well as the same magnitude
     refRate = juce::jmax (192000.0, fs);
     refSize = juce::nextPowerOfTwo ((int) std::ceil (refRate * 0.25));
     refBins = refSize / 2 + 1;
-    refFft = std::make_unique<juce::dsp::FFT> (juce::roundToInt (std::log2 ((double) refSize)));
-    work.assign ((size_t) juce::jmax (size, refSize) * 2, 0.0f);
-    logMag.assign ((size_t) refBins, 0.0f);
-    phase.assign ((size_t) refBins, 0.0f);
-    spectrum.assign ((size_t) bins, Cpx {});
-    lows.assign ((size_t) (120.0 / (refRate / refSize)) + 1, Cpx {});
-    lowsWanted = lows;
+    refFft = sharedFft (juce::roundToInt (std::log2 ((double) refSize)));
 
-    gridHz.resize ((size_t) gridSize);
-    curve.resize ((size_t) gridSize);
-    for (int i = 0; i < gridSize; ++i) gridHz[(size_t) i] = gridLowest * std::exp2 ((float) i / (float) perOctave);
-    binAt.resize ((size_t) refBins);
-    binPart.resize ((size_t) refBins);
-    for (int k = 0; k < refBins; ++k)
-    {
-        const double hz = juce::jmax ((double) gridLowest, k * refRate / refSize);
-        const double at = juce::jlimit (0.0, gridSize - 1.001, std::log2 (hz / gridLowest) * perOctave);
-        binAt[(size_t) k] = (int) at;
-        binPart[(size_t) k] = (float) (at - (int) at);
-    }
-    refAt.resize ((size_t) bins);
-    for (int k = 0; k < bins; ++k) refAt[(size_t) k] = juce::jlimit (0.0, refBins - 1.001, (double) k * (fs / size) / (refRate / refSize));
-
-    // the phase all mics share is that of a mic with little character of its own, a hand's breadth away
-    makeReferences();
-    shared.resize ((size_t) refBins);
-    wanted.resize ((size_t) refBins);
-    for (int k = 0; k < refBins; ++k) shared[(size_t) k] = 0.4f + 0.6f * smoothstep (-1.0f, 1.0f, octavesFrom ((float) (k * refRate / refSize), 500.0f));
+    static Shared<double, Tables> all;
+    tables = all.get (refRate, [this] { return makeTables(); });
 
     // the end fades out (by then the cab has rung out and the reflections are in)
     fadeOut.assign ((size_t) length, 1.0f);
@@ -499,28 +477,65 @@ void CabDesigner::prepare (double sampleRate, int responseLength)
     for (int i = 0; i < fade; ++i) fadeOut[(size_t) (length - fade + i)] = 0.5f + 0.5f * std::cos (pi * (float) (i + 1) / (float) fade);
 }
 
-void CabDesigner::makeReferences()
+void CabDesigner::takeRoom()
 {
+    work.assign ((size_t) juce::jmax (size, refSize) * 2, 0.0f);
+    for (auto* v : { &logMag, &phase, &wanted }) v->assign ((size_t) refBins, 0.0f);
+    curve.assign ((size_t) gridSize, 0.0f);
+    spectrum.assign ((size_t) bins, Cpx {});
+    for (auto* v : { &lows, &lowsWanted }) v->assign ((size_t) (120.0 / (refRate / refSize)) + 1, Cpx {});
+}
+
+void CabDesigner::giveRoom()
+{
+    for (auto* v : { &work, &logMag, &phase, &wanted, &curve }) *v = {};
+    for (auto* v : { &spectrum, &lows, &lowsWanted }) *v = {};
+}
+
+std::shared_ptr<CabDesigner::Tables> CabDesigner::makeTables()
+{
+    takeRoom();
+    auto made = std::make_shared<Tables>();
+    auto& t = *made;
+    t.gridHz.resize ((size_t) gridSize);
+    for (int i = 0; i < gridSize; ++i) t.gridHz[(size_t) i] = gridLowest * std::exp2 ((float) i / (float) perOctave);
+    t.binAt.resize ((size_t) refBins);
+    t.binPart.resize ((size_t) refBins);
+    t.shared.resize ((size_t) refBins);
+    for (int k = 0; k < refBins; ++k)
+    {
+        const double hz = juce::jmax ((double) gridLowest, k * refRate / refSize);
+        const double at = juce::jlimit (0.0, gridSize - 1.001, std::log2 (hz / gridLowest) * perOctave);
+        t.binAt[(size_t) k] = (int) at;
+        t.binPart[(size_t) k] = (float) (at - (int) at);
+        t.shared[(size_t) k] = 0.4f + 0.6f * smoothstep (-1.0f, 1.0f, octavesFrom ((float) (k * refRate / refSize), 500.0f));
+    }
+
+    // the phase all mics share is that of a mic with little character of its own, a hand's breadth away
     for (int c = 0; c < (int) CabModel::count; ++c)
     {
-        auto& r = references[(size_t) c];
+        auto& r = t.references[(size_t) c];
         auto in = middle;
         in.cab = (CabModel) c;
         r.curve.resize ((size_t) gridSize);
-        for (int i = 0; i < gridSize; ++i) r.curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i]));
-        for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = r.curve[(size_t) i] - references[(size_t) middle.cab].curve[(size_t) i];
-        minimumPhase();
+        for (int i = 0; i < gridSize; ++i) r.curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, t.gridHz[(size_t) i]));
+        for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = r.curve[(size_t) i] - t.references[(size_t) middle.cab].curve[(size_t) i];
+        minimumPhase (t);
         r.phase.resize ((size_t) refBins);
         for (int k = 0; k < refBins; ++k) r.phase[(size_t) k] = work[(size_t) (2 * k + 1)];
     }
+    giveRoom();
+    return made;
 }
 
 void CabDesigner::design (const CabDesignInput& in, float* ir)
 {
-    jassert (fft != nullptr);
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, gridHz[(size_t) i]) + CabDesign::headDb (in.head, in.cab, gridHz[(size_t) i]);
+    jassert (tables != nullptr);
+    const auto& common = *tables;
+    takeRoom();
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, common.gridHz[(size_t) i]) + CabDesign::headDb (in.head, in.cab, common.gridHz[(size_t) i]);
 
-    minimumPhase();
+    minimumPhase (common);
     auto* w = work.data();
     for (int k = 0; k < refBins; ++k) { logMag[(size_t) k] = w[2 * k]; phase[(size_t) k] = w[2 * k + 1]; }   // the phase comes unwrapped
 
@@ -528,10 +543,10 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     // all of it in the mids and highs, a part of it in the lows (more would cost tone). What sets the cab apart from the first
     // one is taken out whole, so that two sides with different cabs agree down to the lowest note. `leadSeconds` is the room this
     // needs in front: what would sound before the sound itself fits in there, or is too little to matter.
-    const auto& reference = references[(size_t) cabOf (in.cab)];
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, gridHz[(size_t) i])) - reference.curve[(size_t) i];
-    minimumPhase();
-    for (int k = 0; k < refBins; ++k) phase[(size_t) k] -= shared[(size_t) k] * w[2 * k + 1] + reference.phase[(size_t) k] + twoPi * (float) (k * refRate / refSize) * CabDesign::leadSeconds;
+    const auto& reference = common.references[(size_t) cabOf (in.cab)];
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = juce::jmax (-80.0f, voicingDb (in, common.gridHz[(size_t) i])) - reference.curve[(size_t) i];
+    minimumPhase (common);
+    for (int k = 0; k < refBins; ++k) phase[(size_t) k] -= common.shared[(size_t) k] * w[2 * k + 1] + reference.phase[(size_t) k] + twoPi * (float) (k * refRate / refSize) * CabDesign::leadSeconds;
 
     // What still falls in front of the start is cut off; the curve makes up for what that takes, so each mic keeps its tone.
     // The later cabs have so little left in their lowest octave that the cut could drown it: there the wave itself is put
@@ -575,7 +590,7 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     }
     for (int k = 0; k < bins; ++k)
     {
-        const double at = refAt[(size_t) k];
+        const double at = juce::jlimit (0.0, refBins - 1.001, (double) k * (fs / size) / (refRate / refSize));
         const auto i = (size_t) at;
         const float t = (float) (at - (double) i);
         spectrum[(size_t) k] = std::polar (std::exp (logMag[i] + t * (logMag[i + 1] - logMag[i])), phase[i] + t * (phase[i + 1] - phase[i]));
@@ -609,17 +624,18 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     for (int i = 0; i < length; ++i) ir[i] = w[i] * fadeOut[(size_t) i];
     const float soft = 0.7f * CabDesign::leadSeconds * (float) fs;                                     // what is left in front begins softly
     for (int i = 0; i < length && (float) i < soft; ++i) ir[i] *= 0.5f - 0.5f * std::cos (pi * (float) i / soft);
+    giveRoom();
 }
 
 /** `curve` (dB over the grid) -> log magnitude per bin -> cepstrum, folded onto the causal side -> log magnitude and phase in `work`. */
-void CabDesigner::minimumPhase()
+void CabDesigner::minimumPhase (const Tables& t)
 {
     constexpr float toLog = 0.11512925464970228f;                                             // ln (10) / 20
     auto* w = work.data();
     for (int k = 0; k < refBins; ++k)
     {
-        const auto i = (size_t) binAt[(size_t) k];
-        w[2 * k] = toLog * (curve[i] + binPart[(size_t) k] * (curve[i + 1] - curve[i]));
+        const auto i = (size_t) t.binAt[(size_t) k];
+        w[2 * k] = toLog * (curve[i] + t.binPart[(size_t) k] * (curve[i + 1] - curve[i]));
         w[2 * k + 1] = 0.0f;
     }
     for (int k = 1; k < refSize / 2; ++k) { w[2 * (refSize - k)] = w[2 * k]; w[2 * (refSize - k) + 1] = 0.0f; }
@@ -627,127 +643,6 @@ void CabDesigner::minimumPhase()
     for (int i = 1; i < refSize / 2; ++i) w[i] *= 2.0f;
     std::fill (w + refSize / 2 + 1, w + 2 * refSize, 0.0f);
     refFft->performRealOnlyForwardTransform (w, true);
-}
-
-void CabDesigner::normalise (float* ir, int n) const
-{
-    if (n <= 0) return;
-    const int order = juce::jmax (10, (int) std::ceil (std::log2 ((double) n)));
-    const int fftSize = 1 << order;
-    juce::dsp::FFT f (order);
-    std::vector<float> w ((size_t) fftSize * 2, 0.0f);
-    std::copy_n (ir, n, w.begin());
-    f.performRealOnlyForwardTransform (w.data(), true);
-
-    // as levelDb weighs the designs: per octave there, per bin here (bins are even in Hz)
-    double power = 0.0, weights = 0.0;
-    for (int k = 1; k <= fftSize / 2; ++k)
-    {
-        const double hz = k * fs / fftSize;
-        if (hz < 20.0 || hz > 20000.0) continue;
-        const double weight = CabDesign::loudnessWeight ((float) hz) / hz;
-        power += weight * (sq (w[(size_t) (2 * k)]) + sq (w[(size_t) (2 * k + 1)]));
-        weights += weight;
-    }
-    if (! (power > 1.0e-20) || weights <= 0.0) return;
-    const float scale = (float) (1.0 / std::sqrt (power / weights));
-    for (int i = 0; i < n; ++i) ir[i] *= scale;
-}
-
-int CabDesigner::align (float* ir, int n, int capacity)
-{
-    n = juce::jmin (n, capacity);
-    if (n <= 0) return 0;
-    const int order = juce::jmax (12, (int) std::ceil (std::log2 ((double) n)) + 2), count = 1 << order;
-    juce::dsp::FFT f (order);
-    std::vector<float> w ((size_t) count * 2, 0.0f);
-    std::copy_n (ir, n, w.begin());
-    f.performRealOnlyForwardTransform (w.data(), true);
-    std::vector<Cpx> file ((size_t) count / 2 + 1), least (file.size());
-    float most = 0.0f;
-    for (size_t k = 0; k < file.size(); ++k) { file[k] = { w[2 * k], w[2 * k + 1] }; most = juce::jmax (most, std::abs (file[k])); }
-    if (! (most > 1.0e-12f)) return n;
-
-    // the same response with nothing before or beside its direct sound: minimum phase
-    std::fill (w.begin(), w.end(), 0.0f);
-    auto spread = [&w, count] (int k, Cpx v) { w[(size_t) (2 * k)] = v.real(); w[(size_t) (2 * k + 1)] = v.imag(); if (k > 0 && k < count / 2) { w[(size_t) (2 * (count - k))] = v.real(); w[(size_t) (2 * (count - k) + 1)] = -v.imag(); } };
-    for (int k = 0; k <= count / 2; ++k) spread (k, std::log (juce::jmax (1.0e-5f * most, std::abs (file[(size_t) k]))));
-    f.performRealOnlyInverseTransform (w.data());
-    for (int i = 1; i < count / 2; ++i) w[(size_t) i] *= 2.0f;
-    std::fill (w.begin() + count / 2 + 1, w.end(), 0.0f);
-    f.performRealOnlyForwardTransform (w.data(), true);
-    for (size_t k = 0; k < least.size(); ++k) least[k] = std::polar (std::exp (w[2 * k]), w[2 * k + 1]);
-
-    // where, and which way round, the file is most like it: there its direct sound starts (weighted as the ear hears it)
-    double power = 0.0;
-    std::fill (w.begin(), w.end(), 0.0f);
-    for (int k = 1; k <= count / 2; ++k)
-    {
-        const float hz = (float) (k * fs / count);
-        if (hz < 40.0f || hz > 8000.0f) continue;
-        const float weight = CabDesign::loudnessWeight (hz) / hz;
-        spread (k, weight * file[(size_t) k] * std::conj (least[(size_t) k]));
-        power += 2.0 * (double) weight * std::norm (file[(size_t) k]) / count;
-    }
-    f.performRealOnlyInverseTransform (w.data());
-    auto strongest = [&w, count] (int from, int to)
-    {
-        int at = from;
-        for (int i = from; i < to; ++i) if (std::abs (w[(size_t) (i & (count - 1))]) > std::abs (w[(size_t) (at & (count - 1))])) at = i;
-        return at;
-    };
-    int start = strongest (0, n);
-    if (std::abs (w[(size_t) start]) < 0.5 * power)
-    {
-        // more room than direct sound: look only where it begins
-        float peak = 0.0f;
-        for (int i = 0; i < n; ++i) peak = juce::jmax (peak, std::abs (ir[i]));
-        int onset = 0;
-        while (std::abs (ir[onset]) < 0.1f * peak) ++onset;
-        start = strongest (juce::jmax (0, onset - juce::roundToInt (0.001 * fs)), juce::jmin (n, onset + juce::roundToInt (0.002 * fs)));
-    }
-    const float sign = w[(size_t) start] < 0.0f ? -1.0f : 1.0f;
-
-    // that moment goes to `leadSeconds`, as in every design; exactly where, and between the samples, the reference of all
-    // designs says (a pair of mics notices half a sample in its top octave)
-    std::vector<float> middleIr ((size_t) length);
-    design (middle, middleIr.data());
-    std::fill (w.begin(), w.end(), 0.0f);
-    std::copy_n (middleIr.begin(), juce::jmin (length, count), w.begin());
-    f.performRealOnlyForwardTransform (w.data(), true);
-    std::vector<Cpx> ours (file.size());
-    for (size_t k = 0; k < ours.size(); ++k) ours[k] = { w[2 * k], w[2 * k + 1] };
-    std::fill (w.begin(), w.end(), 0.0f);
-    for (int k = 1; k <= count / 2; ++k)
-    {
-        const float hz = (float) (k * fs / count);
-        if (hz < 200.0f || hz > 8000.0f) continue;
-        spread (k, sign * CabDesign::loudnessWeight (hz) / hz * file[(size_t) k] * std::conj (ours[(size_t) k]));
-    }
-    f.performRealOnlyInverseTransform (w.data());
-    auto alike = [&w, count] (int i) { return (double) w[(size_t) (i & (count - 1))]; };
-    const double coarse = start - (double) CabDesign::leadSeconds * fs;
-    const int reach = juce::jmax (1, juce::roundToInt (0.00015 * fs));
-    int best = (int) std::lround (coarse);
-    for (int i = (int) std::lround (coarse) - reach; i <= (int) std::lround (coarse) + reach; ++i) if (alike (i) > alike (best)) best = i;
-    const double left = alike (best - 1), right = alike (best + 1), bend = left - 2.0 * alike (best) + right;
-    const double cut = best + (bend < 0.0 ? juce::jlimit (-0.5, 0.5, 0.5 * (left - right) / bend) : 0.0);
-    const int now = juce::jlimit (1, capacity, (int) std::ceil (n - cut) + 1);
-    double before = 0.0, whole = 0.0;
-    for (int i = 0; i < n; ++i) { const double e = (double) ir[i] * ir[i]; whole += e; if (i < cut) before += e; }
-    // a file that rings before its sound (linear phase) can't start on time as it is: its minimum phase, the same tone
-    const bool rings = before > 1.0e-3 * whole;
-    const double shift = (rings ? cut - start : cut) * st::dsp::kTwoPi / count;
-    std::fill (w.begin(), w.end(), 0.0f);
-    for (int k = 0; k <= count / 2; ++k)
-    {
-        const auto v = (rings ? least[(size_t) k] : sign * file[(size_t) k]) * Cpx (std::polar (1.0, shift * k));
-        spread (k, k == count / 2 ? Cpx (v.real(), 0.0f) : v);
-    }
-    f.performRealOnlyInverseTransform (w.data());
-    const std::vector<float> out (w.begin(), w.begin() + now);
-    std::copy (out.begin(), out.end(), ir);
-    return now;
 }
 
 } // namespace stg

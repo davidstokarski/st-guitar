@@ -57,6 +57,14 @@ struct SoftParams
     float gain = 4.0f, tone = 5.0f, volume = 5.0f;              // 0..10
 };
 
+/** Swirl: 0..10. */
+struct PhaserParams
+{
+    bool on = true;
+    float speed = 3.0f;
+    bool feedback = false;
+};
+
 struct TransposeParams
 {
     bool on = true;
@@ -176,13 +184,17 @@ struct EqParams
 {
     bool on = true;
     std::array<BandParams, limits::numBands> bands;
-    bool needsSpectral() const noexcept { if (on) for (auto& b : bands) if (b.on && b.isSpectral()) return true; return false; }
+    bool aids = true;                                           // the editor's listening aids (Eq::soloBand) are heard; not while rendering
+    /** Whether a band is set to spectral dynamics. Whatever else is off: turning the EQ, a band or its dynamics on and off
+        must not re-time the track. */
+    bool needsSpectral() const noexcept { for (auto& b : bands) if (b.used && b.spectral) return true; return false; }
 };
 
 struct DoublerParams
 {
     bool on = false;
     float timeMs = 8.0f;
+    float width = 1.0f, loose = 0.5f;                           // 0..1
 };
 
 struct CompParams
@@ -196,6 +208,9 @@ struct DelayParams
     bool on = true, pingPong = false;
     float seconds = 0.38f;                                      // the time, or the note at the host's tempo (Sync)
     float feedback = 0.38f, tone = 6.0f /* 0..10 */, mix = 0.24f;
+    DelayType type = DelayType::clean;
+    float mod = 0.0f /* 0..10 */, duck = 0.0f;
+    float playing = 0.0f;                                       // the engine's: how much the guitar is played right now, 0..1 (fx::Listener)
 };
 
 struct ReverbParams
@@ -203,15 +218,28 @@ struct ReverbParams
     bool on = true;
     ReverbType type = ReverbType::hall;
     float preDelayMs = 20.0f, size = 6.0f /* 0..10 */, decaySeconds = 2.4f, damping = 4.4f /* 0..10 */, mix = 0.2f;
+    float mod = 4.0f, low = 5.0f, diffusion = 7.0f, shimmer = 5.0f, dwell = 3.0f;      // 0..10
+    float duck = 0.0f;
+    float playing = 0.0f;                                       // as in DelayParams
+    bool hold = false;                                          // the tail stays, nothing new goes in
+};
+
+struct ChorusParams
+{
+    bool on = true;
+    ChorusMode mode = ChorusMode::classic;
+    float rateHz = 0.5f, depth = 5.0f /* 0..10 */, tone = 6.0f /* 0..10 */, width = 1.0f, mix = 0.5f;
 };
 
 struct EngineSettings
 {
     float inputDb = 0.0f, outputDb = 0.0f;
     bool bypass = false;
+    InputChannel input = InputChannel::automatic;
     int oversampling = 1;                                       // 0..2: what `os` asks for (applied on the message thread)
-    uint32_t board = 0, rack = 0;                               // BoardOrder / RackOrder, packed
-    float refPitch = 440.0f;                                    // A4 for the tuner
+    uint64_t board = 0, rack = 0;                               // BoardOrder / RackOrder, packed
+    bool offline = false;                                       // rendering, nobody is tuning: the tuner neither listens nor mutes
+    bool ceiling = false;                                       // the app: nothing comes after it, so the output stays below full scale
     bool pedalsOn = true, rackOn = true;                        // the sections (the notch): off = their units are passed by
 
     GateParams gate;
@@ -223,6 +251,7 @@ struct EngineSettings
     BendParams bend;
     SqueezeParams squeeze;
     SoftParams soft;
+    PhaserParams phaser;
     AmpParams amp;
     CabParams cab;
     EqParams eq;
@@ -230,15 +259,25 @@ struct EngineSettings
     CompParams comp;
     DelayParams delay;
     ReverbParams reverb;
+    ChorusParams chorus;
 };
 
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 /** The parts whose output makes the hardware glow (Engine::level). */
-enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, squeeze, soft, count };
+enum class Part { drive, amp, cabLeft, cabRight, eq, comp, delay, reverb, growl, chug, transpose, thicken, bend, squeeze, soft, phaser, chorus, count };
 constexpr int kNumParts = (int) Part::count;
 inline Part cabPart (int side) noexcept { return side == 0 ? Part::cabLeft : Part::cabRight; }
-inline Part rackPart (RackId r) noexcept { return r == RackId::comp ? Part::comp : r == RackId::delay ? Part::delay : Part::reverb; }
+inline Part rackPart (RackId r) noexcept
+{
+    switch (r)
+    {
+        case RackId::delay:  return Part::delay;
+        case RackId::reverb: return Part::reverb;
+        case RackId::chorus: return Part::chorus;
+        case RackId::comp: case RackId::count: default: return Part::comp;
+    }
+}
 inline Part pedalPart (PedalId p) noexcept
 {
     switch (p)
@@ -250,6 +289,7 @@ inline Part pedalPart (PedalId p) noexcept
         case PedalId::bend:      return Part::bend;
         case PedalId::squeeze:   return Part::squeeze;
         case PedalId::soft:      return Part::soft;
+        case PedalId::phaser:    return Part::phaser;
         case PedalId::drive: case PedalId::count: default: return Part::drive;
     }
 }

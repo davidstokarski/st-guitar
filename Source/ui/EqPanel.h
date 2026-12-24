@@ -1,4 +1,5 @@
 #pragma once
+#include "ParameterControl.h"
 #include "EqBands.h"
 #include "EqArt.h"
 
@@ -14,7 +15,7 @@ class EqPanel;
     The gain knob's scale is a second control: the band's dynamic range. Over the scale every gesture acts on the range
     (drag, wheel, double-click types it, Cmd- or Alt-click clears it, right-click its menu), and the range is drawn there as
     a dashed arc from the gain to where the level can take it. */
-class EqKnob : public st::ParameterControl
+class EqKnob : public ParameterControl
 {
 public:
     enum class Kind { q, gain, slope, depth };
@@ -56,7 +57,7 @@ private:
     art::LineArt art;
     juce::String builtKey;
     double sinceBuilt = 1.0;
-    bool ringHover = false, ringDrag = false, dragging = false, dim = false;
+    bool ringHover = false, ringDrag = false, rangeMoves = false, dragging = false, dim = false;       // rangeMoves: the ring's drag has begun its edit
     float held = 0.0f;
     juce::Point<float> last;
     st::ValueEntry rangeEntry;
@@ -64,7 +65,17 @@ private:
     juce::AffineTransform toLocal() const;
     juce::String key() const;
     void rebuild();
+    /** One edit of the range, an undo step of its own: begins it, moves it, or does the whole of it at once. */
+    void beginRange();
     void setRange (float db);
+    void setRangeOnce (float db);
+    void clearRange();
+    // the wheel turns what is under the pointer: the knob or, over its scale, the dynamic range
+    bool ringTurn = false;
+    float getTravel() const override { return ringTurn ? (rangeDb + 24.0f) / 48.0f : position(); }
+    void setTravel (float) override;
+    void beginTurn() override;
+    void endTurn() override;
     // at once when it is turned here; changes from elsewhere (a handle dragged in the display) wait for the next frame
     void valueChanged() override { tick (dragging || ringDrag ? 0.0 : 1.0e-9); }
     float plainValue() const { return param.convertFrom0to1 (normValue); }
@@ -74,7 +85,7 @@ private:
 /** The frequency along the panel's arched top: ticks and labels on the arch fading to its ends, the band's frequency under the
     lit mark in the middle and written under it. Drag it like a tape (Shift = fine), the wheel moves the frequency, double-click
     types it, Cmd- or Alt-click resets it, right-click gives the menu. */
-class EqArc : public st::ParameterControl
+class EqArc : public ParameterControl
 {
 public:
     explicit EqArc (EqPanel&, int band);
@@ -101,12 +112,12 @@ private:
     bool pending = false;
     double sinceShown = 1.0;
     void show() { pending = false; sinceShown = 0.0; repaint(); }
-    void valueChanged() override { pending = true; if (dragging || sinceShown >= 1.0 / 40.0) show(); }
+    void valueChanged() override { pending = true; if (dragging || isTurning() || sinceShown >= 1.0 / 40.0) show(); }
 };
 
 /** The shape or the stereo placement of the band: a box drawn like the amp's edges with a small drawing, the name and an
     arrow; a click opens the menu, the wheel steps, right-click gives the host's menu. */
-class EqMenu : public st::ParameterControl
+class EqMenu : public ParameterControl
 {
 public:
     EqMenu (EqPanel&, int band, bool shape);
@@ -124,9 +135,10 @@ private:
     const bool forShape;
     art::LineArt art;
     int built = -1;
-    float turned = 0.0f;
     void rebuild();
     void valueChanged() override { rebuild(); repaint(); }
+    Spoken spokenAs() const override { return Spoken::menu; }
+    void press() override;
 };
 
 /** A small line icon of the panel: lit (in the band's red, on a soft light) when on. */
@@ -138,9 +150,11 @@ public:
     std::function<bool()> isLit;
     void tick (double dt);
     void paint (juce::Graphics&) override;
+    bool hitTest (int x, int y) override;               // the icon's place; the light round it reaches further
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void mouseDown (const juce::MouseEvent&) override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
     bool lit() const noexcept { return light.target > 0.5f; }
 
 private:
@@ -168,6 +182,8 @@ public:
     float getMiddle() const noexcept { return middle; }
     /** Once per frame: the EQ's glow, the switches, the knobs. */
     void tick (double dt, float level);
+    /** Frees the body's pictures (see ViewBase::release). */
+    void release() { bodyArt.release(); flatBody = {}; }
     float getLevel() const noexcept { return level; }
 
     void paint (juce::Graphics&) override;

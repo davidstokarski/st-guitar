@@ -13,7 +13,6 @@ namespace
     double easeFor (double fs) { return 1.0 - std::exp (-kBlock / (kEaseMs * 0.001 * fs)); }
     double tanFor (double hz, double fs) noexcept { return std::tan (kPi * juce::jlimit (1.0, 0.45 * fs, hz) / fs); }
     double onePole (double hz, double fs) noexcept { const double t = tanFor (hz, fs); return t / (1.0 + t); }
-    bool sameChannels (float* const* x, int n) noexcept { return std::memcmp (x[0], x[1], sizeof (float) * (size_t) n) == 0; }
 }
 
 //==============================================================================
@@ -36,13 +35,15 @@ void Growl::prepare (double sampleRate, int)
     gIn = onePole (40.0, fs);
     gOut = onePole (8.0, fs);
     ease = easeFor (fs);
+    twins.prepare (fs);
     reset();
 }
 
 void Growl::reset() noexcept
 {
     channels = {};
-    fresh = linked = true;
+    fresh = true;
+    twins.reset();
 }
 
 void Growl::process (float* const* x, int n, const GrowlParams& p) noexcept
@@ -50,7 +51,7 @@ void Growl::process (float* const* x, int n, const GrowlParams& p) noexcept
     amount.target = juce::jlimit (0.0, 1.0, p.amount * 0.1);
     level.target = juce::square (juce::jlimit (0.0, 10.0, (double) p.level) * 0.2);         // 5 = as it is, 10 = +12 dB
     if (fresh) { fresh = false; amount.snap (amount.target); level.snap (level.target); }
-    if (linked && ! sameChannels (x, n)) { channels[1] = channels[0]; linked = false; }
+    if (twins.part (x, n)) channels[1] = channels[0];
 
     for (int start = 0; start < n; start += kBlock)
     {
@@ -61,7 +62,7 @@ void Growl::process (float* const* x, int n, const GrowlParams& p) noexcept
         for (int i = start; i < end; ++i)
         {
             const double t = (i - start + 1) * inv, a = a0 + t * (amount.value - a0), l = l0 + t * (level.value - l0);
-            for (int c = 0; c < (linked ? 1 : 2); ++c)
+            for (int c = 0; c < twins.channels(); ++c)
             {
                 auto& s = channels[(size_t) c];
                 const double in = x[c][i], hp = s.dcIn.hp (in, gIn);
@@ -77,7 +78,7 @@ void Growl::process (float* const* x, int n, const GrowlParams& p) noexcept
                 x[c][i] = (float) (l * (in + a * (dirt - 0.5 * (in + s.dry))));
                 s.dry = in;
             }
-            if (linked) x[1][i] = x[0][i];
+            if (twins.linked()) x[1][i] = x[0][i];
         }
     }
     for (auto& s : channels)
@@ -106,15 +107,15 @@ void Squeeze::prepare (double sampleRate, int)
     fs = sampleRate > 0.0 ? sampleRate : 96000.0;
     gDc = onePole (8.0, fs);
     ease = easeFor (fs);
+    twins.prepare (fs);
     reset();
 }
 
 void Squeeze::reset() noexcept
 {
-    dc = {};
-    down = held = 0.0;
-    gain = 1.0;
+    channels = {};
     fresh = true;
+    twins.reset();
     shown.store (0.0f, std::memory_order_relaxed);
 }
 
@@ -125,6 +126,7 @@ void Squeeze::process (float* const* x, int n, const SqueezeParams& p) noexcept
     dry.target = juce::square (juce::jlimit (0.0, 1.0, p.dry * 0.1));
     ratio.target = juce::jlimit (4.0, 20.0, (double) p.ratio);
     if (fresh) { fresh = false; for (auto* e : { &input, &output, &dry, &ratio }) e->snap (e->target); }
+    if (twins.part (x, n)) channels[1] = channels[0];
     const double dt = 1.0 / fs, attack = juce::jlimit (0.02, 0.8, (double) p.attackMs) * 0.001, release = juce::jlimit (50.0, 1100.0, (double) p.releaseMs) * 0.001;
     const double hold = 1.0 - std::exp (-dt / 0.45);
     float most = 0.0f;
@@ -142,28 +144,38 @@ void Squeeze::process (float* const* x, int n, const SqueezeParams& p) noexcept
         for (int i = start; i < end; ++i)
         {
             in += inStep; out += outStep; d += dStep;
-            double loud = 0.0;
-            for (int c = 0; c < 2; ++c)
+            std::array<double, 2> loud {};
+            for (size_t c = 0; c < (size_t) twins.channels(); ++c)
             {
-                const double y = gain * in * x[c][i];
-                loud = juce::jmax (loud, std::abs (y));
-                const double coloured = y + 0.09 * (1.0 - gain) * y * y;
+                auto& s = channels[c];
+                const double y = s.gain * in * x[c][i];
+                loud[c] = std::abs (y);
+                const double coloured = y + 0.09 * (1.0 - s.gain) * y * y;
                 const double wet = std::tanh (0.7 * coloured) / 0.7;
-                x[c][i] = (float) (d * x[c][i] + out * dc[(size_t) c].hp (wet, gDc));
+                x[c][i] = (float) (d * x[c][i] + out * s.dc.hp (wet, gDc));
             }
+            if (twins.linked()) x[1][i] = x[0][i];
+            else if (! apart) loud[0] = loud[1] = juce::jmax (loud[0], loud[1]);     // both channels go down together
             // what left it, over the threshold, sets how far it goes down
-            const double over = (kNeper * std::log (juce::jmax (1.0e-6, loud)) - threshold) / knee;
-            const double wanted = over < -8.0 ? 0.0 : kSqueezeKnee * circuit::softplus (over);
-            if (wanted > down) down += catching * (wanted - down);
-            else down -= down * dt / (release + kSqueezeLinger * juce::jmin (1.0, held / juce::jmax (1.0, down)));
-            held += hold * (down - held);
-            gain = std::exp (-down / kNeper);
+            for (size_t c = 0; c < (size_t) twins.channels(); ++c)
+            {
+                auto& s = channels[c];
+                const double over = (kNeper * std::log (juce::jmax (1.0e-6, loud[c])) - threshold) / knee;
+                const double wanted = over < -8.0 ? 0.0 : kSqueezeKnee * circuit::softplus (over);
+                if (wanted > s.down) s.down += catching * (wanted - s.down);
+                else s.down -= s.down * dt / (release + kSqueezeLinger * juce::jmin (1.0, s.held / juce::jmax (1.0, s.down)));
+                s.held += hold * (s.down - s.held);
+                s.gain = std::exp (-s.down / kNeper);
+            }
         }
-        most = juce::jmax (most, (float) down);
+        for (size_t c = 0; c < (size_t) twins.channels(); ++c) most = juce::jmax (most, (float) channels[c].down);
     }
-    if (down < 1.0e-9) down = 0.0;
-    if (held < 1.0e-9) held = 0.0;
-    for (auto& f : dc) f.flush();
+    for (auto& s : channels)
+    {
+        if (s.down < 1.0e-9) s.down = 0.0;
+        if (s.held < 1.0e-9) s.held = 0.0;
+        s.dc.flush();
+    }
     shown.store (most, std::memory_order_relaxed);
 }
 
@@ -186,22 +198,18 @@ void Chug::prepare (double sampleRate, int)
 {
     fs = sampleRate > 0.0 ? sampleRate : 96000.0;
     ease = easeFor (fs);
+    twins.prepare (fs);
     reset();
 }
 
 void Chug::reset() noexcept
 {
     channels = {};
-    peaks = {};
-    peakAt = 0;
-    peak = before = loudest = 0.0f;
-    slotLeft = cut = 0.0;
-    sincePick = 1.0;
-    left = -1.0;
-    fresh = linked = true;
+    fresh = true;
+    twins.reset();
 }
 
-void Chug::follow (float blockPeak, double seconds, double a) noexcept
+void Chug::Channel::follow (float blockPeak, double seconds, double a) noexcept
 {
     sincePick += seconds;
     left = juce::jmax (-1.0, left - seconds);
@@ -244,29 +252,31 @@ void Chug::process (float* const* x, int n, const ChugParams& p) noexcept
         frequency.snap (frequency.target);
         g = onePole (std::exp2 (frequency.value), fs);
     }
-    if (linked && ! sameChannels (x, n)) { channels[1] = channels[0]; linked = false; }
+    if (twins.part (x, n)) channels[1] = channels[0];
 
     for (int start = 0; start < n; start += kBlock)
     {
         const int end = juce::jmin (n, start + kBlock);
-        const double g0 = g, cut0 = cut, inv = 1.0 / (end - start);
+        const double g0 = g, inv = 1.0 / (end - start);
         amount.step (ease);
         if (frequency.step (ease)) g = onePole (std::exp2 (frequency.value), fs);
-        float loud = 0.0f;
-        for (int i = start; i < end; ++i) loud = juce::jmax (loud, std::abs (x[0][i]), std::abs (x[1][i]));
-        follow (loud, (end - start) / fs, amount.value);
+        std::array<float, 2> loud {};
+        for (size_t c = 0; c < 2; ++c) for (int i = start; i < end; ++i) loud[c] = juce::jmax (loud[c], std::abs (x[c][i]));
+        if (! apart) loud[0] = loud[1] = juce::jmax (loud[0], loud[1]);
+        const std::array<double, 2> cut0 { channels[0].cut, channels[1].cut };
+        for (size_t c = 0; c < (size_t) twins.channels(); ++c) channels[c].follow (loud[c], (end - start) / fs, amount.value);
 
         for (int i = start; i < end; ++i)
         {
-            const double t = (i - start + 1) * inv, k = g0 + t * (g - g0), stays = 1.0 - (cut0 + t * (cut - cut0));
-            for (int c = 0; c < (linked ? 1 : 2); ++c)
+            const double t = (i - start + 1) * inv, k = g0 + t * (g - g0);
+            for (int c = 0; c < twins.channels(); ++c)
             {
                 auto& s = channels[(size_t) c];
-                const double in = x[c][i];
+                const double in = x[c][i], stays = 1.0 - (cut0[(size_t) c] + t * (s.cut - cut0[(size_t) c]));
                 // the two halves add up to the guitar (only its phase turns); the lower one is the wrong way round for that
                 x[c][i] = (float) (s.higher.hp (s.high.hp (in, k), k) - stays * s.lower.lp (s.low.lp (in, k), k));
             }
-            if (linked) x[1][i] = x[0][i];
+            if (twins.linked()) x[1][i] = x[0][i];
         }
     }
     for (auto& s : channels)
@@ -278,18 +288,21 @@ void Chug::process (float* const* x, int n, const ChugParams& p) noexcept
 //==============================================================================
 void Transpose::process (float* const* x, int n, const TransposeParams& p) noexcept
 {
-    shifter.process (x, n, p.semitones, sameChannels (x, n));
+    twins.part (x, n);
+    shifter.process (x, n, p.semitones, twins.linked());
 }
 
 void Bend::process (float* const* x, int n, const BendParams& p) noexcept
 {
-    shifter.process (x, n, p.range * juce::jlimit (0.0f, 1.0f, p.position), sameChannels (x, n));
+    twins.part (x, n);
+    shifter.process (x, n, p.range * juce::jlimit (0.0f, 1.0f, p.position), twins.linked());
 }
 
 void Thicken::prepare (double sampleRate, int maxBlock)
 {
     fs = sampleRate > 0.0 ? sampleRate : 96000.0;
     shifter.prepare (fs);
+    twins.prepare (fs);
     ease = easeFor (fs);
     for (auto& d : dry) d.assign ((size_t) juce::jmax (1, maxBlock), 0.0f);
     reset();
@@ -300,6 +313,7 @@ void Thicken::reset() noexcept
     shifter.reset();
     channels = {};
     fresh = true;
+    twins.reset();
 }
 
 void Thicken::process (float* const* x, int n, const ThickenParams& p) noexcept
@@ -315,8 +329,8 @@ void Thicken::process (float* const* x, int n, const ThickenParams& p) noexcept
     }
     n = juce::jmin (n, (int) dry[0].size());
     for (size_t c = 0; c < 2; ++c) std::copy_n (x[c], n, dry[c].data());
-    const bool mono = sameChannels (x, n);
-    shifter.process (x, n, -12.0f, mono);
+    twins.part (x, n);
+    shifter.process (x, n, -12.0f, twins.linked());
 
     for (int start = 0; start < n; start += kBlock)
     {
