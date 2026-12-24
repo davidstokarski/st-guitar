@@ -986,10 +986,12 @@ static test::Suite cached ("amp and cab art: built once, not per frame", []
 
 static test::Suite frameTime ("amp and cab views: a frame of the window at 2x under 10 ms", []
 {
-    for (auto [v, model] : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper },
+    for (const auto& shown : { std::pair { View::eq, AmpModel::tight }, std::pair { View::amp, AmpModel::tight }, std::pair { View::amp, AmpModel::reaper }, std::pair { View::cab, AmpModel::tight }, std::pair { View::cab, AmpModel::reaper },
                               std::pair { View::amp, AmpModel::chime }, std::pair { View::amp, AmpModel::glass }, std::pair { View::cab, AmpModel::glass },
                               std::pair { View::amp, AmpModel::brit }, std::pair { View::cab, AmpModel::brit } })
     {
+        const auto v = shown.first;                     // (not auto [v, model]: clang 15, which builds for Linux, takes no such name into a lambda)
+        const auto model = shown.second;
         Window w (v);
         test::set (*w.p, ids::ampModel, (float) (int) model);
         test::set (*w.p, ids::cab (0), (float) (int) matchingCab (model));

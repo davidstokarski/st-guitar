@@ -187,7 +187,7 @@ private:
     void parameterChanged (const juce::String&, float) override;
     void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override;
     void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
-    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+    void audioProcessorChanged (juce::AudioProcessor*, const juce::AudioProcessorListener::ChangeDetails&) override {}
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StGuitarProcessor)
 };
