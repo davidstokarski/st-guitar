@@ -883,7 +883,7 @@ static test::Suite pairs ("cabs: every head on every cab, as loud as on the firs
         test::set (*p, ids::rackOn, 0.0f);
         for (int side = 0; side < 2; ++side) test::set (*p, ids::cab (side), (float) (int) cab);
         p->applyPendingChanges();
-        p->getEngine().cab.waitForDesigns (5000);
+        test::waitForCab (*p);
         TestGuitar g;
         juce::AudioBuffer<float> b (2, 512);
         juce::MidiBuffer midi;
@@ -1095,7 +1095,7 @@ static test::Suite cost ("cab: cost and memory", []
         float a[kMaxChunk], b[kMaxChunk], c[kMaxChunk], d[kMaxChunk];
         float* x[2] { a, b };
         float* send[2] { c, d };
-        const MemoryWatch watch;
+        [[maybe_unused]] const MemoryWatch watch;
         for (int pos = 0, k = 0; pos + kMaxChunk <= (int) guitar.size(); pos += kMaxChunk, ++k)
         {
             if (k == 100) rig.p.mics[0].model = MicModel::dynamic421;

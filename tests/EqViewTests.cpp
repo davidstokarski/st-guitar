@@ -225,7 +225,7 @@ static test::Suite handles ("eq view: dragging a handle", []
 
     // the wheel: Q
     const float q0 = w.band (b, "q");
-    v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (b)), juce::MouseWheelDetails { 0.0f, 0.1f, false, false, false });
+    v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (b)), test::wheelMove (0.0f, 0.1f));
     check (w.band (b, "q") > q0 * 1.05f, "the wheel widens or narrows it: Q " + juce::String (w.band (b, "q")));
     w.frames (40);
 
@@ -396,7 +396,7 @@ static test::Suite panelControls ("eq view: the band's panel", []
 
     // shape by the wheel; a cut shows its slope instead of a gain
     auto& shape = *panel.shape;
-    shape.mouseWheelMove (st::testing::mouseEvent (shape, shape.getLocalBounds().toFloat().getCentre()), juce::MouseWheelDetails { 0.0f, -0.5f, false, false, false });
+    shape.mouseWheelMove (st::testing::mouseEvent (shape, shape.getLocalBounds().toFloat().getCentre()), test::wheelMove (0.0f, -0.5f));
     check (juce::roundToInt (w.band (3, "shape")) == 1, "the wheel steps the shape: " + shapeNames[juce::roundToInt (w.band (3, "shape"))]);
     setBand (*w.p, 3, "shape", (float) (int) Shape::highCut);
     w.frames (3);
@@ -516,7 +516,7 @@ static test::Suite turning ("eq view: the wheel on a band is one step, and turns
     // a swipe of `points` (512 are the whole travel), then the momentum that comes after it
     auto swipe = [&] (float points, int mods)
     {
-        auto turn = [&] (float d, bool inertial) { v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (1), 1, mods), juce::MouseWheelDetails { 0.0f, d / 512.0f, false, true, inertial }); };
+        auto turn = [&] (float d, bool inertial) { v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (1), 1, mods), test::wheelMove (0.0f, d / 512.0f, true, inertial)); };
         for (int i = 0; i < 16; ++i) { turn (points / 16.0f, false); w.frames (1); }
         for (int i = 0; i < 10; ++i) { turn (points / 8.0f, true); w.frames (1); }
         w.frames (20);
@@ -543,7 +543,7 @@ static test::Suite turning ("eq view: the wheel on a band is one step, and turns
     const float slope = w.band (0, "slope");
     w.frames (20);
     v.mouseMove (st::testing::mouseEvent (v, {}));
-    for (int i = 0; i < 12; ++i) v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (0)), juce::MouseWheelDetails { 0.0f, 0.02f, false, true, false });
+    for (int i = 0; i < 12; ++i) v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (0)), test::wheelMove (0.0f, 0.02f, true));
     check (near (w.band (0, "slope"), slope + 1.0f, 0.01f), "a cut takes one step of its slope for a swipe: " + juce::String (w.band (0, "slope") - slope));
     w.frames (20);
 

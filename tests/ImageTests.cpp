@@ -107,7 +107,7 @@ namespace
         if (! doubler) test::set (*p, ids::doublerOn, 0.0f);
         if (more) more (*p);
         p->applyPendingChanges();
-        p->getEngine().cab.waitForDesigns (5000);
+        test::waitForCab (*p);
         TestGuitar g;
         juce::AudioBuffer<float> in (1, 512), b (2, 512);
         juce::MidiBuffer midi;

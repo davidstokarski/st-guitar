@@ -42,8 +42,7 @@ namespace
 
     void wheel (juce::Component& c, float deltaY)
     {
-        juce::MouseWheelDetails w { 0.0f, deltaY, false, false, false };
-        c.mouseWheelMove (mouse (c, c.getLocalBounds().getCentre().toFloat()), w);
+        c.mouseWheelMove (mouse (c, c.getLocalBounds().getCentre().toFloat()), test::wheelMove (0.0f, deltaY));
     }
 
     struct Window

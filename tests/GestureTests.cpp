@@ -179,7 +179,7 @@ namespace
 
     void event (juce::Component& c, float dx, float dy, bool smooth, bool inertial = false, juce::ModifierKeys mods = {})
     {
-        c.mouseWheelMove (mouse (c, mods), { dx, dy, false, smooth, inertial });
+        c.mouseWheelMove (mouse (c, mods), test::wheelMove (dx, dy, smooth, inertial));
     }
     /** A swipe over `points` in `events` moves, up for more, and what follows when the fingers have left. */
     void swipe (juce::Component& c, float points, int events = 20, juce::ModifierKeys mods = {})

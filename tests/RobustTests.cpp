@@ -471,7 +471,6 @@ namespace
 
 static test::Suite elsewhere ("robust: a session restored on a thread of the host is heard at once, and touches the state on the message thread alone", []
 {
-   #if JUCE_MAC
     // one from before the mics were lined up and the repeats moved: what has to be put right in it must be so at once, too
     juce::MemoryBlock old, today;
     {
@@ -555,14 +554,10 @@ static test::Suite elsewhere ("robust: a session restored on a thread of the hos
     open.reset();
     p->apvts.state.removeListener (&state);
     p->uiState.removeListener (&ui);
-   #else
-    test::skip ("needs a message loop");
-   #endif
 });
 
 static test::Suite overlapping ("robust: whatever a host does while a session is being taken over, one session is left, and all of it", []
 {
-   #if JUCE_MAC
     std::array<juce::MemoryBlock, 2> saved;
     std::array<std::unique_ptr<StGuitarProcessor>, 2> want;
     for (size_t k = 0; k < 2; ++k)
@@ -695,9 +690,6 @@ static test::Suite overlapping ("robust: whatever a host does while a session is
     test::check (heard.isEmpty(), "not heard at once " + juce::String (heard.size()) + " times: " + heard[0]);
     test::check (kept.isEmpty(), "saved without all of it " + juce::String (kept.size()) + " times: " + kept[0]);
     test::check (lost == 0, "automation was lost " + juce::String (lost) + " times");
-   #else
-    test::skip ("needs a message loop");
-   #endif
 });
 
 //==============================================================================
@@ -1038,7 +1030,7 @@ static test::Suite everything ("robust: everything at once", []
         test::set (one, ids::oversampling, 1.0f);
         test::set (one, ids::reverbHold, 0.0f);
         one.applyPendingChanges();
-        one.getEngine().cab.waitForDesigns (2000);
+        test::waitForCab (one);
         levels[i] = playGuitar (one, 1.0).db (0.5, 1.0, one.getSampleRate());
     }
     test::check (std::abs (levels[0] - levels[1]) < 1.0f, "afterwards it plays at " + juce::String (levels[0], 1) + " dB, a new one at " + juce::String (levels[1], 1));
@@ -1223,7 +1215,6 @@ static test::Suite undo ("robust: each action is an undo step of its own", []
 
 static test::Suite saving ("robust: the host hears of what it has to save", []
 {
-   #if JUCE_MAC
     struct Ear : juce::AudioProcessorListener
     {
         int state = 0, program = 0;
@@ -1258,5 +1249,4 @@ static test::Suite saving ("robust: the host hears of what it has to save", []
     runMessages (0.2);
     test::check (ear.state == 0, "a restored session: told " + juce::String (ear.state) + " times");
     p->removeListener (&ear);
-   #endif
 });

@@ -576,7 +576,7 @@ test::Suite sAlike ("reverb: a Spring is about as loud as a Hall behind every am
             test::set (*p, ids::reverbType, (float) (int) type);
             test::set (*p, ids::reverbMix, mix);
             p->reset();
-            p->getEngine().cab.waitForDesigns (5000);
+            test::waitForCab (*p);
             Buf b (2, 512), out (2, (int) in.size() / 512 * 512);
             juce::MidiBuffer midi;
             for (int at = -20 * 512; at < out.getNumSamples(); at += 512)

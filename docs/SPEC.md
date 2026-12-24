@@ -353,6 +353,8 @@ state at 2x: look at them next to `docs/design`.
 - **Other systems.** No variable of a suite may be named like a function of the system (`listen`), and vectors are filled with `load4`, never with a
   list of four values: neither compiles on Windows. A lambda takes no name of an `auto [a, b]` along (clang 15, Linux). A type that two base
   classes both have is written in full (`juce::AudioProcessorListener::ChangeDetails`).
+  A wheel or a trackpad is sent with `test::wheelMove`, which knows what each system sends; what is heard through the cab is preceded by
+  `test::waitForCab`, or a slow machine still hears the cab before; `test::runMessages` lets timers run on all three.
 
  `auval -v aufx Stgr StAu`. Plug-in code `Stgr`, bundle id
 `com.staudio.stguitar`: permanent.

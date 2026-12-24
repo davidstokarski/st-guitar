@@ -40,8 +40,14 @@ void showView (StGuitarProcessor&, stg::View);
 void runGuitar (StGuitarProcessor&, int blocks, int blockSize = 512);
 /** A processor prepared to play (stereo or mono in, stereo out). */
 std::unique_ptr<StGuitarProcessor> prepared (double sampleRate = 48000.0, int blockSize = 512, int inputs = 2);
-/** Runs the message loop, so that timers and what is put off for later get their turn (macOS). */
+/** Plays a moment of silence and waits for the cab: it asks for what it needs with the first block. Without this a slow machine starts to
+    listen while the cab before still plays. */
+void waitForCab (StGuitarProcessor&);
+/** Runs the message loop, so that timers and what is put off for later get their turn. */
 void runMessages (double seconds);
+/** What this system sends for a turn that a Mac would send like this: a mouse's notch is never smaller than 0.23 on Windows, and a
+    trackpad's moves add up to four times as much there (ui/Wheel.h). */
+juce::MouseWheelDetails wheelMove (float dx, float dy, bool smooth = false, bool inertial = false, bool reversed = false);
 /** Milliseconds of work of this thread, for timing drawing (clock time on Windows). */
 double threadMs();
 /** The least it took this thread in several runs, in ms: other work on the machine only ever adds to it. */

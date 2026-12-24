@@ -194,8 +194,27 @@ void runMessages (double seconds)
     for (const double end = juce::Time::getMillisecondCounterHiRes() + 1000.0 * seconds; juce::Time::getMillisecondCounterHiRes() < end;)
         CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.005, false);
    #else
-    juce::ignoreUnused (seconds);
+    st::pumpMessages (seconds);
    #endif
+}
+
+void waitForCab (StGuitarProcessor& p)
+{
+    juce::AudioBuffer<float> b (juce::jmax (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), p.getBlockSize());
+    juce::MidiBuffer midi;
+    b.clear();
+    p.processBlock (b, midi);
+    p.getEngine().cab.waitForDesigns (5000);            // (no check: some suites call this on threads of their own)
+}
+
+juce::MouseWheelDetails wheelMove (float dx, float dy, bool smooth, bool inertial, bool reversed)
+{
+   #if JUCE_WINDOWS
+    const auto sent = [smooth] (float d) { return smooth ? 4.0f * d : juce::exactlyEqual (d, 0.0f) ? 0.0f : std::copysign (juce::jmax (60.0f / 256.0f, std::abs (d)), d); };
+   #else
+    const auto sent = [] (float d) { return d; };
+   #endif
+    return { sent (dx), sent (dy), reversed, smooth, inertial };
 }
 
 double threadMs()

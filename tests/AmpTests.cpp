@@ -959,7 +959,7 @@ static test::Suite pluginListening ("plug-in: listening files of the factory pre
         if (! all[(size_t) i].isFactory) continue;
         p->presets.loadPreset (i);
         p->applyPendingChanges();
-        p->getEngine().cab.waitForDesigns (5000);
+        test::waitForCab (*p);
         juce::AudioBuffer<float> b (2, block), out (2, (int) in.size());
         juce::MidiBuffer midi;
         for (int k = 0; k < 40; ++k) { b.clear(); p->processBlock (b, midi); }      // settle (glides, cab crossfades)

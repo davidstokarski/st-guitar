@@ -62,9 +62,7 @@ namespace
 
     void wheel (juce::Component& c, float dy)
     {
-        juce::MouseWheelDetails w {};
-        w.deltaY = dy;
-        c.mouseWheelMove (mouse (c, c.getLocalBounds().getCentre().toFloat(), {}), w);
+        c.mouseWheelMove (mouse (c, c.getLocalBounds().getCentre().toFloat(), {}), test::wheelMove (0.0f, dy));
     }
 
     float norm (StGuitarProcessor& p, const juce::String& id) { return p.param (id).getValue(); }
@@ -1189,12 +1187,7 @@ static test::Suite tuner ("views: the tuner opens, reads and closes", []
         const auto pitch = at (TunerView::lowerArea().getUnion (TunerView::higherArea())), mute = at (TunerView::muteArea());
         const auto turn = [&] (juce::Point<float> where, float dy, bool smooth, bool reversed = false, bool runsOut = false)
         {
-            juce::MouseWheelDetails d {};
-            d.deltaY = dy;
-            d.isSmooth = smooth;
-            d.isReversed = reversed;
-            d.isInertial = runsOut;
-            t.mouseWheelMove (mouse (t, where, {}), d);
+            t.mouseWheelMove (mouse (t, where, {}), test::wheelMove (0.0f, dy, smooth, runsOut, reversed));
         };
         const auto alt = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
         turn (pitch, 0.03f, false);

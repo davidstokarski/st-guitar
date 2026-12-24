@@ -68,7 +68,7 @@ public:
 
 private:
    #if JUCE_WINDOWS
-    // there a notch is about 0.5, and a touchpad sends pieces of it that nothing marks
+    // there a notch is 0.23, and a touchpad sends pieces of it that nothing marks
     static constexpr float smallestNotch = 0.2f, perDelta = 0.25f;
     static bool isGlide (const juce::MouseWheelDetails& w) noexcept { return w.isSmooth || juce::jmax (std::abs (w.deltaX), std::abs (w.deltaY)) < smallestNotch; }
    #else

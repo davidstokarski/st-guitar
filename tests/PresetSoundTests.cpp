@@ -34,7 +34,7 @@ void load (StGuitarProcessor& p, int preset)
 {
     p.presets.loadPreset (preset);
     p.applyPendingChanges();
-    p.getEngine().cab.waitForDesigns (5000);
+    test::waitForCab (p);
 }
 
 /** A guitar through the preset that has just been loaded. */
