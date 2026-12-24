@@ -470,33 +470,78 @@ void LineArt::combine()
     if (! keepLayers) images.base = images.tinted = images.lit = images.over = {};
 }
 
-void LineArt::layInto (juce::Image& picture, float level, bool laidOver) const
+std::vector<juce::uint8> LineArt::whereUsed (int tile) const
 {
-    if (! images.shown.isValid()) return;
-    if (! picture.isValid()) picture = juce::Image (juce::Image::ARGB, images.shown.getWidth(), images.shown.getHeight(), true);
-    jassert (picture.getBounds() == images.shown.getBounds());
-    if (picture.getBounds() != images.shown.getBounds()) return;
-    const auto q = (juce::uint32) juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 255.0f), share = q + (q >> 7);
-    // (glows alone show nothing at level 0)
-    const bool rests = ! laidOver || std::any_of (ops.begin(), ops.end(), [] (const Op& o) { return o.layer != Layer::glow; });
-    juce::Image::BitmapData to (picture, juce::Image::BitmapData::readWrite);
-    auto lay = [&to] (const juce::Image::BitmapData& from, const juce::Rectangle<int>& r, auto&& put)
+    const int across = (images.shown.getWidth() + tile - 1) / tile, down = (images.shown.getHeight() + tile - 1) / tile;
+    std::vector<juce::uint8> used ((size_t) (across * down));
+    for (auto* i : { &images.shown, &images.added })
     {
-        for (int y = r.getY(); y < r.getBottom(); ++y)
-            put (reinterpret_cast<juce::uint32*> (to.getPixelPointer (r.getX(), y)), reinterpret_cast<const juce::uint32*> (from.getPixelPointer (r.getX(), y)), r.getWidth());
-    };
-    const auto all = picture.getBounds();
-    if (rests)
-    {
-        const juce::Image::BitmapData from (images.shown, juce::Image::BitmapData::readOnly);
-        if (laidOver) lay (from, all, [] (juce::uint32* d, const juce::uint32* s, int n) { for (int x = 0; x < n; ++x) d[x] = art::over (d[x], s[x]); });
-        else lay (from, all, [] (juce::uint32* d, const juce::uint32* s, int n) { std::copy (s, s + n, d); });
+        if (! i->isValid()) continue;
+        const juce::Image::BitmapData d (*i, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < d.height; ++y)
+        {
+            const auto* p = reinterpret_cast<const juce::uint32*> (d.getLinePointer (y));
+            auto* flags = used.data() + y / tile * across;
+            for (int x = 0; x < d.width; ++x)
+                if (p[x] != 0) flags[x / tile] = 1;
+        }
     }
-    if (q == 0 || ! images.added.isValid()) return;
-    const juce::Image::BitmapData from (images.added, juce::Image::BitmapData::readOnly);
-    auto tint = [share] (juce::uint32* d, const juce::uint32* s, int n) { for (int x = 0; x < n; ++x) d[x] = art::over (d[x], part (s[x], share)); };
-    if (images.usedAdded.isEmpty()) lay (from, all, tint);
-    else for (auto& r : images.usedAdded) lay (from, r.getIntersection (all), tint);
+    return used;
+}
+
+void LineArt::layInto (juce::Image& picture, const std::vector<Sheet>& sheets, float level, const std::vector<Part>& parts)
+{
+    const auto q = (juce::uint32) juce::roundToInt (juce::jlimit (0.0f, 1.0f, level) * 255.0f), share = q + (q >> 7);
+    using Pixels = juce::Image::BitmapData;
+    struct Open { std::unique_ptr<Pixels> shown, added; };
+    std::vector<Open> open;
+    for (auto& s : sheets)
+    {
+        const auto& i = s.drawing->images;
+        jassert (i.shown.getBounds() == picture.getBounds());
+        if (i.shown.getBounds() != picture.getBounds()) return;
+        // (glows alone show nothing at level 0)
+        const bool rests = open.empty() || std::any_of (s.drawing->ops.begin(), s.drawing->ops.end(), [] (const Op& o) { return o.layer != Layer::glow; });
+        open.push_back ({ rests ? std::make_unique<Pixels> (i.shown, Pixels::readOnly) : nullptr,
+                          q > 0 && i.added.isValid() ? std::make_unique<Pixels> (i.added, Pixels::readOnly) : nullptr });
+    }
+    Pixels to (picture, Pixels::readWrite);
+    const Four shares = four (share | (share << 16));
+    for (auto& p : parts)
+    {
+        const auto& sheet = open[(size_t) p.sheet];
+        const bool bottom = p.sheet == 0, rests = sheet.shown != nullptr, tinted = sheet.added != nullptr, twice = sheets[(size_t) p.sheet].twice;
+        if (! rests && ! tinted) continue;
+        // four pixels of the picture, with those of the drawing at rest and of its colour over them
+        auto lay = [=] (juce::uint32* d, const juce::uint32* rest, const juce::uint32* tint)
+        {
+            Four v = load (bottom ? rest : d);
+            if (rests && ! bottom) v = art::over (v, load (rest));
+            if (tinted)
+            {
+                const Four c = art::part (load (tint), shares);
+                v = art::over (v, c);
+                if (twice) v = art::over (v, c);
+            }
+            store (d, v);
+        };
+        const int left = p.area.getX(), n = p.area.getWidth();
+        for (int y = p.area.getY(); y < p.area.getBottom(); ++y)
+        {
+            auto* d = reinterpret_cast<juce::uint32*> (to.getPixelPointer (left, y));
+            auto row = [&] (const Pixels* i) { return i != nullptr ? reinterpret_cast<const juce::uint32*> (i->getPixelPointer (left, y)) : d; };
+            const auto *rest = row (sheet.shown.get()), *tint = row (sheet.added.get());
+            int x = 0;
+            for (; x + 4 <= n; x += 4) lay (d + x, rest + x, tint + x);
+            if (x == n) continue;
+            juce::uint32 last[3][4] {};                          // the picture's edge
+            std::copy (d + x, d + n, last[0]);
+            std::copy (rest + x, rest + n, last[1]);
+            std::copy (tint + x, tint + n, last[2]);
+            lay (last[0], last[1], last[2]);
+            std::copy (last[0], last[0] + (n - x), d + x);
+        }
+    }
 }
 
 void LineArt::paint (juce::Graphics& g, float level, float litAmount)

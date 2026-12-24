@@ -210,14 +210,12 @@ void AmpArt::buildBritFlow()
     // the clouds drift to and fro; gusts run down the rain, each drop along its own line; the lightning stands
     std::vector<juce::Path> still;
     for (auto& v : bolts) still.push_back (along (v));
+    const auto rain = [clouds] (P q) { return ease (0.0f, 9.0f, q.y - clouds.edge (q.x)); };
+    const auto u = [left = w.getX(), wide = w.getWidth()] (P q) { return (q.x - left) / wide; };
     drift.setMotion ({ [w, still] (P q) { return offEdges (w, q, 14.0f, 9.0f) * ease (1.0f, 13.0f, distanceTo (still, q)); },
-                       [clouds, left = w.getX(), wide = w.getWidth()] (P q, double t)
-                       {
-                           const float u = (q.x - left) / wide, rain = ease (0.0f, 9.0f, q.y - clouds.edge (q.x));
-                           const P cloud (1.6f * wave (2.1f * u - Drift::turn (t, 15.0)), 0.8f * wave (4.3f * u + Drift::turn (t, 11.0)));
-                           const float fall = 1.7f * wave (q.y / 52.0f + 1.7f * wave (0.9f * u) - Drift::turn (t, 4.0));
-                           return cloud * (1.0f - rain) + P (slant, 1.0f) * (fall * rain);
-                       } });
+                       { { 15.0, [rain] (P q) { return P (1.6f * (1.0f - rain (q)), 0.0f); }, [u] (P q) { return 2.1f * u (q); } },
+                         { -11.0, [rain] (P q) { return P (0.0f, 0.8f * (1.0f - rain (q))); }, [u] (P q) { return 4.3f * u (q); } },
+                         { 4.0, [rain] (P q) { return P (slant, 1.0f) * (1.7f * rain (q)); }, [u] (P q) { return q.y / 52.0f + 1.7f * wave (0.9f * u (q)); } } } });
 }
 
 void AmpArt::britPointer (LineArt& a, const Control& c, float value) const

@@ -168,12 +168,13 @@ void AmpArt::buildChimeFlow()
 
     // the bell's sound runs outwards through cloth and rings, and dies away; the bell itself is still
     drift.setMotion ({ [w, c] (P q) { return offEdges (w, q, 14.0f, 12.0f) * ease (clearRound - 1.0f, clearRound + 12.0f, q.getDistanceFrom (c)); },
-                       [c] (P q, double t)
-                       {
-                           const auto d = q - c;
-                           const float r = juce::jmax (1.0f, d.getDistanceFromOrigin());
-                           return d * (1.0f * wave (r / 58.0f - Drift::turn (t, 7.0)) * std::exp (-r / 190.0f) / r);
-                       } });
+                       { { 7.0, [c] (P q)
+                                {
+                                    const auto d = q - c;
+                                    const float r = juce::jmax (1.0f, d.getDistanceFromOrigin());
+                                    return d * (std::exp (-r / 190.0f) / r);
+                                },
+                                [c] (P q) { return q.getDistanceFrom (c) / 58.0f; } } } });
 }
 
 void AmpArt::chimePointer (LineArt& a, const Control& c, float value) const

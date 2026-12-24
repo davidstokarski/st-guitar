@@ -327,8 +327,9 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 - The lines on the heads' fronts move a little while the amp sounds (`art/Drift.*`), each head in its own way: Tight's current swells,
   Reaper's cloak sways from its upper edge, Chime's sound runs outwards through cloth and rings, Glass's facets shift, Storm's clouds
   drift and gusts run down its rain. By about two units at most, in turns of 4 to 15 s; what they flow round (controls, scythe, bell,
-  lightning) and their ends at the frame stay where they are. Nothing is drawn anew for it: the finished picture is bent by a field asked
-  at a coarse grid, some 30 times a second. In silence they glide to a stop, and nothing is drawn.
+  lightning) and their ends at the frame stay where they are. Nothing is drawn anew for it: the finished picture is bent by a few waves,
+  worked out once per size at a coarse grid, some 30 times a second. Empty places are left out, and the pixels are computed four at a time
+  (`Four` in `art/Pixels.h`): about 1 ms for each new picture. In silence they glide to a stop, and nothing is drawn.
 
 ## Where things are
 | Files | What |

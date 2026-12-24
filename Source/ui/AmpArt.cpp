@@ -476,11 +476,8 @@ void AmpArt::buildFlow()
     // a slow current: two swells that pass each other, a little later from line to line; none where they part round the controls
     const float row = s.ky, top = s.gy0, left = s.fx0, wide = s.fw;
     drift.setMotion ({ [row, top] (P q) { return P (0.0f, ease (16.0f, 62.0f, row - q.y) * (0.55f + 0.45f * ease (0.0f, 24.0f, q.y - top))); },
-                       [left, wide] (P q, double t)
-                       {
-                           const float u = (q.x - left) / wide;
-                           return P (0.0f, 1.5f * wave (1.3f * u - 0.004f * q.y - Drift::turn (t, 11.0)) + 0.8f * wave (2.9f * u + 0.007f * q.y + Drift::turn (t, 8.0)));
-                       } });
+                       { { 11.0, [] (P) { return P (0.0f, 1.5f); }, [left, wide] (P q) { return 1.3f * (q.x - left) / wide - 0.004f * q.y; } },
+                         { -8.0, [] (P) { return P (0.0f, 0.8f); }, [left, wide] (P q) { return 2.9f * (q.x - left) / wide + 0.007f * q.y; } } } });
 }
 
 void AmpArt::buildCab()
@@ -878,7 +875,7 @@ void AmpArt::paint (juce::Graphics& g, const Levels& lv)
 
     // the head and what is on it
     head.paint (g, lv.amp);
-    drift.paint (g, { &flow, &tube, &tube }, lv.amp);
+    drift.paint (g, { { &flow }, { &tube, true } }, lv.amp);
     for (auto& p : pointers) p.art.paint (g, lv.amp);
     for (auto& p : toggles) p.art.paint (g, lv.amp);
     for (auto& p : rockers) p.art.paint (g, lv.amp);

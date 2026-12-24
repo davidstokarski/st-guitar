@@ -179,10 +179,8 @@ void AmpArt::buildGlassFlow()
 
     // the facets shift against each other, as if the light moved; in the frame the glass is held
     drift.setMotion ({ [w] (P q) { return offEdges (w, q, 18.0f, 16.0f); },
-                       [] (P q, double t)
-                       {
-                           return P (0.8f * wave (q.x / 150.0f + q.y / 120.0f - Drift::turn (t, 14.0)), 0.8f * wave (q.x / 115.0f - q.y / 140.0f + Drift::turn (t, 11.0)));
-                       } });
+                       { { 14.0, [] (P) { return P (0.8f, 0.0f); }, [] (P q) { return q.x / 150.0f + q.y / 120.0f; } },
+                         { -11.0, [] (P) { return P (0.0f, 0.8f); }, [] (P q) { return q.x / 115.0f - q.y / 140.0f; } } } });
 }
 
 void AmpArt::glassPointer (LineArt& a, const Control& c, float value) const

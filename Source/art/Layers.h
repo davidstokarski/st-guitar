@@ -75,9 +75,18 @@ public:
     /** Composites: fills and the lines at rest, the colour layer at 0.55 x level (with the halos, which so read 0.26 x level), the lit
         layer at `lit`, then what is on top and the text. */
     void paint (juce::Graphics&, float level, float lit = 1.0f);
-    /** Lays what paint() shows at a level (with all that is lit) into a picture of the images' size: over what is in it, or in its place.
-        A picture that isn't there yet is made. Only after render(). */
-    void layInto (juce::Image&, float level, bool over) const;
+    /** Where there is something, at any level: 1 for each tile of the images (so many pixels wide and high) that isn't empty, row by row.
+        Only after render(). */
+    std::vector<juce::uint8> whereUsed (int tile) const;
+    /** A drawing that is laid into a picture with others: with its colour once, or twice over each other. */
+    struct Sheet { LineArt* drawing; bool twice = false; };
+    /** A part of that picture (pixels) that is laid anew with one of them. */
+    struct Part { int sheet; juce::Rectangle<int> area; };
+    /** Lays what paint() shows of some drawings at a level (with all that is lit) into one picture that is as large as the images of each:
+        part by part, the first drawing in place of what is there, the others over it. Only after render(). */
+    static void layInto (juce::Image&, const std::vector<Sheet>&, float level, const std::vector<Part>& parts);
+    /** An empty picture as large as the images. */
+    juce::Image newImage() const;
     /** What the images cover (component pixels), their pixels per component pixel, and how often they have been rendered. */
     juce::Rectangle<int> getArea() const noexcept { return images.area; }
     float getImageScale() const noexcept { return images.scale; }
@@ -134,7 +143,6 @@ private:
     void combine();
 
     juce::Rectangle<float> opBounds (const Op&) const;
-    juce::Image newImage() const;
 };
 
 } // namespace stg::art

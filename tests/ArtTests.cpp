@@ -1,5 +1,7 @@
 #include "Harness.h"
+#include <art/Drift.h>
 #include <art/Kit.h>
+#include <art/Pixels.h>
 
 using namespace stg;
 
@@ -72,6 +74,167 @@ static test::Suite layers ("art: layers render once and composite", []
     test::check (lit > 200, "something drawn: " + juce::String (lit) + " pixels");
     a.setTransform (juce::AffineTransform::scale (1.0f));
     test::check (! a.isRenderedFor (2.0f), "a new mapping renders again");
+});
+
+static test::Suite fourPixels ("art: four pixels at once come out as one by one", []
+{
+    juce::Random random (5);
+    // premultiplied, now and then with nothing or everything in it
+    auto pixel = [&random]
+    {
+        const int a = random.nextInt (4) == 0 ? 255 * random.nextInt (2) : random.nextInt (256);
+        auto channel = [&] { return (juce::uint32) random.nextInt (a + 1); };
+        return ((juce::uint32) a << 24) | (channel() << 16) | (channel() << 8) | channel();
+    };
+    int wrong = 0, tooBright = 0;
+    for (int k = 0; k < 20000; ++k)
+    {
+        juce::uint32 a[5], b[5], x[4], y[4], out[4][4], left[4], right[4];
+        for (auto& p : a) p = pixel();
+        for (auto& p : b) p = pixel();
+        for (int i = 0; i < 4; ++i)
+        {
+            x[i] = k == 0 ? 0u : (juce::uint32) random.nextInt (256);
+            y[i] = k == 0 ? 0u : (juce::uint32) random.nextInt (256);
+        }
+        const auto share = (juce::uint32) random.nextInt (257);
+        art::store (out[0], art::part (art::load (a), art::four (share | (share << 16))));
+        art::store (out[1], art::over (art::load (a), art::load (b)));
+        art::store (out[2], art::between (art::load (a), art::load (b), art::load (x)));
+        art::store (out[3], art::between (art::load (a), art::load (a + 1), art::load (b), art::load (b + 1), art::load (x), art::load (y)));
+        for (int i = 0; i < 4; ++i)
+        {
+            wrong += out[0][i] != art::part (a[i], share) ? 1 : 0;
+            wrong += out[1][i] != art::over (a[i], b[i]) ? 1 : 0;
+            wrong += out[2][i] != art::between (a[i], b[i], x[i]) ? 1 : 0;
+            wrong += out[3][i] != art::between (a + i, b + i, x[i], y[i]) ? 1 : 0;
+            for (auto& o : out)
+                for (int c = 0; c < 24; c += 8) tooBright += ((o[i] >> c) & 255u) > (o[i] >> 24) ? 1 : 0;
+        }
+        const juce::uint32* from[4] = { a, b, a + 3, b + 2 };
+        art::Four l, r;
+        art::loadPairs (from, 0, l, r);
+        art::store (left, l);
+        art::store (right, r);
+        for (int i = 0; i < 4; ++i) wrong += left[i] != from[i][0] || right[i] != from[i][1] ? 1 : 0;
+    }
+    test::check (wrong == 0, juce::String (wrong) + " pixels differ");
+    test::check (tooBright == 0, juce::String (tooBright) + " channels above their alpha");
+});
+
+static test::Suite drifting ("art: a drawing that drifts is the drawing, bent, with nothing left out", []
+{
+    art::LineArt a, glow;
+    for (auto* d : { &a, &glow }) d->setColour (style::red());
+    juce::Path ring, bar;
+    ring.addEllipse (12, 9, 70, 52);
+    bar.addRoundedRectangle (30, 30, 24, 9, 3);
+    a.line (ring, 0.8f);
+    a.fill (bar, style::text());
+    a.line (art::segment (5, 64, 118, 41), 0.5f);
+    glow.halo (ring, 0.8f, 2.0f, 2.0f);
+    const auto cover = a.getBounds().getUnion (glow.getBounds()).expanded (4.0f);
+    for (auto* d : { &a, &glow }) d->setCover (cover);
+
+    using P = juce::Point<float>;
+    struct Case { const char* name; std::function<P (P)> gone; };
+    const std::vector<Case> cases {
+        { "not at all", [] (P) { return P(); } },
+        { "across", [] (P) { return P (1.3f, 0.0f); } },
+        { "down", [] (P) { return P (0.0f, -1.7f); } },
+        { "both ways", [] (P) { return P (-1.1f, 0.9f); } },
+        { "stretched", [] (P q) { return P (0.03f * q.x - 1.0f, 0.02f * q.y - 0.01f * q.x); } },
+        { "only on the right", [] (P q) { return P (0.0f, q.x < 60.0f ? 0.0f : 1.5f); } },
+        { "out of the picture", [] (P) { return P (-9.0f, 7.0f); } } };
+    for (float scale : { 1.0f, 1.5f, 2.0f, 3.0f })
+        for (auto& c : cases)
+        {
+            const bool jumps = juce::String (c.name).startsWith ("only");           // (between the grid's points it isn't what `gone` says)
+            art::Drift drift;
+            drift.setMotion ({ [] (P) { return P (1.0f, 1.0f); }, { { 5.0, c.gone, [] (P) { return 0.25f; } } } });      // at the crest from the start
+            const int w = (int) (140.0f * scale), h = (int) (90.0f * scale);
+            for (float level : { 0.7f, 0.2f })
+            {
+                juce::Image plain (juce::Image::ARGB, w, h, true), moved (juce::Image::ARGB, w, h, true);
+                {
+                    juce::Graphics g (plain), m (moved);
+                    for (auto* to : { &g, &m }) to->addTransform (juce::AffineTransform::scale (scale).translated (std::floor (6.0f * scale), 0.0f));
+                    a.paint (g, level);
+                    glow.paint (g, level);
+                    glow.paint (g, level);
+                    drift.paint (m, { { &a }, { &glow, true } }, level);
+                }
+                const juce::Image::BitmapData from (plain, juce::Image::BitmapData::readOnly), is (moved, juce::Image::BitmapData::readOnly);
+                auto at = [&] (int x, int y) { return from.getPixelColour (juce::jlimit (0, w - 1, x), juce::jlimit (0, h - 1, y)).getPixelARGB(); };
+                // (what leaves the images can't show)
+                const auto images = a.getArea().toFloat().transformedBy (juce::AffineTransform::scale (scale).translated (std::floor (6.0f * scale), 0.0f)).toNearestInt();
+                int most = 0, shown = 0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const P q (((float) x - std::floor (6.0f * scale)) / scale, (float) y / scale);
+                        if (! images.contains (x, y) || (jumps && std::abs (q.x - 60.0f) < 6.0f)) continue;
+                        const auto place = P ((float) x, (float) y) - c.gone (q) * scale;
+                        const int px = (int) std::floor (place.x), py = (int) std::floor (place.y);
+                        const float fx = place.x - (float) px, fy = place.y - (float) py;
+                        const auto p00 = at (px, py), p10 = at (px + 1, py), p01 = at (px, py + 1), p11 = at (px + 1, py + 1);
+                        const auto got = is.getPixelColour (x, y).getPixelARGB();
+                        auto off = [&] (auto&& channel)
+                        {
+                            const float want = ((float) channel (p00) * (1.0f - fx) + (float) channel (p10) * fx) * (1.0f - fy) + ((float) channel (p01) * (1.0f - fx) + (float) channel (p11) * fx) * fy;
+                            most = juce::jmax (most, juce::roundToInt (std::abs (want - (float) channel (got))));
+                        };
+                        off ([] (juce::PixelARGB p) { return (int) p.getAlpha(); });
+                        off ([] (juce::PixelARGB p) { return (int) p.getRed(); });
+                        off ([] (juce::PixelARGB p) { return (int) p.getGreen(); });
+                        shown += got.getAlpha() > 0 ? 1 : 0;
+                    }
+                test::check (most <= 4 && shown > (int) (300.0f * scale), juce::String (c.name) + " at " + juce::String (scale, 1) + "x, level " + juce::String (level, 1) + ": off by up to "
+                             + juce::String (most) + " of 255, " + juce::String (shown) + " pixels shown");
+            }
+        }
+});
+
+static test::Suite driftEdges ("art: a drift at its pictures' edge, without a motion, and with nothing in one drawing", []
+{
+    // its last column and its last row are covered by half: they stay as they are where it moves the other way
+    art::LineArt a, nothing;
+    juce::Path box;
+    box.addRectangle (8.0f, 8.0f, 41.0f, 31.0f);
+    a.fill (box, juce::Colours::white);
+    for (auto* d : { &a, &nothing }) d->setTransform (juce::AffineTransform::scale (0.5f));
+    auto picture = [] (auto&& paint)
+    {
+        juce::Image i (juce::Image::ARGB, 30, 26, true);
+        juce::Graphics g (i);
+        paint (g);
+        return i;
+    };
+    const auto plain = picture ([&a] (juce::Graphics& g) { a.paint (g, 0.5f); });
+    const auto area = a.getArea();
+    auto unlike = [&] (const juce::Image& i, juce::Rectangle<int> where)
+    {
+        int n = 0;
+        for (int y = where.getY(); y < where.getBottom(); ++y)
+            for (int x = where.getX(); x < where.getRight(); ++x) n += std::abs ((int) i.getPixelAt (x, y).getAlpha() - (int) plain.getPixelAt (x, y).getAlpha()) > 1 ? 1 : 0;
+        return n;
+    };
+    const int last = plain.getPixelAt (area.getRight() - 1, area.getCentreY()).getAlpha();
+    test::check (last > 100 && last < 155, "the last column is covered by half: " + juce::String (last));
+    for (const auto gone : { juce::Point<float> (0.0f, 2.0f), juce::Point<float> (0.0f, -2.0f), juce::Point<float> (2.0f, 0.0f), juce::Point<float> (-2.0f, 0.0f) })
+    {
+        art::Drift drift;
+        drift.setMotion ({ [] (juce::Point<float>) { return juce::Point<float> (1.0f, 1.0f); },
+                           { { 5.0, [gone] (juce::Point<float>) { return gone; }, [] (juce::Point<float>) { return 0.25f; } } } });
+        const auto moved = picture ([&] (juce::Graphics& g) { drift.paint (g, { { &a } }, 0.5f); });
+        const bool across = std::abs (gone.x) > 0.0f;
+        const auto along = across ? area.reduced (4, 0) : area.reduced (0, 4);
+        test::check (unlike (moved, along) == 0, "moved by " + gone.toString() + ": " + juce::String (unlike (moved, along)) + " pixels differ along the other edges");
+    }
+    art::Drift still, withNothing;
+    test::check (unlike (picture ([&] (juce::Graphics& g) { still.paint (g, { { &a } }, 0.5f); }), plain.getBounds()) == 0, "without a motion it stands still");
+    test::check (unlike (picture ([&] (juce::Graphics& g) { withNothing.paint (g, { { &a }, { &nothing, true } }, 0.5f); }), plain.getBounds()) == 0, "with an empty drawing over it");
+    test::check (unlike (picture ([&] (juce::Graphics& g) { withNothing.paint (g, { { &nothing }, { &a } }, 0.5f); }), plain.getBounds()) == 0, "and with one under it");
 });
 
 static test::Suite blurring ("art: blur", []
