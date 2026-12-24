@@ -616,20 +616,27 @@ test::Suite sPitched ("doubler: behind a pitch pedal the takes stay as far apart
 test::Suite sCost ("doubler: one amp again once it is off", []
 {
     const auto in = riff (48000.0, 1.0, 0.25);
-    auto p = plugin ({ { 0, ids::doublerOn, 0 } });
-    const auto cost = [&] { return test::leastMs ([&] { play (*p, in); }, 5); };
-    play (*p, in);
-    const double before = cost();
+    auto p = plugin ({ { 0, ids::doublerOn, 0 } }), never = plugin ({ { 0, ids::doublerOn, 0 } });
+    // in turns with one that never had it on, and on for longer where it seems too much: a machine is slower for a while, a fault stays
+    const auto costs = [&] (double limit)
+    {
+        std::array<double, 2> ms { 1.0e9, 1.0e9 };
+        for (int k = 0; k < 5 || (k < 40 && ms[1] >= limit * ms[0]); ++k)
+            for (size_t i = 0; i < 2; ++i) ms[i] = juce::jmin (ms[i], test::leastMs ([&] { play (i == 0 ? *never : *p, in); }, 1));
+        return ms;
+    };
+    play (*never, in);
+    constexpr double mostOn = 2.6, mostOff = 1.25;
     test::set (*p, ids::doublerOn, 1.0f);
     play (*p, in);
-    const double on = cost();
+    const auto on = costs (mostOn);
     test::set (*p, ids::doublerOn, 0.0f);
     play (*p, in);
     play (*p, in);
-    const double after = cost();
-    std::cout << "  the default sound: " << num (before, 1) << " ms per second, with the Doubler " << num (on, 1) << ", off again " << num (after, 1) << std::endl;
-    check (after < 1.25 * before, "once off it still costs " + num (after, 1) + " ms per second instead of " + num (before, 1));
-    check (on < 2.6 * before, "it costs more than another amp: " + num (on, 1) + " ms per second");
+    const auto off = costs (mostOff);
+    std::cout << "  the default sound: " << num (on[0], 1) << " ms per second, with the Doubler " << num (on[1], 1) << "; later " << num (off[0], 1) << ", where it is off again " << num (off[1], 1) << std::endl;
+    check (off[1] < mostOff * off[0], "once off it still costs " + num (off[1], 1) + " ms per second instead of " + num (off[0], 1));
+    check (on[1] < mostOn * on[0], "it costs more than another amp: " + num (on[1], 1) + " ms per second");
 });
 
 test::Suite sAbuse ("doubler: with every pedal, at every rate, thrown around", []
