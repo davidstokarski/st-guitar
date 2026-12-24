@@ -29,4 +29,7 @@ cmake --build build --target StGuitarPluginTests
 ```
 
 - `StGuitarPluginTests [--list] [--only a,b]`; `--snapshot <dir>` renders the window states at 2x, to compare with `docs/design`.
+- Windows and Linux are built and tested on GitHub with each push (`.github/workflows`, the shell's `docs/WINDOWS.md` and `docs/LINUX.md`):
+  look at the runs' `test-results`. What those compilers reject and this Mac's doesn't: SPEC.md, "Verify".
+- Release: `scripts/release.sh` (macOS) and the shell's `docs/RELEASING.md`, only when asked to. The version is `project(... VERSION)`.
 - `auval -v aufx Stgr StAu`. Plug-in code `Stgr`, bundle id `com.staudio.stguitar`: permanent.

@@ -3,6 +3,28 @@
 A guitar amp in one window: pedals on a board, the amp head, its cab with two microphones, an EQ and a rack of effects.
 Part of the ST family, built on [st-shell](https://github.com/davidstokarski/st-shell).
 
+![ST Guitar](docs/screenshot.png)
+
+**Download (macOS 11 or later, Apple Silicon + Intel):**
+[ST-Guitar-macOS.zip](https://github.com/davidstokarski/st-guitar/releases/latest/download/ST-Guitar-macOS.zip).
+Copy `ST Guitar.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Guitar.component` to `~/Library/Audio/Plug-Ins/Components/`.
+The same folders in `/Library`, for every user of the Mac, work too.
+The builds are ad-hoc signed. If macOS blocks them, run
+`sudo find /Library/Audio/Plug-Ins ~/Library/Audio/Plug-Ins -name "ST Guitar.*" -exec xattr -dr com.apple.quarantine {} +`.
+It asks for your Mac password, which stays invisible while you type.
+
+**Download (Windows, 64-bit):**
+[ST-Guitar-Windows.zip](https://github.com/davidstokarski/st-guitar/releases/latest/download/ST-Guitar-Windows.zip).
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Guitar.vst3` to
+`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+
+**Download (Linux, 64-bit):**
+[ST-Guitar-Linux.tar.gz](https://github.com/davidstokarski/st-guitar/releases/latest/download/ST-Guitar-Linux.tar.gz).
+On Linux (64-bit Intel / AMD, VST3; Ubuntu 22.04, Debian 12, Fedora 36 or newer), extract the archive and run `./install.sh`,
+or copy `ST Guitar.vst3` to `~/.vst3/`.
+
+## What is in it
+
 - **Pedals**: Drive, Growl, Chug, Transpose, Thicken, Bend, Squeeze, Ember and Swirl, a slow phaser, in any order.
 - **Amps**: Tight, Reaper, Chime, Glass and Storm, each with a cab of its own. Any head plays through any cab, two microphones out of five
   kinds in front of it, a room round it, or an impulse-response file on either side.
@@ -29,3 +51,6 @@ cmake --build build
   `--only "amp: listening"` the pedal and amp alone.
 - Install: copy `build/STGuitar_artefacts/Release/AU/ST Guitar.component` to `~/Library/Audio/Plug-Ins/Components` and
   `VST3/ST Guitar.vst3` to `~/Library/Audio/Plug-Ins/VST3`; then `auval -v aufx Stgr StAu`.
+
+Windows and Linux are built, tested and packaged on GitHub (`.github/workflows`). Release: `scripts/release.sh`, then the shell's
+[RELEASING.md](https://github.com/davidstokarski/st-shell/blob/main/docs/RELEASING.md).
