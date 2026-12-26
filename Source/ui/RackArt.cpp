@@ -119,6 +119,8 @@ RackUnit::RackUnit (StGuitarProcessor& p, RackId id) : Hardware (p, style::rackC
 {
     setSwitch (rackSwitch (id));
     needle.snap (needleAngle (0.0f));
+    shownNeedle = needle.current;
+    if (unit == RackId::chorus) shownTurn = p.getEngine().chorus.getTurn();
     build();
 }
 
@@ -272,7 +274,7 @@ void RackUnit::build()
         if (p.id == &ids::delayDuck || p.id == &ids::reverbDuck)
         {
             duckLamp = { columnX (p.column) + 0.5f * hw::captionWidth (p.caption) + 11.0f, captionY (p.row) - 0.36f * hw::captionSize };
-            a.line (art::circle (duckLamp.x, duckLamp.y, 2.6f), 0.7f);
+            a.line (art::circle (duckLamp.x, duckLamp.y, duckLampSize), 0.7f);
         }
     }
     if (unit == RackId::reverb)
@@ -428,7 +430,11 @@ void RackUnit::tick (double dt)
         const float target = needleAngle (switchedOn() ? proc.getEngine().comp.getGainReductionDb() : 0.0f);
         needle.setTarget (target);
         needle.tick (dt, target < needle.current ? 30.0f : 9.0f);
-        if (std::abs (needle.current - paintedNeedle) > 0.05f) repaint (windowInLocal());
+        if (isUnlike (needle, shownNeedle, 0.05f))
+        {
+            shownNeedle = needle.current;
+            repaint (windowInLocal());
+        }
     }
     else if (unit == RackId::delay)
     {
@@ -440,7 +446,11 @@ void RackUnit::tick (double dt)
         // the voices sway as fast as the engine sways them, and stand still when there is nothing to hear
         const float turn = proc.getEngine().chorus.getTurn();
         swing.setTarget (proc.param (ids::chorusDepth).getValue());
-        if (swing.tick (dt, 14.0f) || (glow() > 0.01f && std::abs (turn - paintedTurn) > 0.002f)) repaint (windowInLocal());
+        if (swing.tick (dt, 14.0f) || (glow() > 0.01f && std::abs (turn - shownTurn) > 0.002f))
+        {
+            shownTurn = turn;
+            repaint (windowInLocal());
+        }
     }
     if (! lamps.lit.empty())
     {
@@ -463,7 +473,8 @@ void RackUnit::tick (double dt)
         showGuest (*g);
         repaint (g->control->getBounds());
     }
-    const auto lampAround = [this] (juce::Point<float> at) { return juce::Rectangle<float> (36.0f, 36.0f).withCentre (at).transformedBy (toLocal()).getSmallestIntegerContainer(); };
+    // (a lamp shines five times its size: paintLampLight)
+    const auto lampAround = [this] (juce::Point<float> at, float r) { return juce::Rectangle<float> (10.0f * r + 4.0f, 10.0f * r + 4.0f).withCentre (at).transformedBy (toLocal()).getSmallestIntegerContainer(); };
     if (unit == RackId::delay || unit == RackId::reverb)
     {
         auto& engine = proc.getEngine();
@@ -473,12 +484,16 @@ void RackUnit::tick (double dt)
         const float down = ! switchedOn() || sinceAudio > 0.25 ? 0.0f : unit == RackId::delay ? engine.delay.getDucking() : engine.reverb.getDucking();
         ducking.setTarget (down);
         ducking.tick (dt, down > ducking.current ? 40.0f : 14.0f);
-        if (std::abs (ducking.current - paintedDucking) > 0.01f) repaint (lampAround (duckLamp));
+        if (isUnlike (ducking, shownDucking, 0.01f))
+        {
+            shownDucking = ducking.current;
+            repaint (lampAround (duckLamp, duckLampSize));
+        }
     }
     if (unit == RackId::reverb)
     {
         holding.setTarget (proc.isTailHeld() ? 1.0f : 0.0f);
-        if (holding.tick (dt, 16.0f)) repaint (lampAround (holdLamp));
+        if (holding.tick (dt, 16.0f)) repaint (lampAround (holdLamp, holdLampSize));
     }
 }
 
@@ -501,12 +516,11 @@ void RackUnit::speakOf (int kind)
 void RackUnit::paintLive (juce::Graphics& g)
 {
     const auto m = toLocal();
-    const float u = std::sqrt (std::abs (m.getDeterminant())), lv = glow(), on = onAmount.current;
+    const float u = std::sqrt (std::abs (m.getDeterminant())), lv = glow(), on = isOn();
     paintLampLight (g, lampAt().transformedBy (m), 4.5f * u, colour, on, lv);
     for (auto& guest : guests) guest->caption.paint (g, lv, guest->amount.current);
-    paintedDucking = ducking.current;
-    paintLampLight (g, duckLamp.transformedBy (m), 2.6f * u, colour, paintedDucking, lv);
-    paintLampLight (g, holdLamp.transformedBy (m), 5.0f * u, colour, holding.current * (0.3f + 0.7f * on), lv);
+    paintLampLight (g, duckLamp.transformedBy (m), duckLampSize * u, colour, shownDucking, lv);
+    paintLampLight (g, holdLamp.transformedBy (m), holdLampSize * u, colour, holding.current * (0.3f + 0.7f * on), lv);
 
     // the window's light, from its foot
     const auto wb = window();
@@ -524,8 +538,7 @@ void RackUnit::paintLive (juce::Graphics& g)
     if (unit == RackId::comp)
     {
         const float px = wb.getCentreX(), py = wb.getBottom() + 26.0f, R = wb.getHeight() + 4.0f;
-        paintedNeedle = needle.current;
-        const auto from = juce::Point<float> (px, py).transformedBy (m), to = art::polar (px, py, R - 8.0f, paintedNeedle).transformedBy (m);
+        const auto from = juce::Point<float> (px, py).transformedBy (m), to = art::polar (px, py, R - 8.0f, shownNeedle).transformedBy (m);
         juce::Path n;
         n.startNewSubPath (from);
         n.lineTo (to);
@@ -570,7 +583,6 @@ void RackUnit::paintWaves (juce::Graphics& g)
     const juce::Rectangle<float> box (wb.getX() + 16.0f, wb.getY() + 16.0f, lamps.at.front().x - 15.0f - wb.getX() - 32.0f, wb.getHeight() - 32.0f);
     const float u = std::sqrt (std::abs (m.getDeterminant())), lv = glow();
     const auto line = style::rest (colour).interpolatedWith (colour, 0.55f * lv);
-    paintedTurn = proc.getEngine().chorus.getTurn();
     struct Voice { ChorusMode mode; float lag, size, opacity; };
     for (const auto& v : { Voice { ChorusMode::classic, 0.0f, 1.0f, 0.8f }, { ChorusMode::classic, 0.5f, 1.0f, 0.5f },
                            { ChorusMode::ensemble, 0.0f, 0.8f, 0.8f }, { ChorusMode::ensemble, 1.0f / 3.0f, 0.8f, 0.6f }, { ChorusMode::ensemble, 2.0f / 3.0f, 0.8f, 0.45f },
@@ -585,7 +597,7 @@ void RackUnit::paintWaves (juce::Graphics& g)
             for (int i = 0; i <= 64; ++i)
             {
                 const float t = (float) i / 64.0f;
-                const auto at = juce::Point<float> (box.getX() + t * box.getWidth(), box.getCentreY() - high * std::sin (juce::MathConstants<float>::twoPi * (1.5f * t - paintedTurn + v.lag))).transformedBy (m);
+                const auto at = juce::Point<float> (box.getX() + t * box.getWidth(), box.getCentreY() - high * std::sin (juce::MathConstants<float>::twoPi * (1.5f * t - shownTurn + v.lag))).transformedBy (m);
                 if (i == 0) p.startNewSubPath (at); else p.lineTo (at);
             }
             g.setColour (line.withMultipliedAlpha (seen * (v.opacity - 0.15f * (float) k)));

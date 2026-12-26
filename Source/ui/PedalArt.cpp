@@ -476,8 +476,8 @@ void PedalUnit::tick (double dt)
     const float target = switchedOn() ? proc.getEngine().squeeze.getGainReductionDb() : 0.0f;
     reduction.setTarget (target);
     reduction.tick (dt, target > reduction.current ? 60.0f : 14.0f);
-    if (std::abs (reduction.current - paintedReduction) < 0.05f) return;
-    paintedReduction = reduction.current;
+    if (! isUnlike (reduction, shownReduction, 0.05f)) return;
+    shownReduction = reduction.current;
     const auto first = reductionLight (0), last = reductionLight ((int) reductionSteps.size() - 1);
     repaint (juce::Rectangle<float> (first, last).expanded (20.0f).transformedBy (toLocal()).getSmallestIntegerContainer());
 }
@@ -489,14 +489,14 @@ void PedalUnit::paintLive (juce::Graphics& g)
         const float k = std::sqrt (std::abs (toLocal().getDeterminant()));
         for (int i = 0; i < (int) reductionSteps.size(); ++i)
         {
-            const float from = i == 0 ? 0.0f : reductionSteps[(size_t) i - 1], lit = juce::jlimit (0.0f, 1.0f, (reduction.current - from) / (reductionSteps[(size_t) i] - from));
-            paintLampLight (g, reductionLight (i).transformedBy (toLocal()), 3.4f * k, colour, lit * onAmount.current, glow());
+            const float from = i == 0 ? 0.0f : reductionSteps[(size_t) i - 1], lit = juce::jlimit (0.0f, 1.0f, (shownReduction - from) / (reductionSteps[(size_t) i] - from));
+            paintLampLight (g, reductionLight (i).transformedBy (toLocal()), 3.4f * k, colour, lit * isOn(), glow());
         }
     }
     const float u = std::sqrt (std::abs (toLocal().getDeterminant()));
     if (pedal == PedalId::phaser)
-        for (int i = 0; i < whirlArms; ++i) paintLampLight (g, whirlPoint (i, 0.1f + 0.85f * sweep).transformedBy (toLocal()), 2.2f * u, colour, onAmount.current * juce::jmin (1.0f, 2.0f * glow()), glow());
-    paintLampLight (g, lampAt().transformedBy (toLocal()), 5.5f * u, colour, onAmount.current, glow());
+        for (int i = 0; i < whirlArms; ++i) paintLampLight (g, whirlPoint (i, 0.1f + 0.85f * sweep).transformedBy (toLocal()), 2.2f * u, colour, isOn() * juce::jmin (1.0f, 2.0f * glow()), glow());
+    paintLampLight (g, lampAt().transformedBy (toLocal()), 5.5f * u, colour, isOn(), glow());
 }
 
 bool PedalUnit::hitTest (int x, int y)

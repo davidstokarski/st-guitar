@@ -53,7 +53,7 @@ private:
     // Squeeze's lights: how far it turns down (dB), eased for the eye
     static constexpr std::array<float, 8> reductionSteps { 1.0f, 2.0f, 3.0f, 5.0f, 7.0f, 10.0f, 14.0f, 20.0f };
     st::Animated reduction;
-    float paintedReduction = 0.0f;
+    float shownReduction = 0.0f;                       // only tick() moves it
     juce::Point<float> reductionLight (int) const noexcept;
     void build();
     /** A knob with its caption, `captionY` its baseline (0: right under the knob). */

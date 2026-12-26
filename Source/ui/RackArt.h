@@ -95,19 +95,20 @@ private:
     bool canHold() const;                                    // this kind of space has Hold
     bool isOnRestingHold (juce::Point<float> local) const;
     juce::Point<float> duckLamp, holdLamp;                   // art units
+    static constexpr float duckLampSize = 2.6f, holdLampSize = 5.0f;
     st::Animated ducking, holding;                           // how bright they are
-    float paintedDucking = 0.0f;
+    float shownDucking = 0.0f;                               // (what is shown of what the sound moves: only tick() changes these)
     uint32_t heardTo = 0;                                    // of the engine's level history: whether it runs
     double sinceAudio = 0.0;
     st::Animated swing;                                      // the Chorus's waves: how high, and where in their turn
-    float paintedTurn = 0.0f;
+    float shownTurn = 0.0f;
     void paintWaves (juce::Graphics&);
     int shownKind = -1;                                      // the kind the tooltips speak of
     void speakOf (int kind);
     juce::String shownTime, shownNote;
     CachedPicture timeGlow, timeText;
     InkText noteInk;
-    float paintedNeedle = 0.0f;
+    float shownNeedle = 0.0f;
     void build();
     void setReadout (const juce::String& time, const juce::String& note);
     juce::Rectangle<int> windowInLocal() const;

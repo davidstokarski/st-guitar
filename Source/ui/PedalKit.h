@@ -199,9 +199,11 @@ public:
     /** The art's bounds (art units) the component covers. */
     juce::Rectangle<float> getArtBounds() const noexcept { return artBounds; }
 
-    /** How much it glows: the part's level times how much it is on (eased). */
-    float glow() const noexcept { return level * onAmount.current; }
-    float isOn() const noexcept { return onAmount.current; }
+    /** How much it glows as it is shown: the part's level times how much it is on (eased). What it and its controls draw takes
+        these two, never the level or the switch themselves: only tick() moves them, and has all of it painted when it does.
+        So a part that is painted alone (a knob, a window) matches what stands around it. */
+    float glow() const noexcept { return shownGlow; }
+    float isOn() const noexcept { return shownOn; }
     /** Once per frame: the level, the switch; repaints when they changed enough to see. */
     virtual void tick (double dt);
     /** Its switch (its on/off parameter). */
@@ -228,8 +230,13 @@ protected:
     juce::Rectangle<float> artBounds;
     juce::String switchId;
     std::atomic<float>* switchValue = nullptr;
-    float level = 0.0f, paintedGlow = -1.0f, paintedOn = -1.0f, compositeLit = -1.0f;
+    float shownGlow = 0.0f, shownOn = 0.0f, compositeLit = -1.0f;
     st::Animated onAmount;
+    /** Whether something eased is far enough from what is shown of it to be painted: by a step, or where it comes to rest. */
+    static bool isUnlike (const st::Animated& now, float shown, float step) noexcept
+    {
+        return std::abs (now.current - shown) > step || (juce::exactlyEqual (now.current, now.target) && ! juce::exactlyEqual (now.current, shown));
+    }
     LevelComposite composite;                     // the body and its lettering at any level, while the switch rests
 };
 

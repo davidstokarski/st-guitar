@@ -373,6 +373,7 @@ void Hardware::setSwitch (const juce::String& id)
     switchId = id;
     switchValue = proc.apvts.getRawParameterValue (id);
     onAmount.snap (switchedOn() ? 1.0f : 0.0f);
+    shownOn = onAmount.current;
 }
 
 bool Hardware::switchedOn() const { return switchValue == nullptr || switchValue->load (std::memory_order_relaxed) >= 0.5f; }
@@ -418,22 +419,23 @@ void Hardware::finish()
 
 void Hardware::tick (double dt)
 {
-    level = proc.getEngine().level (part);
     onAmount.setTarget (switchedOn() ? 1.0f : 0.0f);
     onAmount.tick (dt, 14.0f);
-    if (std::abs (glow() - paintedGlow) > 0.003f || std::abs (onAmount.current - paintedOn) > 0.002f) repaint();
+    const float glowNow = proc.getEngine().level (part) * onAmount.current;
+    if (std::abs (glowNow - shownGlow) <= 0.003f && ! isUnlike (onAmount, shownOn, 0.002f)) return;
+    shownGlow = glowNow;
+    shownOn = onAmount.current;
+    repaint();
 }
 
 void Hardware::paint (juce::Graphics& g)
 {
-    paintedGlow = glow();
-    paintedOn = onAmount.current;
-    const float lit = 0.35f + 0.65f * paintedOn;
-    if (juce::exactlyEqual (onAmount.current, onAmount.target))
+    const float lit = 0.35f + 0.65f * shownOn;
+    if (juce::exactlyEqual (shownOn, onAmount.target))
     {
         // the switch rests: one image for any level
         if (! juce::exactlyEqual (lit, compositeLit)) { composite.invalidate(); compositeLit = lit; }
-        composite.paint (g, getLocalBounds(), paintedGlow, [this, lit] (juce::Graphics& gi, float l)
+        composite.paint (g, getLocalBounds(), shownGlow, [this, lit] (juce::Graphics& gi, float l)
         {
             body.paint (gi, l, lit);
             ink.paint (gi, l);
@@ -441,8 +443,8 @@ void Hardware::paint (juce::Graphics& g)
     }
     else
     {
-        body.paint (g, paintedGlow, lit);
-        ink.paint (g, paintedGlow);
+        body.paint (g, shownGlow, lit);
+        ink.paint (g, shownGlow);
     }
     paintLive (g);
 }
@@ -458,15 +460,17 @@ void Hardware::release()
 juce::Image Hardware::takePicture (float scale, float pictureLevel)
 {
     tick (1.0);                                     // its readouts and lamps as they are now (it may not have been shown yet)
-    const float was = level;
-    level = pictureLevel;
+    const auto was = std::pair (shownGlow, shownOn);
+    const auto switchWas = onAmount;
+    shownGlow = pictureLevel;
+    shownOn = 1.0f;
     onAmount.snap (1.0f);
     // thin lines stay even in a small picture: drawn at twice its size, then averaged
     const float fine = scale < 1.0f ? 2.0f : 1.0f;
     auto picture = createComponentSnapshot (getLocalBounds(), false, scale * fine);
     if (fine > 1.0f) picture = picture.rescaled (juce::jmax (1, picture.getWidth() / 2), juce::jmax (1, picture.getHeight() / 2), juce::Graphics::mediumResamplingQuality);
-    level = was;
-    onAmount.snap (switchedOn() ? 1.0f : 0.0f);
+    std::tie (shownGlow, shownOn) = was;
+    onAmount = switchWas;
     return picture;
 }
 
