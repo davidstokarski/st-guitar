@@ -54,19 +54,6 @@ static test::Suite roundTrip ("state: parameters, board, rack and impulse respon
     test::check (toText (b->getEngine().playingRack()) == "reverb,delay,comp" && b->getEngine().playingBoard().size == 0, "what the engine plays: " + toText (b->getEngine().playingRack()));
 });
 
-namespace
-{
-    /** A session with something in it changed. */
-    juce::MemoryBlock changed (const juce::MemoryBlock& saved, const std::function<void (juce::XmlElement&)>& change)
-    {
-        const auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
-        change (*xml);
-        juce::MemoryBlock to;
-        juce::AudioProcessor::copyXmlToBinary (*xml, to);
-        return to;
-    }
-}
-
 static test::Suite damagedFile ("state: a damaged impulse response is left out, and the host lives on", []
 {
     auto a = test::prepared();
@@ -76,7 +63,7 @@ static test::Suite damagedFile ("state: a damaged impulse response is left out, 
     a->getStateInformation (saved);
     const auto with = [&] (const char* attribute, const juce::String& text)
     {
-        return changed (saved, [&] (juce::XmlElement& root)
+        return test::changed (saved, [&] (juce::XmlElement& root)
         {
             for (auto* state : root.getChildIterator())
                 if (auto* files = state->getChildByName (StGuitarProcessor::irsType)) files->getFirstChildElement()->setAttribute (attribute, text);
@@ -120,6 +107,50 @@ static test::Suite damagedFile ("state: a damaged impulse response is left out, 
     }
 });
 
+static test::Suite noNumber ("state: a value that is no number, or far out of range, never reaches the sound or the next save", []
+{
+    juce::MemoryBlock good;
+    auto a = test::prepared();
+    a->presets.loadPreset (4);
+    a->getStateInformation (good);
+    const auto saved = [] (StGuitarProcessor& p)
+    {
+        juce::MemoryBlock m;
+        p.getStateInformation (m);
+        return juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize())->getChildByName ("STATE")->getChildByAttribute ("id", ids::ampGain)->getStringAttribute ("value");
+    };
+    const auto isRight = [&saved] (StGuitarProcessor& p)
+    {
+        const auto text = saved (p);
+        const float v = test::get (p, ids::ampGain);
+        return std::isfinite (v) && v >= 0.0f && v <= 10.0f && text.containsOnly ("0123456789.-e") && std::abs (text.getFloatValue() - v) < 0.01f;
+    };
+    for (const char* bad : { "nan", "inf", "-inf", "1e39" })
+    {
+        const auto session = test::changed (good, [bad] (juce::XmlElement& root) { root.getChildByName ("STATE")->getChildByAttribute ("id", ids::ampGain)->setAttribute ("value", bad); });
+        for (const bool here : { true, false })
+        {
+            auto p = test::prepared();
+            const auto restore = [&] { p->setStateInformation (session.getData(), (int) session.getSize()); };
+            if (here) restore(); else std::thread (restore).join();
+            const bool atOnce = isRight (*p);
+            test::runMessages (0.05);
+            test::check (atOnce && isRight (*p), juce::String (bad) + " in a session on " + (here ? "the message thread" : "another thread") + ": " + juce::String (test::get (*p, ids::ampGain)) + ", saved as " + saved (*p));
+        }
+    }
+    if (! test::homeIsScratch()) return test::skip ("one of the user's presets");
+    a->presets.saveUserPreset ("Broken");
+    const int index = a->presets.getCurrentIndex();
+    const auto path = a->presets.getPresets()[(size_t) index].file;
+    const auto file = juce::XmlDocument::parse (path);
+    file->getFirstChildElement()->getChildByAttribute ("id", ids::ampGain)->setAttribute ("value", "nan");
+    file->writeTo (path);
+    a->presets.loadPreset (2);
+    a->presets.loadPreset (index);
+    test::check (isRight (*a), "nan in a preset: " + juce::String (test::get (*a, ids::ampGain)) + ", saved as " + saved (*a));
+    a->presets.deleteUserPreset (index);
+});
+
 static test::Suite learned ("state: the noise the gate has learned is the session's, also when that has none", []
 {
     juce::MemoryBlock without, with;
@@ -145,11 +176,15 @@ static test::Suite learned ("state: the noise the gate has learned is the sessio
     b->setStateInformation (elsewhere.getData(), (int) elsewhere.getSize());
     test::check (newer != profile && b->getEngine().gate.getProfile() == newer, "saved on another thread it is what the gate knows by then: " + b->getEngine().gate.getProfile());
     test::check (changes.n == 0, "and saving there leaves what the window shows alone: " + juce::String (changes.n.load()) + " changes");
+    b->getEngine().gate.setProfile (profile);
+    b->getStateInformation (elsewhere);
+    a->setStateInformation (elsewhere.getData(), (int) elsewhere.getSize());
+    test::check (a->getEngine().gate.getProfile() == profile, "what is learned after a session was opened is saved, not what came with it: " + a->getEngine().gate.getProfile());
     b->setStateInformation (without.getData(), (int) without.getSize());
     test::check (b->getEngine().gate.getProfile().isEmpty(), "a session without one forgets it: " + b->getEngine().gate.getProfile());
     // (one from before there was a window's part in it)
     b->setStateInformation (with.getData(), (int) with.getSize());
-    const auto bare = changed (with, [] (juce::XmlElement& root) { root.removeChildElement (root.getChildByName ("UI"), true); });
+    const auto bare = test::changed (with, [] (juce::XmlElement& root) { root.removeChildElement (root.getChildByName ("UI"), true); });
     b->setStateInformation (bare.getData(), (int) bare.getSize());
     test::check (b->getEngine().gate.getProfile().isEmpty(), "and so does one without the window's part: " + b->getEngine().gate.getProfile());
 });
@@ -366,7 +401,7 @@ static test::Suite oldGains ("state: Gain and Drive from before they had today's
     test::check (std::abs (test::get (*p, ids::ampGain) - 8.0f) < 0.006f && std::abs (test::get (*p, ids::ampMaster) - 3.0f) < 0.006f && std::abs (test::get (*p, ids::reaperDrive) - 6.0f) < 0.006f,
                  "a session restored in between is that session: " + values (*p));
 
-    // nor does what the host saves just then get anything from the preset
+    // a preset that is opened over a session the trees don't have yet counts, and what the host saves just then is all of it
     p->presets.loadPreset (0);
     std::thread ([&] { p->setStateInformation (session.getData(), (int) session.getSize()); }).join();
     p->presets.onPresetLoaded = [&] { std::thread ([&] { p->getStateInformation (saved); }).join(); inner(); };
@@ -375,8 +410,9 @@ static test::Suite oldGains ("state: Gain and Drive from before they had today's
     {
         auto a = test::prepared();
         a->setStateInformation (saved.getData(), (int) saved.getSize());
-        test::check (std::abs (test::get (*a, ids::ampGain) - 8.0f) < 0.006f && std::abs (test::get (*a, ids::ampMaster) - 3.0f) < 0.006f && std::abs (test::get (*a, ids::reaperDrive) - 6.0f) < 0.006f,
-                     "a session saved while a preset opens over it is that session: " + values (*a));
+        test::check (stands (*p, c, true) && stands (*a, c, true), "a preset opened over a session is that preset, and saved as it: " + values (*p) + "; " + values (*a));
+        test::runMessages (0.1);
+        test::check (stands (*p, c, true), "a moment later, too: " + values (*p));
     }
     p->getStateInformation (saved);
     p->presets.loadPreset (index);

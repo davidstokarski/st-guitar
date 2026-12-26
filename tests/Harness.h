@@ -45,6 +45,8 @@ std::unique_ptr<StGuitarProcessor> prepared (double sampleRate = 48000.0, int bl
 void waitForCab (StGuitarProcessor&);
 /** Runs the message loop, so that timers and what is put off for later get their turn. */
 void runMessages (double seconds);
+/** A saved session with something changed in it. */
+juce::MemoryBlock changed (const juce::MemoryBlock& saved, const std::function<void (juce::XmlElement&)>& change);
 /** What this system sends for a turn that a Mac would send like this: a mouse's notch is never smaller than 0.23 on Windows, and a
     trackpad's moves add up to four times as much there (ui/Wheel.h). */
 juce::MouseWheelDetails wheelMove (float dx, float dy, bool smooth = false, bool inertial = false, bool reversed = false);

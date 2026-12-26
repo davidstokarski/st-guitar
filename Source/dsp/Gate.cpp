@@ -104,7 +104,8 @@ void Gate::take (const GateParams& p) noexcept
             updateThresholds (c);
         }
 
-    if (! profileRestored.exchange (false, std::memory_order_acquire)) return;
+    uint8_t was = waits;
+    if (! restored.compare_exchange_strong (was, beingTaken, std::memory_order_acquire)) return;
     for (size_t i = 0; i < numChannels; ++i)
     {
         for (size_t k = 0; k < numStages; ++k) ch[i].noiseDb[k] = restoredNoise[i][k].load (std::memory_order_relaxed);
@@ -112,6 +113,8 @@ void Gate::take (const GateParams& p) noexcept
         updateThresholds (ch[i]);
         publish ((int) i);
     }
+    was = beingTaken;
+    restored.compare_exchange_strong (was, nothing, std::memory_order_release);        // (if a newer one has come meanwhile, that is next)
     both = both || ! agree();
 }
 
@@ -396,7 +399,7 @@ void Gate::watch (const float* const* x, int count) noexcept
 juce::String Gate::getProfile() const
 {
     // a restored profile the audio thread hasn't picked up yet (no playback since the session opened) is still the profile
-    const bool pending = profileRestored.load (std::memory_order_acquire);
+    const bool pending = restored.load (std::memory_order_acquire) != nothing;
     const auto& noise = pending ? restoredNoise : sharedNoise;
     const auto& learned = pending ? restoredLearned : sharedLearned;
     juce::StringArray rows;
@@ -428,7 +431,7 @@ void Gate::setProfile (const juce::String& text)
         }
         restoredLearned[i].store (valid, std::memory_order_relaxed);
     }
-    profileRestored.store (true, std::memory_order_release);
+    restored.store (waits, std::memory_order_release);
 }
 
 float Gate::getNoiseFloorDb() const noexcept

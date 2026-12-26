@@ -117,7 +117,8 @@ private:
     // shared with other threads
     std::array<std::array<std::atomic<float>, numStages>, numChannels> sharedNoise {}, restoredNoise {};
     std::array<std::atomic<bool>, numChannels> sharedLearned {}, restoredLearned {};
-    std::atomic<bool> profileRestored { false };
+    enum Restored : uint8_t { nothing, waits, beingTaken };
+    std::atomic<uint8_t> restored { nothing };      // until the shared ones have it, the restored ones are the profile
     std::array<std::atomic<float>, numStages> sharedGain {};
     std::atomic<float> open { 0.0f };
 

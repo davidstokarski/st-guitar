@@ -92,6 +92,7 @@ StGuitarProcessor::StGuitarProcessor()
     engine.preAnalyzer = &preAnalyzer;
     engine.postAnalyzer = &postAnalyzer;
     apvts.state.addListener (this);
+    addSessionListener (this);
     for (const auto& id : { ids::reverbHold, ids::gateListen }) apvts.addParameterListener (id, this);
     addListener (this);
     syncChain (apvts.state);
@@ -99,11 +100,8 @@ StGuitarProcessor::StGuitarProcessor()
     presets.loadPreset (1);                        // a new instance starts on the first preset (Heavy Rhythm), not on Init
     presets.onPresetLoaded = [this, before = presets.onPresetLoaded]
     {
-        const bool own = openOldPreset();
         if (before) before();
-        if (own) presets.sessionRestored();        // this is how it was saved: nothing in it is modified
         presetLoaded.store (true);
-        sessionCounts();                           // (once more, for one that was given while this went on)
     };
     restoring.store (false);
     startTimerHz (20);
@@ -112,8 +110,8 @@ StGuitarProcessor::StGuitarProcessor()
 StGuitarProcessor::~StGuitarProcessor()
 {
     stopTimer();
-    cancelPendingUpdate();
     removeListener (this);
+    removeSessionListener (this);
     for (const auto& id : { ids::reverbHold, ids::gateListen }) apvts.removeParameterListener (id, this);
     apvts.state.removeListener (this);
     unregisterInstance();
@@ -342,27 +340,22 @@ void StGuitarProcessor::treeChanged (const juce::ValueTree& part)
 {
     const bool chain = part.hasType (chainType), irs = part.hasType (irsType) || part.hasType (irType);
     syncWithTrees (chain, irs);
-    if ((chain || irs) && ! restoring.load()) edited.store (true);
+    if ((chain || irs) && ! restoring.load() && ! isTakingSession()) edited.store (true);
 }
 
 void StGuitarProcessor::valueTreeRedirected (juce::ValueTree&)
 {
-    if (! restoring.load())
+    if (isTakingSession())                         // what was done before it is gone, and it is no news to the host
     {
-        // (Init is the shell's, and all instances share it: it can't carry the mark itself)
-        const auto& all = presets.getPresets();
-        const int now = apvts.state.getProperty ("stPresetIndex", -1);
-        if (juce::isPositiveAndBelow (now, (int) all.size()) && all[(size_t) now].isFactory) markGains (apvts.state);
-        sessionCounts();
+        edited.store (false);
+        presetLoaded.store (false);
+    }
+    else if (! restoring.load())                   // a preset, also one that had to wait, or the other of A/B: it has another name
+    {
         edited.store (true);
+        presetLoaded.store (true);
     }
     syncWithTrees();
-}
-
-void StGuitarProcessor::sessionCounts()
-{
-    const juce::ScopedLock sl (sessionLock);
-    if (waiting != nullptr) waiting->mixed.store (true);
 }
 
 void StGuitarProcessor::syncWithTrees (bool chain, bool irs)
@@ -370,20 +363,30 @@ void StGuitarProcessor::syncWithTrees (bool chain, bool irs)
     // (each under a lock that a newer session needs before it can give its own to the sound: it always comes after this)
     if (chain)
     {
-        const juce::ScopedLock sl (sessionLock);
-        if (treesAreUpToDate()) syncChain (apvts.state);
+        const juce::ScopedLock sl (chainLock);
+        if (! isSessionWaiting()) syncChain (apvts.state);
     }
     if (irs)
     {
         const juce::ScopedLock sl (irLock);
-        if (treesAreUpToDate()) syncImpulseResponses (apvts.state);
+        if (! isSessionWaiting()) syncImpulseResponses (apvts.state);
     }
+}
+
+void StGuitarProcessor::sessionArrived (const juce::ValueTree& state)
+{
+    {
+        const juce::ScopedLock sl (chainLock);
+        syncChain (state);
+    }
+    syncImpulseResponses (state);
 }
 
 /** What the host can't see in the parameters, so that it asks to save the project: not while it restores one itself, and
     several changes at once are told once. */
 void StGuitarProcessor::tellHost()
 {
+    if (isSessionWaiting()) return;                                  // (it replaces what was done before it, see valueTreeRedirected; or this is told a moment later)
     const bool preset = presetLoaded.exchange (false);
     if (! edited.exchange (false) && ! preset) return;
     // (the latency hasn't changed, but one kind of host only looks at the state again when it is named)
@@ -391,133 +394,46 @@ void StGuitarProcessor::tellHost()
 }
 
 //==============================================================================
-void StGuitarProcessor::getStateInformation (juce::MemoryBlock& dest)
-{
-    if (juce::MessageManager::existsAndIsCurrentThread()) takeSession();
-    if (const auto session = waitingSession(); session != nullptr)
-    {
-        copyXmlToBinary (*session, dest);
-        return;
-    }
-    ProcessorBase::getStateInformation (dest);
-}
-
 void StGuitarProcessor::addToSession (juce::ValueTree& window) const
 {
     window.setProperty (gateProfile, engine.gate.getProfile(), nullptr);
 }
 
+void StGuitarProcessor::takeFromSession (const juce::ValueTree& window)
+{
+    engine.gate.setProfile (window[gateProfile].toString());
+}
+
+/** A session without a noise profile, or without this part at all, still ends the one the gate has. */
+void StGuitarProcessor::prepareWindow (juce::ValueTree& window) const
+{
+    const auto profile = window[gateProfile].toString();
+    if (! window.isValid()) window = copyUiState();
+    window.setProperty (gateProfile, profile, nullptr);
+}
+
 void StGuitarProcessor::setStateInformation (const void* data, int size)
 {
-    auto xml = getXmlFromBinary (data, size);
-    if (xml == nullptr || ! xml->hasTagName ("STPluginState")) return;
-    auto session = std::make_shared<Session>();
-    if (auto* saved = xml->getChildByName (stateType))
+    ProcessorBase::setStateInformation (data, size);
+    if (juce::MessageManager::existsAndIsCurrentThread()) applyPendingChanges();
+}
+
+void StGuitarProcessor::prepareState (juce::ValueTree& state, const juce::ValueTree& saved, Origin from) const
+{
+    if (from != Origin::factoryPreset)
     {
-        auto& state = session->state = juce::ValueTree::fromXml (*saved);
-        rescaleOldGains (state, state);
-        markGains (state);
-        fillIn (state, state, true);
-        repair (state);
-        turnOldPhasesBack (state);
+        rescaleOldGains (state, saved);
+        fillIn (state, saved, from == Origin::session);
+    }
+    markGains (state);
+    repair (state);                                // sessions and presets are files that can be broken
+    turnOldPhasesBack (state);
+    if (from == Origin::session)
         for (const auto& id : { ids::gateListen, ids::reverbHold }) setIn (state, id, 0.0f);    // they belong to an open panel and to a moment, not to a session
-        xml->removeChildElement (saved, true);
-    }
-    const auto* window = xml->getChildByName (uiState.getType());
-    const auto profile = window != nullptr ? window->getStringAttribute (gateProfile) : juce::String();
-    session->window = std::move (xml);
-
-    const bool here = juce::MessageManager::existsAndIsCurrentThread();
-    {
-        const juce::ScopedLock sl (sessionLock);
-        ++giving;
-        // what the message thread is taking just now would come in between: a moment's wait, and an end to it should that thread wait for this one
-        for (int ms = 0; taken != nullptr && ! here && ms < 100; ++ms)
-        {
-            const juce::ScopedUnlock su (sessionLock);
-            juce::Thread::sleep (1);
-        }
-        session->mixed = giving > 1 || taken != nullptr;
-        waiting = session;
-        engine.gate.setProfile (profile);
-    }
-    if (session->state.isValid())
-    {
-        for (const auto& child : session->state)
-            if (auto* p = parameterOf (child))
-                if (const float to = p->convertTo0to1 (child[valueProperty]); ! juce::approximatelyEqual (p->getValue(), to)) p->setValueNotifyingHost (to);
-        syncChain (session->state);
-        syncImpulseResponses (session->state);
-    }
-    {
-        const juce::ScopedLock sl (sessionLock);
-        --giving;
-    }
-    triggerAsyncUpdate();
-    if (here) takeSession();
-}
-
-std::unique_ptr<juce::XmlElement> StGuitarProcessor::waitingSession() const
-{
-    std::shared_ptr<const Session> session;
-    bool heard = false;
-    {
-        const juce::ScopedLock sl (sessionLock);
-        session = waiting;
-        heard = giving == 0;
-    }
-    if (session == nullptr) return nullptr;
-    auto xml = std::make_unique<juce::XmlElement> (*session->window);
-    if (session->state.isValid())
-    {
-        auto state = session->state.createCopy();
-        if (heard && ! session->mixed) keepCurrentValues (state);
-        xml->addChildElement (state.createXml().release());
-    }
-    if (auto* window = xml->getChildByName (uiState.getType())) window->setAttribute (gateProfile, engine.gate.getProfile());
-    return xml;
-}
-
-void StGuitarProcessor::takeSession()
-{
-    std::shared_ptr<const Session> session;
-    {
-        const juce::ScopedLock sl (sessionLock);
-        if (waiting == nullptr || giving > 0 || taken != nullptr) return;       // (who is giving one asks again when it is done)
-        session = taken = waiting;
-    }
-    juce::MemoryBlock window;
-    copyXmlToBinary (*session->window, window);
-    restoring.store (true);
-    if (session->state.isValid())
-    {
-        auto state = session->state.createCopy();
-        if (! session->mixed) keepCurrentValues (state);        // (right before they are set, for the host may be automating)
-        apvts.replaceState (state);
-    }
-    ProcessorBase::setStateInformation (window.getData(), (int) window.getSize());
-    edited.store (false);
-    presetLoaded.store (false);
-    restoring.store (false);
-    {
-        const juce::ScopedLock sl (sessionLock);
-        if (waiting == taken) waiting = nullptr;
-        taken = nullptr;
-    }
-    applyPendingChanges();
-}
-
-bool StGuitarProcessor::treesAreUpToDate() const
-{
-    const juce::ScopedLock sl (sessionLock);
-    return waiting == nullptr || waiting == taken;
 }
 
 void StGuitarProcessor::stateRestored()
 {
-    repair (apvts.state);                          // presets, too, are files that can be broken
-    turnOldPhasesBack (apvts.state);
-    markGains (apvts.state);
     syncWithTrees();
     applyPendingChanges();
 }
@@ -547,14 +463,6 @@ void StGuitarProcessor::repair (juce::ValueTree state) const
         if (const auto* p = parameterOf (child))
             if (! child.hasProperty (valueProperty) || ! std::isfinite (p->convertTo0to1 (child[valueProperty])))
                 child.setProperty (valueProperty, p->convertFrom0to1 (p->getDefaultValue()), nullptr);
-}
-
-void StGuitarProcessor::keepCurrentValues (juce::ValueTree state) const
-{
-    for (auto child : state)
-        if (const auto* p = parameterOf (child))
-            if (std::abs (p->convertTo0to1 (child[valueProperty]) - p->getValue()) > 1.0e-6f)
-                child.setProperty (valueProperty, p->convertFrom0to1 (p->getValue()), nullptr);
 }
 
 /** Until the cab lined its mics up, Phase was there (and on in the presets) against the later mic's delay. Without that delay it
@@ -605,28 +513,6 @@ void StGuitarProcessor::fillIn (juce::ValueTree state, const juce::ValueTree& sa
         const auto old = std::find_if (std::begin (asItWas), std::end (asItWas), [p] (const auto& a) { return a.first == p->paramID; });
         setIn (state, p->paramID, old != std::end (asItWas) ? old->second : p->convertFrom0to1 (p->getDefaultValue()));
     }
-}
-
-/** The user's own presets, from before a parameter existed or had today's scale. What is put right goes in all at once: a host
-    that saves on another thread meanwhile gets the preset as it was or as it is now. */
-bool StGuitarProcessor::openOldPreset()
-{
-    const auto& all = presets.getPresets();
-    const int now = presets.getCurrentIndex();
-    auto state = apvts.copyState();
-    auto saved = state;                                             // (one from another folder isn't in the list)
-    if (juce::isPositiveAndBelow (now, (int) all.size()))
-    {
-        if (all[(size_t) now].isFactory) return false;
-        if (const auto xml = juce::XmlDocument::parse (all[(size_t) now].file); xml != nullptr && xml->getFirstChildElement() != nullptr)
-            saved = juce::ValueTree::fromXml (*xml->getFirstChildElement());
-    }
-    saved = saved.createCopy();
-    rescaleOldGains (state, saved);
-    markGains (state);
-    fillIn (state, saved, false);
-    if (! state.isEquivalentTo (apvts.state)) apvts.replaceState (state);
-    return true;
 }
 
 //==============================================================================

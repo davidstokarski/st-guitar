@@ -167,10 +167,14 @@ In `apvts.state` besides the parameters (they belong to presets): `pedals` (the 
 In `uiState` (the session's): the view, the EQ's chosen band, display range and analyser, the noise the gate has learned and its display's
 time, the cab link, the path of each side's impulse-response file (`irFileL`, `irFileR`; only to find the files beside it).
 
-- **Sessions.** Hosts save and restore on any thread and may render at once. `setStateInformation` puts a session right in a tree of its
-  own (missing parameters, broken values, Delta and Hold off) and gives all of it to the sound before it returns. `apvts.state` and
-  `uiState` belong to the message thread: called there they have the session at once, called elsewhere they follow with its next turn,
-  and what the host has automated by then stays.
+- **Sessions.** Hosts save and restore on any thread and may render at once. The shell does it (`st::ProcessorBase`; its
+  ARCHITECTURE.md, "State"); ST Guitar has no mechanism of its own. `prepareState` puts a session or preset right before anything
+  hears of it (missing parameters, broken values, and in a session Delta and Hold off); `sessionArrived` gives the sound the
+  board, the rack and the impulse responses, and `takeFromSession` the gate its noise, before `setStateInformation` returns.
+  `apvts.state` and `uiState` belong to the message thread: called there they have the session at once, called elsewhere they
+  follow with its next turn, and what the host has automated by then stays. What is done in the window in between finds the
+  session: undo has nothing to take back, a saved preset is all of it, and a preset or A/B that is opened then is the later one
+  and counts.
 - **Saved before a parameter existed.** A session or user preset without some of today's parameters opens with the sound it had:
   `StGuitarProcessor::fillIn` gives `dly_mod` 0 and `in_channel` Stereo, and everything else its default. A new parameter whose default
   changes the sound gets a line in that table. (The Doubler opens as today's.)

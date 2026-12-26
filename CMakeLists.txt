@@ -17,7 +17,15 @@ if(ST_SHELL_DIR STREQUAL "" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../st-shell/CM
     set(ST_SHELL_DIR "${CMAKE_CURRENT_LIST_DIR}/../st-shell")
 endif()
 
-if(NOT ST_SHELL_DIR STREQUAL "" AND NOT EXISTS "${ST_SHELL_DIR}/modules/st_shell/ui/FrostPane.h")
+# (the newest thing of the shell's that ST Guitar needs)
+set(ST_SHELL_IS_NEW "yes")
+if(NOT ST_SHELL_DIR STREQUAL "")
+    set(ST_SHELL_IS_NEW "")
+    if(EXISTS "${ST_SHELL_DIR}/modules/st_shell/state/ProcessorBase.h")
+        file(STRINGS "${ST_SHELL_DIR}/modules/st_shell/state/ProcessorBase.h" ST_SHELL_IS_NEW REGEX "takeFromSession")
+    endif()
+endif()
+if(NOT ST_SHELL_IS_NEW)
     message(FATAL_ERROR "The st-shell at ${ST_SHELL_DIR} is too old for ST Guitar: update it to the "
                         "newest main.")
 endif()

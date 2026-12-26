@@ -194,6 +194,15 @@ static int run (int argc, char** argv)
     return failed == 0 && ran > 0 ? 0 : 1;
 }
 
+juce::MemoryBlock changed (const juce::MemoryBlock& saved, const std::function<void (juce::XmlElement&)>& change)
+{
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+    change (*xml);
+    juce::MemoryBlock to;
+    juce::AudioProcessor::copyXmlToBinary (*xml, to);
+    return to;
+}
+
 void runMessages (double seconds)
 {
    #if JUCE_MAC

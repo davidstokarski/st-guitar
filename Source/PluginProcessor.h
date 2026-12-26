@@ -5,7 +5,7 @@
 /** ST Guitar. Everything that belongs to a preset lives in apvts.state: the parameters, the board and the rack (child CHAIN,
     properties `pedals` and `rack`) and the impulse responses loaded from files (child IRS, an IR child per side). The view and
     the EQ's chosen band live in uiState (ui/ViewState.h). */
-class StGuitarProcessor : public st::ProcessorBase, private juce::Timer, private juce::AsyncUpdater, private juce::ValueTree::Listener,
+class StGuitarProcessor : public st::ProcessorBase, private juce::Timer, private juce::ValueTree::Listener, private st::SessionListener,
                           private juce::AudioProcessorValueTreeState::Listener, private juce::AudioProcessorListener
 {
 public:
@@ -75,12 +75,13 @@ public:
 
     // Hosts save and restore on any thread, and may render the moment a session is restored. So setStateInformation gives all of
     // it to the sound (the parameters, the board, the rack, the impulse responses, the gate's noise) before it returns, on
-    // whatever thread. The state's trees belong to the message thread: called there, they have it as well; called elsewhere, they
-    // follow with the message thread's next turn, and what the host has automated by then stays.
-    void getStateInformation (juce::MemoryBlock&) override;
+    // whatever thread. The trees follow as the shell does it (st::ProcessorBase).
     void setStateInformation (const void*, int) override;
+    void prepareState (juce::ValueTree& state, const juce::ValueTree& saved, Origin) const override;
+    void prepareWindow (juce::ValueTree& window) const override;
     void stateRestored() override;
     void addToSession (juce::ValueTree& window) const override;
+    void takeFromSession (const juce::ValueTree& window) override;
 
     // Names in apvts.state
     static inline const juce::Identifier chainType { "CHAIN" }, pedalsProperty { "pedals" }, rackProperty { "rack" };
@@ -118,6 +119,7 @@ private:
     } refs;
 
     std::atomic<uint64_t> boardCode { 0 }, rackCode { 0 };
+    juce::CriticalSection chainLock;                           // while the sound is given the board and the rack
     juce::CriticalSection irLock;                              // for irKeys and what goes with them to the cab
     std::array<juce::String, stg::limits::numSides> irKeys;    // what the cab has been given, to skip decoding it again
     std::array<std::atomic<float>, stg::limits::numSides> irSeconds {};      // how long they are, for the tail
@@ -132,31 +134,13 @@ private:
     // for the host, which can't see it: the board, the rack or an impulse response has changed; a preset has been loaded
     std::atomic<bool> restoring { true }, edited { false }, presetLoaded { false };
 
-    /** What setStateInformation was given, put right; nobody changes it after that (but for `mixed`). */
-    struct Session
-    {
-        juce::ValueTree state;                      // not valid when it has none
-        std::unique_ptr<juce::XmlElement> window;   // the rest of it: the window's part
-        mutable std::atomic<bool> mixed { false };  // others set the parameters at the same time: only what it says itself counts
-    };
-    juce::CriticalSection sessionLock;              // for these three; held for a moment only, never while anyone is called
-    std::shared_ptr<const Session> waiting;         // the last one that was set, until the trees have it
-    std::shared_ptr<const Session> taken;           // the one the message thread is giving to the trees right now
-    int giving = 0;                                 // how many threads are giving one to the sound right now: none is taken meanwhile
-    /** Message thread: gives the trees the session that waits, if one does. */
-    void takeSession();
-    void handleAsyncUpdate() override { takeSession(); }
-    /** A preset or the other of A/B was put in while a session waits: that one's own values count, not what the parameters are now. */
-    void sessionCounts();
-    /** The session that waits, as it would be saved now; none: the trees have everything. */
-    std::unique_ptr<juce::XmlElement> waitingSession() const;
+    /** On the thread that restores: the board, the rack and the impulse responses of a session, before the trees have them. */
+    void sessionArrived (const juce::ValueTree& state) override;
     /** Message thread: gives the sound the board and the rack, and the impulse responses, that are in the trees; but while a session
         waits, the sound keeps those of that one. */
     void syncWithTrees (bool chain = true, bool irs = true);
-    bool treesAreUpToDate() const;
 
     // These work on any state: one of their own on any thread, or apvts.state on the message thread (its parameters follow).
-    const juce::Identifier stateType { apvts.state.getType() };
     static inline const juce::Identifier paramType { "PARAM" }, idProperty { "id" }, valueProperty { "value" };
     /** The parameter whose value a child of the state holds, or null. */
     juce::RangedAudioParameter* parameterOf (const juce::ValueTree& child) const;
@@ -167,8 +151,6 @@ private:
     static void setIn (juce::ValueTree state, const juce::String& id, float value);
     /** A value that can't be one becomes the default. */
     void repair (juce::ValueTree state) const;
-    /** Writes what the parameters are now over the values. */
-    void keepCurrentValues (juce::ValueTree state) const;
     static void turnOldPhasesBack (juce::ValueTree state);
     /** Puts what was saved while Tight's Gain and the Reaper's Drive had other scales on today's, with the sound it had. */
     void rescaleOldGains (juce::ValueTree state, const juce::ValueTree& saved) const;
@@ -176,7 +158,6 @@ private:
     void fillIn (juce::ValueTree state, const juce::ValueTree& saved, bool isSession) const;
 
     juce::ValueTree chainTree();
-    bool openOldPreset();
     std::atomic<bool> couldHold { false };       // when the timer last looked
     std::atomic<float> holdNow { 0.0f };         // as set by anything but undo and redo
     void letGoOfHold();

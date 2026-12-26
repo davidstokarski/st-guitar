@@ -2,6 +2,8 @@
 #include "Phrases.h"
 #include <dsp/Gate.h>
 #include <dsp/Shifter.h>
+#include <atomic>
+#include <thread>
 
 // The gate on a guitar that dies away, is played softly, is stopped, or only hums; and how the shifter hears a pick and keeps a
 // chord's notes. The gate's plain numbers (how much, how fast, Release, Delta) are in FxTests.cpp.
@@ -379,6 +381,49 @@ test::Suite sOneAgain ("gate: one channel again once both sides are the same, bu
         for (int k = 0; k < 750; ++k) one->process (now, 64, {});
         check (one->getProfile() == learned, juce::String (one == &g ? "the host's reset" : "a new session") + " and a second of silence: the right side's noise is " + num (rightNoise (*one)) + " dB instead of " + num (own));
     }
+});
+
+test::Suite sSaved ("gate: a noise that a session brings is saved whole, also while the audio thread is taking it", []
+{
+    Gate g;
+    g.prepare (48000.0);
+    std::atomic<bool> stop { false };
+    std::atomic<int> blocks { 0 };
+    std::thread audio ([&]
+    {
+        juce::ScopedNoDenormals quick;
+        float quiet[2][32] {};
+        for (; ! stop.load(); ++blocks) { float* x[2] { quiet[0], quiet[1] }; g.process (x, 32, {}); }
+    });
+    while (blocks.load() == 0) std::this_thread::yield();
+    // each a noise of its own: another's, half of one and none are all wrong
+    const juce::String profiles[] { "-73.7 -80.0 -81.0 -82.0 -83.0 -84.0|-73.7 -80.0 -81.0 -82.0 -83.0 -84.0", "", "-55.5 -60.0 -61.0 -62.0 -63.0 -64.0|-55.5 -60.0 -61.0 -62.0 -63.0 -64.0" };
+    int wrong = 0;
+    juce::String first;
+    for (int i = 0; i < 60000; ++i)
+    {
+        const auto& given = profiles[i % 3];
+        g.setProfile (given);
+        for (int k = 0; k < 3; ++k)
+            if (const auto now = g.getProfile(); now != given) { if (++wrong == 1) first = now + " instead of " + given; }
+    }
+    stop = true;
+    audio.join();
+    check (wrong == 0, juce::String (wrong) + " of 180000 are another one's, or half of it: " + first);
+
+    // and once it has it, what it learns from then on is saved
+    Gate later;
+    later.prepare (48000.0);
+    later.setProfile (profiles[0]);
+    juce::Random random (1);
+    for (int i = 0; i < 48000 * 3 / 32; ++i)
+    {
+        float l[32], r[32];
+        for (int k = 0; k < 32; ++k) l[k] = r[k] = 0.0008f * (random.nextFloat() - 0.5f) + 0.0006f * std::sin (6.2831853f * 50.0f * (float) (i * 32 + k) / 48000.0f);
+        float* x[2] { l, r };
+        later.process (x, 32, {});
+    }
+    check (later.getProfile() != profiles[0] && later.getProfile().isNotEmpty(), "3 s of another hum, and it still says the session's: " + later.getProfile());
 });
 
 //==============================================================================

@@ -4,7 +4,8 @@ ST Guitar is the guitar amp plug-in of the ST family: pedals, an amp head, its c
 effects, each in its own view. Built on the shared module in `../st-shell` (https://github.com/davidstokarski/st-shell).
 
 It builds against st-shell's **main**: a checkout next to this one (`../st-shell`) is used as it is, otherwise it is fetched.
-`-DST_SHELL_DIR=<path>` names another one. An older shell without the silk style stops the configuration with a message.
+`-DST_SHELL_DIR=<path>` names another one. A shell without the newest thing that ST Guitar needs of it (CMakeLists.txt) stops the
+configuration with a message.
 
 Read first: [docs/SPEC.md](docs/SPEC.md) (what is built, the parameters, the state, where things are, the rules),
 [docs/FOUNDATION.md](docs/FOUNDATION.md) (how the parts fit together, how to add one), the pictures in `docs/design` and their sources in `docs/design/mockup`, then the shell's `CLAUDE.md`, `docs/DESIGN.md` ("Silk style") and

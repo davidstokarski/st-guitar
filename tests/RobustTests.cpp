@@ -467,6 +467,18 @@ namespace
                 ids.add (dynamic_cast<juce::AudioProcessorParameterWithID&> (*a.getParameters()[i]).paramID);
         return ids;
     }
+    juce::String boardInState (StGuitarProcessor& p) { return p.apvts.state.getChildWithName (StGuitarProcessor::chainType)[StGuitarProcessor::pedalsProperty].toString(); }
+    /** What isn't as in another instance: what can be heard, and what the state says. */
+    juce::String notAs (StGuitarProcessor& p, StGuitarProcessor& w, bool state)
+    {
+        auto what = different (p, w);
+        const auto name = [] (StGuitarProcessor& q) { const auto file = q.getEngine().cab.getImpulseResponse (0); return file != nullptr ? file->name : juce::String(); };
+        if (p.getBoard() != w.getBoard() || p.getRack() != w.getRack()) what.add ("the board or the rack");
+        if (name (p) != w.getImpulseResponseName (0)) what.add ("the file");
+        if (state && p.getImpulseResponseName (0) != w.getImpulseResponseName (0)) what.add ("the file in the state");
+        if (state && boardInState (p) != toText (w.getBoard())) what.add ("the board in the state");
+        return what.joinIntoString (", ");
+    }
 }
 
 static test::Suite elsewhere ("robust: a session restored on a thread of the host is heard at once, and touches the state on the message thread alone", []
@@ -572,18 +584,7 @@ static test::Suite overlapping ("robust: whatever a host does while a session is
         want[k]->setStateInformation (saved[k].getData(), (int) saved[k].getSize());
     }
     const auto set = [&saved] (StGuitarProcessor& p, size_t k) { p.setStateInformation (saved[k].getData(), (int) saved[k].getSize()); };
-    // what isn't as in a new instance with that session: what can be heard, and what the state says
-    const auto wrong = [&want] (StGuitarProcessor& p, size_t k, bool state)
-    {
-        auto& w = *want[k];
-        auto what = different (p, w);
-        const auto file = p.getEngine().cab.getImpulseResponse (0);
-        if (p.getBoard() != w.getBoard() || p.getRack() != w.getRack()) what.add ("the board or the rack");
-        if (file == nullptr || file->name != w.getImpulseResponseName (0)) what.add ("the file");
-        if (state && p.getImpulseResponseName (0) != w.getImpulseResponseName (0)) what.add ("the file in the state");
-        if (state && p.apvts.state.getChildWithName (StGuitarProcessor::chainType)[StGuitarProcessor::pedalsProperty].toString() != toText (w.getBoard())) what.add ("the board in the state");
-        return what.joinIntoString (", ");
-    };
+    const auto wrong = [&want] (StGuitarProcessor& p, size_t k, bool state) { return notAs (p, *want[k], state); };
     const auto waitFor = [] (const std::atomic<bool>& done)
     {
         for (int ms = 0; ms < 3000 && ! done.load(); ++ms) juce::Thread::sleep (1);
@@ -690,6 +691,215 @@ static test::Suite overlapping ("robust: whatever a host does while a session is
     test::check (heard.isEmpty(), "not heard at once " + juce::String (heard.size()) + " times: " + heard[0]);
     test::check (kept.isEmpty(), "saved without all of it " + juce::String (kept.size()) + " times: " + kept[0]);
     test::check (lost == 0, "automation was lost " + juce::String (lost) + " times");
+});
+
+static test::Suite between ("robust: what is done in the window while a session is on its way finds that session, all of it", []
+{
+    juce::MemoryBlock before, session;
+    auto want = test::prepared();
+    {
+        auto a = test::prepared();
+        a->presets.loadPreset (2);
+        a->setBoard (boardFromText ("chug,bend"));
+        a->getStateInformation (before);
+        a->presets.loadPreset (9);
+        setAll (*a, { { ids::ampGain, 8.0f }, { ids::ampMaster, 3.0f }, { ids::delayTime, 512.0f } });
+        a->setBoard (boardFromText ("growl,drive"));
+        a->setImpulseResponse (0, "Room", 44100.0, response (0.1, 44100.0, 5));
+        a->setUiScale (1.5f);
+        a->getStateInformation (session);
+        want->setStateInformation (session.getData(), (int) session.getSize());
+    }
+    const auto name = want->presets.getCurrentName();
+    // another project is open, and has something to undo and to redo; then the session comes, and the message thread hasn't heard of it
+    const auto after = [&] (const juce::String& what, const std::function<void (StGuitarProcessor&)>& does)
+    {
+        auto p = test::prepared();
+        p->setStateInformation (before.getData(), (int) before.getSize());
+        runMessages (0.05);
+        for (float gain : { 4.0f, 5.0f })
+        {
+            p->beginUndoStep ("Gain");
+            test::set (*p, ids::ampGain, gain);
+            p->apvts.copyState();
+        }
+        p->undoLastStep();
+        restoreElsewhere (*p, session);
+        does (*p);
+        runMessages (0.1);
+        test::check (notAs (*p, *want, true).isEmpty() && p->presets.getCurrentName() == name, what + ": not the session's: " + notAs (*p, *want, true));
+        return p;
+    };
+    after ("nothing", [] (StGuitarProcessor&) {});
+    after ("undo", [] (StGuitarProcessor& p) { p.undoLastStep(); });
+    after ("redo", [] (StGuitarProcessor& p) { p.redoLastStep(); });
+    after ("A/B and back", [] (StGuitarProcessor& p) { p.ab.toggle(); test::set (p, ids::ampGain, 1.0f); p.setBoard (BoardOrder()); p.ab.toggle(); });
+    int width = 0;
+    after ("the window", [&width] (StGuitarProcessor& p) { std::unique_ptr<juce::AudioProcessorEditor> e (p.createEditor()); width = e->getWidth(); });
+    std::unique_ptr<juce::AudioProcessorEditor> open (want->createEditor());
+    test::check (width == open->getWidth(), "the window has the session's size: " + juce::String (width) + " of " + juce::String (open->getWidth()));
+    open.reset();
+    juce::String told;
+    after ("the preset's name", [&told] (StGuitarProcessor& p) { std::thread ([&] { told = p.getProgramName (0); }).join(); });
+    test::check (told == name, "the host is told the session's preset: " + told);
+
+    // a preset or an A/B is the user's, and later: that counts
+    auto preset = test::prepared(), p = test::prepared();
+    p->setStateInformation (before.getData(), (int) before.getSize());
+    preset->presets.loadPreset (5);
+    restoreElsewhere (*p, session);
+    p->presets.loadPreset (5);
+    runMessages (0.1);
+    test::check (notAs (*p, *preset, true).isEmpty(), "a preset opened just then is that preset, not there: " + notAs (*p, *preset, true));
+
+    // a session that comes in the middle of a preset replaces it: that is no news to the host, which has just restored it
+    struct Inside : juce::AudioProcessorListener
+    {
+        std::function<void()> then;
+        int told = 0;
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { if (then) std::exchange (then, {})(); }
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { if (d.nonParameterStateChanged || d.programChanged) ++told; }
+    } inside;
+    p = test::prepared();
+    p->setStateInformation (before.getData(), (int) before.getSize());
+    runMessages (0.2);
+    p->addListener (&inside);
+    inside.then = [&] { restoreElsewhere (*p, session); };
+    p->presets.loadPreset (5);
+    runMessages (0.3);
+    test::check (notAs (*p, *want, true).isEmpty() && inside.told == 0, "a session in the middle of a preset stays, and the host isn't told of a change: " + juce::String (inside.told) + " times; not there: " + notAs (*p, *want, true));
+    p->presets.loadPreset (5);
+    runMessages (0.3);
+    test::check (inside.told > 0, "of a preset after it, it is");
+    inside.told = 0;
+    p->presets.loadPreset (4);
+    restoreElsewhere (*p, session);
+    runMessages (0.3);
+    test::check (notAs (*p, *want, true).isEmpty() && inside.told == 0, "nor of a session right after a preset: " + juce::String (inside.told) + " times; not there: " + notAs (*p, *want, true));
+
+    // a preset that has to wait for another one to be through is still the user's: the host is told of it
+    inside.told = 0;
+    inside.then = [&] { p->presets.loadPreset (5); };
+    p->presets.loadPreset (4);
+    runMessages (0.3);
+    test::check (p->presets.getCurrentName() == preset->presets.getCurrentName() && inside.told > 0, "of a preset in the middle of another one the host is told: " + p->presets.getCurrentName() + ", " + juce::String (inside.told) + " times");
+    p->removeListener (&inside);
+
+    // what the window does to the sound itself leaves a session that waits alone
+    p = test::prepared();
+    restoreElsewhere (*p, session);
+    p->setBoard (boardFromText ("chug"));
+    p->setImpulseResponse (0, "Mine", 48000.0, response (0.02, 48000.0, 1));
+    const auto plays = [&p] { const auto file = p->getEngine().cab.getImpulseResponse (0); return toText (p->getBoard()) + " " + (file != nullptr ? file->name : juce::String ("no file")); };
+    const auto at = plays();
+    runMessages (0.1);
+    test::check (at == toText (boardFromText ("growl,drive")) + " Room" && plays() == at, "another board and file just then: " + at + ", then " + plays());
+
+    // a session without a window part leaves the window as it is
+    p = test::prepared();
+    p->uiState.setProperty ("mine", "kept", nullptr);
+    restoreElsewhere (*p, test::changed (session, [] (juce::XmlElement& root) { root.deleteAllChildElementsWithTagName ("UI"); }));
+    runMessages (0.1);
+    test::check (p->uiState["mine"] == "kept" && p->presets.getCurrentName() == name, "without a window part it stays: " + p->uiState["mine"].toString());
+
+    if (! test::homeIsScratch()) return test::skip ("saving a preset");
+    p = after ("saving a preset", [&name] (StGuitarProcessor& q) { q.presets.saveUserPreset (name); });
+    auto again = test::prepared();
+    const int index = p->presets.getCurrentIndex();
+    test::check (again->presets.loadPresetFile (p->presets.getPresets()[(size_t) index].file), "the preset can be opened");
+    test::check (notAs (*again, *want, true).isEmpty(), "and is all of the session, not there: " + notAs (*again, *want, true));
+    p->presets.deleteUserPreset (index);
+});
+
+static test::Suite whole ("robust: what a host saves on a thread of its own is one state, all of it, whatever is opened meanwhile", []
+{
+    // what is told apart: the gain, the board, the file, the mark that says which scale the gain has, and the noise the gate has learned
+    const auto look = [] (const juce::MemoryBlock& m)
+    {
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize());
+        const auto* s = xml->getChildByName ("STATE");
+        const auto* board = s->getChildByName (StGuitarProcessor::chainType);
+        const auto* files = s->getChildByName (StGuitarProcessor::irsType);
+        const auto* file = files != nullptr ? files->getFirstChildElement() : nullptr;
+        return juce::String (s->getChildByAttribute ("id", ids::ampGain)->getDoubleAttribute ("value"), 2) + " " + (board != nullptr ? board->getStringAttribute ("pedals") : juce::String ("-"))
+             + " " + (file != nullptr ? file->getStringAttribute ("name") : juce::String ("-")) + (s->getChildByName ("GAINS") != nullptr ? " marked" : "")
+             + " " + xml->getChildByName ("UI")->getStringAttribute ("gateProfile").substring (0, 5);
+    };
+    std::array<juce::MemoryBlock, 2> sessions;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        auto a = test::prepared();
+        test::set (*a, ids::ampGain, k == 0 ? 8.0f : 2.0f);
+        a->setBoard (boardFromText (k == 0 ? "growl,drive" : "chug,bend"));
+        a->setImpulseResponse (0, k == 0 ? "A" : "B", 48000.0, response (0.02, 48000.0, (int) k));
+        if (k == 0) a->getEngine().gate.setProfile ("-73.7 -80.0 -81.0 -82.0 -83.0 -84.0|-73.7 -80.0 -81.0 -82.0 -83.0 -84.0");
+        a->getStateInformation (sessions[k]);
+    }
+    auto p = test::prepared();
+    const auto set = [&] (int k) { p->setStateInformation (sessions[(size_t) k].getData(), (int) sessions[(size_t) k].getSize()); };
+    // one of the user's from before the gain had today's scale
+    int old = -1;
+    if (test::homeIsScratch())
+    {
+        set (0);
+        p->presets.saveUserPreset ("Before");
+        old = p->presets.getCurrentIndex();
+        const auto path = p->presets.getPresets()[(size_t) old].file;
+        const auto file = juce::XmlDocument::parse (path);
+        auto* state = file->getFirstChildElement();
+        state->removeChildElement (state->getChildByName ("GAINS"), true);
+        file->writeTo (path);
+    }
+    int nth = 0;                                   // (so that the two of A/B differ)
+    const std::function<void()> steps[] { [&] { set (0); }, [&] { set (1); }, [&] { p->presets.loadPreset (3); }, [&] { p->presets.loadPreset (0); },
+                                          [&] { p->presets.loadPreset (old >= 0 ? old : 4); }, [&] { p->ab.toggle(); }, [&] { set (nth++ % 2); }, [&] { p->ab.toggle(); } };
+    juce::StringArray known;
+    juce::MemoryBlock now;
+    set (1);
+    for (int round = 0; round < 2; ++round)
+        for (auto& step : steps) { step(); p->getStateInformation (now); known.addIfNotAlreadyThere (look (now)); }
+
+    // the host's callback waits for its saving thread
+    struct Inside : juce::AudioProcessorListener
+    {
+        std::function<void()> then;
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { if (then) std::exchange (then, {})(); }
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+    } inside;
+    p->addListener (&inside);
+    int stuck = 0, reached = 0;
+    juce::StringArray halves;
+    for (auto& step : steps)
+    {
+        std::thread host;
+        std::atomic<bool> done { false };
+        inside.then = [&]
+        {
+            ++reached;
+            host = std::thread ([&] { juce::MemoryBlock m; p->getProgramName (0); p->getStateInformation (m); if (! known.contains (look (m))) halves.add (look (m)); done = true; });
+            for (int ms = 0; ms < 3000 && ! done.load(); ++ms) juce::Thread::sleep (1);
+            if (! done.load()) ++stuck;
+        };
+        step();
+        inside.then = nullptr;
+        if (host.joinable()) host.join();
+    }
+    p->removeListener (&inside);
+    test::check (reached == (int) std::size (steps), "the host is called in " + juce::String (reached) + " of " + juce::String ((int) std::size (steps)) + " steps");
+    test::check (stuck == 0, "a host that waits for its saving thread was stuck " + juce::String (stuck) + " times");
+
+    std::atomic<bool> stop { false };
+    std::atomic<int> saves { 0 };
+    std::thread host ([&] { for (juce::MemoryBlock m; ! stop.load(); ++saves) { p->getStateInformation (m); if (const auto s = look (m); ! known.contains (s)) halves.add (s); } });
+    const auto start = juce::Time::getMillisecondCounter();
+    int changes = 0;
+    const auto goesOn = [&] { const auto ms = juce::Time::getMillisecondCounter() - start; return ms < 2000 || ((changes <= 50 || saves.load() <= 50) && ms < 60000); };       // (however slow the machine)
+    for (; goesOn(); ++changes) { steps[(size_t) changes % std::size (steps)](); runMessages (0.001); }
+    stop = true;
+    host.join();
+    if (old >= 0) p->presets.deleteUserPreset (old);
+    test::check (known.size() >= 4 && saves > 50 && changes > 50, juce::String (known.size()) + " states, " + juce::String (changes) + " changes, " + juce::String (saves.load()) + " saves");
+    test::check (halves.isEmpty(), juce::String (halves.size()) + " of " + juce::String (saves.load()) + " saves are none of these: " + halves[0] + " (" + known.joinIntoString ("; ") + ")");
 });
 
 //==============================================================================
