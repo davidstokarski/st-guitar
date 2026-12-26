@@ -364,8 +364,8 @@ void AmpArt::buildReaperFlow()
                            const float v = juce::jlimit (0.0f, 1.0f, (q.y - w.getY()) / w.getHeight());
                            return P (offEdges (w, q, 16.0f, 1.0f).x * (0.12f + 0.88f * std::pow (v, 1.3f)) * ease (1.0f, 22.0f, distanceTo (still, q)), 0.0f);
                        },
-                       { { 9.0, [] (P) { return P (1.7f, 0.0f); }, [w] (P q) { return 1.3f * (q.x - w.getX()) / w.getWidth() - 0.22f * (q.y - w.getY()) / w.getHeight(); } },
-                         { -6.5, [] (P) { return P (0.7f, 0.0f); }, [w] (P q) { return 3.1f * (q.x - w.getX()) / w.getWidth() + 0.3f * (q.y - w.getY()) / w.getHeight(); } } } });
+                       { { 5.6, [] (P) { return P (3.7f, 0.0f); }, [w] (P q) { return 1.3f * (q.x - w.getX()) / w.getWidth() - 0.22f * (q.y - w.getY()) / w.getHeight(); } },
+                         { -4.1, [] (P) { return P (1.5f, 0.0f); }, [w] (P q) { return 3.1f * (q.x - w.getX()) / w.getWidth() + 0.3f * (q.y - w.getY()) / w.getHeight(); } } } });
 }
 
 void AmpArt::reaperPointer (LineArt& a, const Control& c, float value) const

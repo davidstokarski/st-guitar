@@ -399,8 +399,12 @@ void StGuitarProcessor::getStateInformation (juce::MemoryBlock& dest)
         copyXmlToBinary (*session, dest);
         return;
     }
-    uiState.setProperty (gateProfile, engine.gate.getProfile(), nullptr);
     ProcessorBase::getStateInformation (dest);
+}
+
+void StGuitarProcessor::addToSession (juce::ValueTree& window) const
+{
+    window.setProperty (gateProfile, engine.gate.getProfile(), nullptr);
 }
 
 void StGuitarProcessor::setStateInformation (const void* data, int size)

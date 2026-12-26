@@ -44,7 +44,7 @@ juce::Path keptLine (int steps, PointAt&& at, Shown&& shown)
     return p;
 }
 
-// ---- how the lines on the heads' fronts move (Drift): slowly, and by about two units at most
+// ---- how the lines on the heads' fronts move (Drift): slowly, and by about five units at most
 /** 0 up to `a`, 1 from `b` on, smooth between them. */
 inline float ease (float a, float b, float x) noexcept
 {
@@ -58,7 +58,7 @@ inline juce::Point<float> offEdges (juce::Rectangle<float> w, juce::Point<float>
 {
     return { ease (0.0f, sides, juce::jmin (q.x - w.getX(), w.getRight() - q.x)), ease (0.0f, ends, juce::jmin (q.y - w.getY(), w.getBottom() - q.y)) };
 }
-/** How far a point is from the nearest of some shapes; 0 inside one. */
+/** How far a point is from the nearest of some closed shapes; 0 inside one. */
 float distanceTo (const std::vector<juce::Path>&, juce::Point<float>);
 
 /** The marks round a knob: 0 .. 10, longer at the ends and the middle. */

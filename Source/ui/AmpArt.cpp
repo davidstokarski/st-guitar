@@ -476,8 +476,8 @@ void AmpArt::buildFlow()
     // a slow current: two swells that pass each other, a little later from line to line; none where they part round the controls
     const float row = s.ky, top = s.gy0, left = s.fx0, wide = s.fw;
     drift.setMotion ({ [row, top] (P q) { return P (0.0f, ease (16.0f, 62.0f, row - q.y) * (0.55f + 0.45f * ease (0.0f, 24.0f, q.y - top))); },
-                       { { 11.0, [] (P) { return P (0.0f, 1.5f); }, [left, wide] (P q) { return 1.3f * (q.x - left) / wide - 0.004f * q.y; } },
-                         { -8.0, [] (P) { return P (0.0f, 0.8f); }, [left, wide] (P q) { return 2.9f * (q.x - left) / wide + 0.007f * q.y; } } } });
+                       { { 6.9, [] (P) { return P (0.0f, 3.3f); }, [left, wide] (P q) { return 1.3f * (q.x - left) / wide - 0.004f * q.y; } },
+                         { -5.0, [] (P) { return P (0.0f, 1.8f); }, [left, wide] (P q) { return 2.9f * (q.x - left) / wide + 0.007f * q.y; } } } });
 }
 
 void AmpArt::buildCab()

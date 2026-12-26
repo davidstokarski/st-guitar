@@ -80,11 +80,12 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
     void stateRestored() override;
+    void addToSession (juce::ValueTree& window) const override;
 
     // Names in apvts.state
     static inline const juce::Identifier chainType { "CHAIN" }, pedalsProperty { "pedals" }, rackProperty { "rack" };
     static inline const juce::Identifier irsType { "IRS" }, irType { "IR" }, irSide { "side" }, irName { "name" }, irRate { "rate" }, irSamples { "samples" };
-    static inline const juce::Identifier gateProfile { "gateProfile" };      // in uiState: the noise the gate has learned (the session's)
+    static inline const juce::Identifier gateProfile { "gateProfile" };      // saved with uiState: the noise the gate has learned (the session's)
 
 private:
     stg::Engine engine;

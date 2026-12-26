@@ -182,15 +182,19 @@ void AmpArt::buildBritFlow()
         }
     }
 
+    const auto fromBolts = [bolts] (P q)
+    {
+        float least = 1.0e6f;
+        for (auto& v : bolts)
+            for (size_t i = 0; i + 1 < v.size(); ++i) least = juce::jmin (least, juce::Line<float> (v[i], v[i + 1]).findNearestPointTo (q).getDistanceFrom (q));
+        return least;
+    };
+
     // the rain: broken lines, not over the lightning or the name
     const juce::Rectangle<float> name (w.getX(), bottom - 21.0f, 78.0f, 24.0f);
     auto dry = [&] (P q)
     {
-        if (! inside.contains (q) || name.contains (q) || q.y < clouds.edge (q.x) + 5.0f) return true;
-        for (auto& v : bolts)
-            for (size_t i = 0; i + 1 < v.size(); ++i)
-                if (juce::Line<float> (v[i], v[i + 1]).findNearestPointTo (q).getDistanceFrom (q) < 4.6f) return true;
-        return false;
+        return ! inside.contains (q) || name.contains (q) || q.y < clouds.edge (q.x) + 5.0f || fromBolts (q) < 4.6f;
     };
     constexpr float slant = -0.34f;
     int n = 0;
@@ -208,14 +212,19 @@ void AmpArt::buildBritFlow()
     }
 
     // the clouds drift to and fro; gusts run down the rain, each drop along its own line; the lightning stands
-    std::vector<juce::Path> still;
-    for (auto& v : bolts) still.push_back (along (v));
-    const auto rain = [clouds] (P q) { return ease (0.0f, 9.0f, q.y - clouds.edge (q.x)); };
+    // (one turns into the other slowly, and by the clouds' edge at large: quicker, or along its every notch, and the drops there would break)
+    const auto rain = [clouds, w] (P q)
+    {
+        float edge = 0.0f;
+        for (int k = -4; k <= 4; ++k) edge += clouds.edge (juce::jlimit (w.getX(), w.getRight(), q.x + 3.5f * (float) k)) / 9.0f;
+        return ease (2.0f, 30.0f, q.y - edge);
+    };
+    const auto off = [w] (P q) { return offEdges (w, q, 14.0f, 9.0f); };
     const auto u = [left = w.getX(), wide = w.getWidth()] (P q) { return (q.x - left) / wide; };
-    drift.setMotion ({ [w, still] (P q) { return offEdges (w, q, 14.0f, 9.0f) * ease (1.0f, 13.0f, distanceTo (still, q)); },
-                       { { 15.0, [rain] (P q) { return P (1.6f * (1.0f - rain (q)), 0.0f); }, [u] (P q) { return 2.1f * u (q); } },
-                         { -11.0, [rain] (P q) { return P (0.0f, 0.8f * (1.0f - rain (q))); }, [u] (P q) { return 4.3f * u (q); } },
-                         { 4.0, [rain] (P q) { return P (slant, 1.0f) * (1.7f * rain (q)); }, [u] (P q) { return q.y / 52.0f + 1.7f * wave (0.9f * u (q)); } } } });
+    drift.setMotion ({ [fromBolts] (P q) { const float loose = ease (1.0f, 20.0f, fromBolts (q)); return P (loose, loose); },
+                       { { 9.4, [rain, off] (P q) { return P (3.5f * (1.0f - rain (q)) * off (q).x, 0.0f); }, [u] (P q) { return 2.1f * u (q); } },
+                         { -6.9, [rain, off] (P q) { return P (0.0f, 1.8f * (1.0f - rain (q)) * off (q).y); }, [u] (P q) { return 4.3f * u (q); } },
+                         { 2.5, [rain, off] (P q) { return P (slant, 1.0f) * (3.7f * rain (q) * juce::jmin (off (q).x, off (q).y)); }, [u] (P q) { return q.y / 52.0f + 1.7f * wave (0.9f * u (q)); } } } });
 }
 
 void AmpArt::britPointer (LineArt& a, const Control& c, float value) const

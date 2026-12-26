@@ -131,6 +131,20 @@ static test::Suite learned ("state: the noise the gate has learned is the sessio
     auto b = test::prepared();
     b->setStateInformation (with.getData(), (int) with.getSize());
     test::check (profile.isNotEmpty() && b->getEngine().gate.getProfile() == profile, "it comes back: " + b->getEngine().gate.getProfile());
+    // (hosts save on threads of their own, and what the window shows belongs to the message thread)
+    struct Changes : juce::ValueTree::Listener
+    {
+        std::atomic<int> n { 0 };
+        void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { ++n; }
+    } changes;
+    a->uiState.addListener (&changes);
+    juce::MemoryBlock elsewhere;
+    std::thread ([&] { a->getEngine().gate.setProfile ("-70.0 -80.0 -81.0 -82.0 -83.0 -84.0|-70.0 -80.0 -81.0 -82.0 -83.0 -84.0"); a->getStateInformation (elsewhere); }).join();
+    a->uiState.removeListener (&changes);
+    const auto newer = a->getEngine().gate.getProfile();
+    b->setStateInformation (elsewhere.getData(), (int) elsewhere.getSize());
+    test::check (newer != profile && b->getEngine().gate.getProfile() == newer, "saved on another thread it is what the gate knows by then: " + b->getEngine().gate.getProfile());
+    test::check (changes.n == 0, "and saving there leaves what the window shows alone: " + juce::String (changes.n.load()) + " changes");
     b->setStateInformation (without.getData(), (int) without.getSize());
     test::check (b->getEngine().gate.getProfile().isEmpty(), "a session without one forgets it: " + b->getEngine().gate.getProfile());
     // (one from before there was a window's part in it)
