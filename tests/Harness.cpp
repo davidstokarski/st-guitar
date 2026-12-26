@@ -1,4 +1,5 @@
 #include "Harness.h"
+#include <st_shell/testing/st_load.h>
 #include "Guitar.h"
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -167,6 +168,11 @@ static int run (int argc, char** argv)
     }
 
     juce::ScopedJuceInitialiser_GUI gui;
+    if (args.contains ("--load"))       // processor time while it plays, as a DAW's meter shows it (options: st_load.h)
+    {
+        StGuitarProcessor p;
+        return st::runLoadTool (p, args);
+    }
     const auto only = juce::StringArray::fromTokens (value ("--only"), ",", "");
     int ran = 0;
     for (auto& s : suites())

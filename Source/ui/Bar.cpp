@@ -750,6 +750,7 @@ Bar::Bar (StGuitarProcessor& p, ViewState& v)
         addAndMakeVisible (c);
     addChildComponent (delta);
     addChildComponent (muted);
+    for (auto* s : { &input, &gate, &doubler, &output }) s->setBufferedToImage (true);   // the lines and meters beside them move all the time
     setInterceptsMouseClicks (false, true);
 }
 
