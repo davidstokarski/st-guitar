@@ -175,6 +175,8 @@ time, the cab link, the path of each side's impulse-response file (`irFileL`, `i
   follow with its next turn, and what the host has automated by then stays. What is done in the window in between finds the
   session: undo has nothing to take back, a saved preset is all of it, and a preset or A/B that is opened then is the later one
   and counts.
+  The shell also tells the host of what it can't see in the parameters (the board, the rack, an impulse response, another
+  preset), so that it asks to save the project; not of its own restore.
 - **Saved before a parameter existed.** A session or user preset without some of today's parameters opens with the sound it had:
   `StGuitarProcessor::fillIn` gives `dly_mod` 0 and `in_channel` Stereo, and everything else its default. A new parameter whose default
   changes the sound gets a line in that table. (The Doubler opens as today's.)

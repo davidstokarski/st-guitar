@@ -131,8 +131,6 @@ private:
     std::atomic<juce::Thread::ThreadID> audioThread { nullptr };
     std::atomic<uint32_t> blockAt { 0 };
     std::atomic<int> blockMs { 0 };
-    // for the host, which can't see it: the board, the rack or an impulse response has changed; a preset has been loaded
-    std::atomic<bool> restoring { true }, edited { false }, presetLoaded { false };
 
     /** On the thread that restores: the board, the rack and the impulse responses of a session, before the trees have them. */
     void sessionArrived (const juce::ValueTree& state) override;
@@ -162,14 +160,13 @@ private:
     std::atomic<float> holdNow { 0.0f };         // as set by anything but undo and redo
     void letGoOfHold();
     bool audioRuns() const noexcept;
-    void tellHost();
-    void timerCallback() override { applyPendingChanges(); letGoOfHold(); tellHost(); }
+    void timerCallback() override { applyPendingChanges(); letGoOfHold(); }
 
     void treeChanged (const juce::ValueTree& part);
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child) override { treeChanged (child); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int) override { treeChanged (child); }
-    void valueTreeRedirected (juce::ValueTree&) override;
+    void valueTreeRedirected (juce::ValueTree&) override { syncWithTrees(); }
     void parameterChanged (const juce::String&, float) override;
     void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override;
     void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}

@@ -1440,13 +1440,13 @@ static test::Suite saving ("robust: the host hears of what it has to save", []
         { "the board", [&] { p->setBoard (boardFromText ("growl drive")); } },
         { "the rack", [&] { p->setRack (rackFromText ("reverb comp")); } },
         { "an impulse response", [&] { p->setImpulseResponse (0, "a", 48000.0, response (0.01, 48000.0, 1)); } },
-        { "undo", [&] { p->undoManager.undo(); } },
+        { "undo", [&] { p->undoLastStep(); } },
         { "a preset", [&] { p->presets.loadPreset (3); } } };
     for (auto& [name, act] : actions)
     {
         ear.state = ear.program = 0;
         act();
-        runMessages (0.12);
+        runMessages (0.3);                       // (the shell tells it a tenth of a second after the last change)
         test::check (ear.state == 1, juce::String (name) + ": told " + juce::String (ear.state) + " times");
         test::check ((ear.program == 1) == (juce::String (name) == "a preset"), juce::String (name) + ": another program: " + juce::String (ear.program));
     }
@@ -1456,7 +1456,7 @@ static test::Suite saving ("robust: the host hears of what it has to save", []
     p->setBoard (boardFromText ("bend"));
     ear.state = 0;
     p->setStateInformation (saved.getData(), (int) saved.getSize());
-    runMessages (0.2);
+    runMessages (0.3);
     test::check (ear.state == 0, "a restored session: told " + juce::String (ear.state) + " times");
     p->removeListener (&ear);
 });

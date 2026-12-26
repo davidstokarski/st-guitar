@@ -98,12 +98,6 @@ StGuitarProcessor::StGuitarProcessor()
     syncChain (apvts.state);
     syncImpulseResponses (apvts.state);
     presets.loadPreset (1);                        // a new instance starts on the first preset (Heavy Rhythm), not on Init
-    presets.onPresetLoaded = [this, before = presets.onPresetLoaded]
-    {
-        if (before) before();
-        presetLoaded.store (true);
-    };
-    restoring.store (false);
     startTimerHz (20);
 }
 
@@ -340,22 +334,6 @@ void StGuitarProcessor::treeChanged (const juce::ValueTree& part)
 {
     const bool chain = part.hasType (chainType), irs = part.hasType (irsType) || part.hasType (irType);
     syncWithTrees (chain, irs);
-    if ((chain || irs) && ! restoring.load() && ! isTakingSession()) edited.store (true);
-}
-
-void StGuitarProcessor::valueTreeRedirected (juce::ValueTree&)
-{
-    if (isTakingSession())                         // what was done before it is gone, and it is no news to the host
-    {
-        edited.store (false);
-        presetLoaded.store (false);
-    }
-    else if (! restoring.load())                   // a preset, also one that had to wait, or the other of A/B: it has another name
-    {
-        edited.store (true);
-        presetLoaded.store (true);
-    }
-    syncWithTrees();
 }
 
 void StGuitarProcessor::syncWithTrees (bool chain, bool irs)
@@ -380,17 +358,6 @@ void StGuitarProcessor::sessionArrived (const juce::ValueTree& state)
         syncChain (state);
     }
     syncImpulseResponses (state);
-}
-
-/** What the host can't see in the parameters, so that it asks to save the project: not while it restores one itself, and
-    several changes at once are told once. */
-void StGuitarProcessor::tellHost()
-{
-    if (isSessionWaiting()) return;                                  // (it replaces what was done before it, see valueTreeRedirected; or this is told a moment later)
-    const bool preset = presetLoaded.exchange (false);
-    if (! edited.exchange (false) && ! preset) return;
-    // (the latency hasn't changed, but one kind of host only looks at the state again when it is named)
-    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true).withLatencyChanged (true).withProgramChanged (preset));
 }
 
 //==============================================================================
