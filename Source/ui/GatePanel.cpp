@@ -222,7 +222,11 @@ void GateLevels::mouseDoubleClick (const juce::MouseEvent& e)
 
 void GateLevels::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (hits (e.position)) wheelTurns (e, w);
+    const bool on = wheelStays && wheelTurn.goesOn (e);                     // the line leaves the pointer behind as it is turned
+    wheelStays = on || hits (e.position);
+    if (! wheelStays) return;
+    if (! on) (void) wheelTurn.goesOn (e);                                  // this is its place
+    wheelTurns (e, w);
 }
 
 //==============================================================================

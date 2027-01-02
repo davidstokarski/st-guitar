@@ -62,7 +62,7 @@ private:
     st::Animated lit, noiseShown, on;
     juce::uint32 lastHeard = 0;     // the history's frame up to which there was something to see
     float seconds = 4.0f, floorDb = -120.0f, held = 0.0f, lastY = 0.0f;
-    bool hover = false, dragging = false;
+    bool hover = false, dragging = false, wheelStays = false;
 
     float plotWidth() const;
     bool hits (juce::Point<float>) const;

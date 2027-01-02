@@ -511,6 +511,35 @@ static test::Suite panelControls ("eq view: the band's panel", []
 });
 
 //==============================================================================
+/** The wheel moves a handle away from under the mouse, which JUCE reports once more after every event. */
+static test::Suite resting ("eq view: the wheel stays with the band it began on while the mouse rests", []
+{
+    Window w;
+    auto& v = w.view();
+    using Mods = juce::ModifierKeys;
+    for (int b : { 1, 3 }) setBand (*w.p, b, "gain", 0.0f);
+    w.ed->getViewState().setEqBand (1);
+    w.frames (20);
+    w.p->apvts.copyState();
+    w.p->undoManager.clearUndoHistory();
+    const auto at = v.handle (3);
+    auto turn = [&] (juce::Point<float> place)
+    {
+        v.mouseWheelMove (st::testing::mouseEvent (v, place, 1, Mods::commandModifier), test::wheelMove (0.0f, 0.25f));
+        v.mouseMove (st::testing::mouseEvent (v, place));
+        w.frames (1);
+    };
+    for (int i = 0; i < 60; ++i) turn (at.translated ((float) (i % 3) - 1.0f, 0.0f));         // a hand is never quite still
+    check (near (w.band (3, "gain"), 12.0f, 0.02f) && near (w.band (1, "gain"), 0.0f, 0.001f),
+           "60 notches over a handle: 12 dB, and none for the chosen band: " + juce::String (w.band (3, "gain")) + ", " + juce::String (w.band (1, "gain")));
+    turn (at.translated (30.0f, 0.0f));
+    check (near (w.band (3, "gain"), 12.0f, 0.02f) && near (w.band (1, "gain"), 0.2f, 0.02f), "beside it, at once: the chosen one: " + juce::String (w.band (1, "gain")));
+    w.frames (45);
+    w.p->apvts.copyState();
+    check (w.p->undoManager.getUndoDescriptions().size() == 2, "a step for each: " + w.p->undoManager.getUndoDescriptions().joinIntoString (", "));
+});
+
+//==============================================================================
 static test::Suite drawing ("eq view: what is drawn again", []
 {
     Window w;

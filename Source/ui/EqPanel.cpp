@@ -344,7 +344,7 @@ void EqKnob::clearRange()
 
 juce::String EqKnob::getTooltip()
 {
-    if (ringHover) return "Dynamic range: how far the band moves with the level. Drag it, double-click types it, Cmd-click clears it";
+    if (ringHover) return juce::String ("Dynamic range: how far the band moves with the level. Drag it, double-click types it, ") + st::platform::kCmdKey + "-click clears it";
     return ParameterControl::getTooltip();
 }
 

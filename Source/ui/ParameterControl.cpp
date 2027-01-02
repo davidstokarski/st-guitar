@@ -140,6 +140,7 @@ void ParameterControl::keepTurning()
         turned = turnedParameter().getValue();
     }
     unfinished().set (this);
+    wheelTurn.begins (this);
     startTimer (st::WheelTurn::pauseMs);
 }
 

@@ -1067,6 +1067,17 @@ static test::Suite gatePanel ("views: a click on the gate's fader opens all of t
     click (levels, levels.handleBounds().getCentre(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
     w.frames (60);
     test::check (std::abs (test::get (p, ids::gateThreshold) + 62.0f) < 0.05f, "Alt-click resets it");
+    {
+        // the line leaves a resting mouse behind, and the wheel goes on with it; elsewhere there is nothing to turn
+        const auto line = levels.handleBounds().getCentre();
+        auto notch = [&] (juce::Point<float> place) { levels.mouseWheelMove (mouse (levels, place, {}), test::wheelMove (0.0f, 0.25f)); w.frames (1); };
+        for (int i = 0; i < 100; ++i) notch (line);
+        for (int i = 0; i < 3; ++i) notch (line.translated (0.0f, 60.0f));
+        test::check (std::abs (test::get (p, ids::gateThreshold) + 42.0f) < 0.05f, "100 notches of the wheel: 20 dB, beside the line none: " + juce::String (test::get (p, ids::gateThreshold)));
+        levels.finish();
+        test::set (p, ids::gateThreshold, -62.0f);
+        w.frames (60);
+    }
     click (levels, { 60.0f, 20.0f });
     test::check (std::abs (test::get (p, ids::gateThreshold) + 62.0f) < 0.05f, "a click beside the line does nothing");
 

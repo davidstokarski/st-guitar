@@ -217,6 +217,8 @@ private:
     float wheelAt = 0.0f;                            // where the turn has got to (0..1): small moves add up
     double wheelLeft = 0.0;
     st::WheelTurn wheel;
+    bool wheelStays = false;
+    bool goesOn (const juce::MouseEvent&);
     void endWheel();
 
     // ---- EQ Sketch
