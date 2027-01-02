@@ -149,6 +149,8 @@ void toggleDynamics (StGuitarProcessor& p, int band)
     set (p, band, "dyn_on", now.isDynamic() ? 0.0f : 1.0f);
 }
 
+void rangeMoved (StGuitarProcessor& p, int band) { if (value (p, band, "dyn_on") < 0.5f) set (p, band, "dyn_on", 1.0f); }
+
 void invertGain (StGuitarProcessor& p, int band)
 {
     const auto b = p.readBand (band);

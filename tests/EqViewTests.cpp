@@ -419,6 +419,23 @@ static test::Suite panelControls ("eq view: the band's panel", []
     w.p->undoManager.undo();
     check (near (w.band (3, "dyn_range"), 0.0f, 0.01f) && w.band (3, "dyn_on") < 0.5f, "undo takes the range and its switch back");
     check (near (w.band (3, "depth"), depth, 0.01f), "but nothing before them: " + juce::String (w.band (3, "depth")));
+    // the wheel does the same, over the ring and with Alt over the handle
+    test::runMessages (0.02);
+    for (bool onRing : { true, false })
+    {
+        setBand (*w.p, 3, "dyn_range", 0.0f);
+        setBand (*w.p, 3, "dyn_on", 0.0f);
+        w.frames (45);
+        w.p->apvts.copyState();
+        w.p->undoManager.clearUndoHistory();
+        auto& c = onRing ? (juce::Component&) gain : w.view();
+        for (int i = 0; i < 5; ++i) c.mouseWheelMove (st::testing::mouseEvent (c, onRing ? ring : w.view().handle (3), 1, onRing ? 0 : juce::ModifierKeys::altModifier), test::wheelMove (0.0f, -0.25f));
+        gain.finish();
+        w.frames (45);
+        check (near (w.band (3, "dyn_range"), -1.0f, 0.01f) && w.band (3, "dyn_on") > 0.5f, juce::String (onRing ? "the wheel over the ring" : "Alt and the wheel") + " switches dynamics on, too: " + juce::String (w.band (3, "dyn_range")));
+        w.p->apvts.copyState();
+        check (w.p->undoManager.getUndoDescriptions().size() == 1 && w.p->undoManager.undo() && near (w.band (3, "dyn_range"), 0.0f, 0.01f) && w.band (3, "dyn_on") < 0.5f, "and one undo takes both back");
+    }
     st::testing::doubleClick (gain, ring);
     if (auto* field = newestField (gain); field != nullptr)
     {

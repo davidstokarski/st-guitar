@@ -49,8 +49,13 @@ struct CabView::MicHandle : public ParameterControl
     juce::Path hit;
     bool hover = false, dragging = false;
     juce::Point<float> anchor, last;
+    juce::Rectangle<float> rest;                // in the view: where the pointer is while the wheel turns the mic, which leaves it behind
 
-    bool hitTest (int x, int y) override { return valueEntry.isOpen() || hit.contains ((float) x + 0.5f, (float) y + 0.5f); }
+    bool hitTest (int x, int y) override
+    {
+        const auto p = juce::Point<int> (x, y).toFloat().translated (0.5f, 0.5f);
+        return valueEntry.isOpen() || hit.contains (p) || (isTurning() && rest.contains (p + getPosition().toFloat()));
+    }
     void valueChanged() override {}
     void paint (juce::Graphics&) override {}
 
@@ -153,7 +158,15 @@ struct CabView::MicHandle : public ParameterControl
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        const auto now = e.getEventRelativeTo (&owner);
+        if (! wheelTurn.goesOn (now)) rest = juce::Rectangle<float> (8.0f, 8.0f).withCentre (now.position);
         wheelTurns (e, w);
+        owner.tick (0.0);
+    }
+    void endTurn() override
+    {
+        ParameterControl::endTurn();
+        hover = isMouseOver() && contains (getMouseXYRelative());
         owner.tick (0.0);
     }
 };
@@ -302,7 +315,8 @@ void CabView::placeHandles()
         auto& h = *handles[(size_t) side];
         auto area = art.micHitArea (side);
         area.applyTransform (fromMockup());
-        const auto b = area.getBounds().expanded (4.0f).getSmallestIntegerContainer();
+        auto b = area.getBounds().expanded (4.0f).getSmallestIntegerContainer();
+        if (h.isTurning()) b = b.getUnion (h.rest.getSmallestIntegerContainer());
         if (! h.dragging) h.setBounds (b);
         area.applyTransform (juce::AffineTransform::translation ((float) -h.getX(), (float) -h.getY()));
         h.hit = area;

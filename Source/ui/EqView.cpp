@@ -547,7 +547,8 @@ void EqView::tick (double dt)
     const bool glowMoved = std::abs (lv - level) >= 0.03f || (lv <= 0.0f && level > 0.0f) || (lv >= 1.0f && level < 1.0f);
     if (glowMoved) level = lv;
 
-    // the panel: comes with a chosen band, glides along with it, stays inside the display
+    // the panel: comes with a chosen band, glides along with it (but not away from under the pointer that turns its frequency),
+    // stays inside the display
     if (selected >= 0)
     {
         const float wanted = panelMiddle();
@@ -557,7 +558,7 @@ void EqView::tick (double dt)
             panel.setBand (selected);
             moves = true;
         }
-        panelX.setTarget (wanted);
+        if (! panel.holdsFrequency()) panelX.setTarget (wanted);
         panelIn.setTarget (1.0f);
     }
     else panelIn.setTarget (0.0f);
@@ -1277,7 +1278,7 @@ void EqView::mouseMove (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
     const auto s = spotAt (e.position);
-    const int h = s != Spot::none || sketching ? -1 : goesOn (e) ? hover : bandAt (e.position);
+    const int h = s != Spot::none || sketching ? -1 : wheel.isResting (e) ? hover : bandAt (e.position);
     const bool r = h < 0 && s == Spot::none && rangeMarker().getDistanceFrom (e.position) < 11.0f;
     if (h == hover && r == hoverRange && s == spot) return;
     hover = h;
@@ -1618,18 +1619,20 @@ void EqView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDe
         wheelAt = proc.param (ids::band (band, suffix)).getValue();
     }
     wheelLeft = 0.001 * st::WheelTurn::pauseMs;
-    if (! std::exchange (wheelStays, true)) (void) wheel.goesOn (e);            // this is its place
+    wheelStays = true;
 
     const auto& p = proc.param (ids::band (band, suffix));
     if (wheelSuffix != "slope") wheel.begins (&p);
     else { setHeld (band, suffix, std::round (p.convertFrom0to1 (p.getValue())) + (float) wheel.entries (&p, steps)); return; }
     if (std::abs (p.convertTo0to1 (p.convertFrom0to1 (wheelAt)) - p.getValue()) > 1.0e-5f) wheelAt = p.getValue();      // something else moved it meanwhile
+    const float was = p.getValue();
     wheelAt = st::feel::wheelTarget (p, wheelAt, steps);
     setHeld (band, suffix, p.convertFrom0to1 (wheelAt));
+    if (wheelSuffix == "dyn_range" && ! juce::exactlyEqual (p.getValue(), was)) eqbands::rangeMoved (proc, band);
 }
 
 /** Whether the wheel goes on turning the band it began on: a handle it moves leaves the pointer behind. Until the pointer moves. */
-bool EqView::goesOn (const juce::MouseEvent& e) { return wheelStays = wheelStays && wheelBand >= 0 && proc.readBand (wheelBand).used && wheel.goesOn (e); }
+bool EqView::goesOn (const juce::MouseEvent& e) { return wheelStays = wheel.goesOn (e) && wheelStays && proc.readBand (wheelBand).used; }
 
 void EqView::endWheel()
 {

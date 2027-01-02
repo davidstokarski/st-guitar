@@ -227,13 +227,16 @@ void EqKnob::setRangeOnce (float db)
     if (std::abs (rangeDb - db) < 0.005f) return;
     panel.proc.beginUndoStep (range->getName (64));
     rangeAttachment->setValueAsCompleteGesture (db);
+    if (std::abs (db) > 0.05f) eqbands::rangeMoved (panel.proc, band);
     nameUndoStep (*range);
 }
 
 void EqKnob::setRange (float db)
 {
     if (range == nullptr) return;
+    const float was = range->getValue();
     rangeAttachment->setValueAsPartOfGesture (juce::jlimit (-24.0f, 24.0f, db));
+    if (! juce::exactlyEqual (range->getValue(), was)) eqbands::rangeMoved (panel.proc, band);
 }
 
 void EqKnob::mouseDown (const juce::MouseEvent& e)
@@ -265,16 +268,7 @@ void EqKnob::mouseDrag (const juce::MouseEvent& e)
 {
     if (! ringDrag) { moveDrag (e); return; }
     if (! rangeMoves && e.position.getDistanceFrom (pressed) < 4.0f) return;      // a click is no edit, also in an unsteady hand
-    if (! std::exchange (rangeMoves, true))
-    {
-        beginRange();
-        if (auto& on = panel.proc.param (ids::band (band, "dyn_on")); on.getValue() < 0.5f)
-        {
-            on.beginChangeGesture();
-            on.setValueNotifyingHost (1.0f);
-            on.endChangeGesture();
-        }
-    }
+    if (! std::exchange (rangeMoves, true)) beginRange();
     setRange (range->convertFrom0to1 (drag.move (e)));
 }
 

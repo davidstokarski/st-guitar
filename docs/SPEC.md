@@ -295,7 +295,8 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 - **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures. The wheel over a band turns Q (a cut's slope, one step; Shift = its Q),
-  with Cmd the gain, with Alt the dynamic range. Shift + Cmd-click on a handle turns its gain over. Dynamics that are new to a band begin with a range
+  with Cmd the gain, with Alt the dynamic range. A range changed by hand (ring, wheel, typed) switches dynamics on in the same step. The panel stays while the pointer is on its
+  frequency, then goes to its band. Shift + Cmd-click on a handle turns its gain over. Dynamics that are new to a band begin with a range
   of -1 dB, and its arrow stays clear of the handle however small the range. The panel stays right of the pen and analyser buttons.
 - **Effects** (1G): the units on grey rails; drag a unit by its ears; double-click to turn it on or off; right-click to take it off; the rack
   keeps its size and scrolls up and down once more units are in it than fit (the three there are fit); the dashed place below adds a
@@ -314,7 +315,8 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
   case ("2k", "0.35 s"), "-inf", "off" and the names of choices; text without a value changes nothing; a click elsewhere takes what is typed.
   Fields open with `stg::openField`. **Wheel** (`st::feel`, `st::WheelTurn`): a notch is a small step, 0.2 dB or half
   a percent, Shift a quarter of it; a trackpad moves in proportion, and what comes after the fingers have left is ignored; switches and lists
-  step once per notch. A turn is one gesture and one undo step.
+  step once per notch. A turn is one gesture and one undo step, and stays with what it began on while the pointer rests, also where
+  that has moved away (a handle, the gate's line, a mic on the cab).
 - **Undo.** What the plug-in does itself starts its step with `proc.beginUndoStep (name)`. What a gesture has set is in the history as soon
   as the gesture ends, so every control, menu and switch must end its gesture. Delta and Hold are never in the history.
 - **Esc** closes one thing at a time, the topmost, in the window that has the keyboard: a field being typed in, the multiview, a panel of

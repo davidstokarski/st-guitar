@@ -45,6 +45,8 @@ namespace eqbands
     inline constexpr float newRangeDb = -1.0f;
     /** Dynamics on or off; a band without a range gets newRangeDb. */
     void toggleDynamics (StGuitarProcessor&, int band);
+    /** The range has been changed by hand: dynamics that are switched off come on, in the same step. */
+    void rangeMoved (StGuitarProcessor&, int band);
     /** What was boosted is cut, and the other way round. Nothing for a band without a gain. */
     void invertGain (StGuitarProcessor&, int band);
 

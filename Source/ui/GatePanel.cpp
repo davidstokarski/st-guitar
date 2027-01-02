@@ -180,6 +180,7 @@ void GateLevels::paint (juce::Graphics& g)
 
 void GateLevels::mouseMove (const juce::MouseEvent& e)
 {
+    if (wheelTurn.isResting (e)) return;
     hover = hits (e.position);
     setMouseCursor (hover ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
 }
@@ -222,11 +223,8 @@ void GateLevels::mouseDoubleClick (const juce::MouseEvent& e)
 
 void GateLevels::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const bool on = wheelStays && wheelTurn.goesOn (e);                     // the line leaves the pointer behind as it is turned
-    wheelStays = on || hits (e.position);
-    if (! wheelStays) return;
-    if (! on) (void) wheelTurn.goesOn (e);                                  // this is its place
-    wheelTurns (e, w);
+    wheelStays = (wheelTurn.goesOn (e) && wheelStays) || hits (e.position);      // the line leaves the pointer behind as it is turned
+    if (wheelStays) wheelTurns (e, w);
 }
 
 //==============================================================================

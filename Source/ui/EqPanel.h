@@ -97,6 +97,10 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseEnter (const juce::MouseEvent&) override { over = true; }
+    void mouseExit (const juce::MouseEvent&) override { over = false; }
+    /** The pointer is on it or drags it. */
+    bool isHeld() const { return dragging || isTurning() || over; }
     float hz() const { return param.convertFrom0to1 (normValue); }
     /** Once per frame: draws a frequency changed elsewhere again, at most 40 times a second. */
     void tick (double dt);
@@ -107,7 +111,7 @@ public:
 private:
     EqPanel& panel;
     art::LineArt mark;
-    bool dragging = false;
+    bool over = false, dragging = false;
     float startHz = 1000.0f;
     st::PointerTrail trail;
     bool pending = false;
@@ -181,6 +185,8 @@ public:
     /** Its middle at `cx` (the pictures' units). */
     void place (float cx);
     float getMiddle() const noexcept { return middle; }
+    /** The pointer is on the frequency, which would move the panel away from under it. */
+    bool holdsFrequency() const { return arc != nullptr && arc->isHeld(); }
     /** Once per frame: the EQ's glow, the switches, the knobs. */
     void tick (double dt, float level);
     /** Frees the body's pictures (see ViewBase::release). */
