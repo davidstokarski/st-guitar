@@ -314,7 +314,7 @@ void HardwareControl::mouseDown (const juce::MouseEvent& e)
         case Kind::knob:
             if (! played) { beginDrag (e); break; }
             beginEdit();
-            drag.begin (*this, e, normValue, (float) getHeight(), st::ValueDrag::Axis::either, false);
+            drag.begin (*this, e, normValue, (float) getHeight(), st::ValueDrag::Axis::both, false);
             break;
     }
 }

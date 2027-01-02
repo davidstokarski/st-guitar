@@ -174,7 +174,7 @@ void FillSlider::mouseDown (const juce::MouseEvent& e)
     waiting = 0.0;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
-    drag.begin (*this, e, normValue, st::feel::pixelsFor (param), st::ValueDrag::Axis::either);
+    drag.begin (*this, e, normValue, st::feel::pixelsFor (param), st::ValueDrag::Axis::both);
     repaint();
 }
 

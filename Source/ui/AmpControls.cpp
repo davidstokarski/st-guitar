@@ -90,7 +90,7 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
     switch (kind)
     {
         case Kind::knob:   beginDrag (e); break;
-        case Kind::slider: beginDrag (e, st::ValueDrag::Axis::either); break;
+        case Kind::slider: beginDrag (e, st::ValueDrag::Axis::both); break;
         case Kind::toggle:
             setNormalisedAsGesture (normValue > 0.5f ? 0.0f : 1.0f);
             break;
