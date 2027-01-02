@@ -192,6 +192,7 @@ static test::Suite learned ("state: the noise the gate has learned is the sessio
 static test::Suite undo ("state: board, rack and impulse responses undo", []
 {
     StGuitarProcessor p;
+    test::loadFactoryPreset (p, "Heavy Rhythm");
     p.undoManager.clearUndoHistory();
     auto r = p.getRack();
     r.move (RackId::comp, 2);
@@ -263,6 +264,38 @@ static test::Suite oldPhases ("state: Phase from before the mics were lined up s
     auto d = test::prepared();
     d->setStateInformation (again.getData(), (int) again.getSize());
     test::check (test::get (*d, ids::mic (1, "phase")) > 0.5f, "turned on by hand and saved again, it stays on");
+});
+
+static test::Suite oldEq ("state: the bells that made up for the first cabs go flat, what was set by hand stays", []
+{
+    auto a = test::prepared();
+    test::pictureEq (*a);                                          // what a new session had when FLAT wasn't there yet
+    test::set (*a, ids::band (2, "gain"), 2.0f);                   // one of them set by hand
+    juce::MemoryBlock today, old, again;
+    a->getStateInformation (today);
+    auto b = test::prepared();
+    b->setStateInformation (today.getData(), (int) today.getSize());
+    test::check (std::abs (test::get (*b, ids::band (1, "gain")) - 1.8f) < 0.01f && std::abs (test::get (*b, ids::band (3, "dyn_range")) + 3.0f) < 0.01f, "a session of today keeps them all");
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (today.getData(), (int) today.getSize());
+    auto& params = *xml->getChildByName (a->apvts.state.getType());
+    params.removeChildElement (params.getChildByName ("FLAT"), true);
+    juce::AudioProcessor::copyXmlToBinary (*xml, old);
+    const auto isFlat = [] (StGuitarProcessor& p)
+    {
+        bool flat = true;
+        for (int k : { 1, 3, 4 }) flat = flat && std::abs (test::get (p, ids::band (k, "gain"))) < 0.001f && std::abs (test::get (p, ids::band (k, "dyn_range"))) < 0.001f && test::get (p, ids::band (k, "used")) > 0.5f;
+        return flat && std::abs (test::get (p, ids::band (2, "gain")) - 2.0f) < 0.01f;
+    };
+    b->setStateInformation (old.getData(), (int) old.getSize());
+    test::check (isFlat (*b), "in one from before, what was never touched is flat, the bell set by hand as it was");
+    b->getStateInformation (again);
+    auto d = test::prepared();
+    test::set (*b, ids::band (1, "gain"), 1.8f);                   // the same by hand, and saved
+    b->getStateInformation (again);
+    d->setStateInformation (again.getData(), (int) again.getSize());
+    test::check (std::abs (test::get (*d, ids::band (1, "gain")) - 1.8f) < 0.01f, "and flattened once");
+    d->presets.loadPreset (0);
+    test::check (std::abs (test::get (*d, ids::band (2, "gain"))) < 0.001f && ! d->presets.isModified(), "Init opens flat, and isn't a changed one");
 });
 
 static test::Suite oldGains ("state: Gain and Drive from before they had today's scales open with the sound they had", []
@@ -423,6 +456,28 @@ static test::Suite oldGains ("state: Gain and Drive from before they had today's
     p->presets.loadPreset (p->presets.getCurrentIndex() == index ? 0 : index);
     test::check (stands (*p, c, true), "saved again, it stays there: " + values (*p));
     p->presets.deleteUserPreset (index);
+});
+
+static test::Suite olderOversampling ("state: a session keeps the oversampling it was saved with", []
+{
+    // 2x was the default up to 0.1.2; 1x is, now
+    auto a = test::prepared();
+    test::set (*a, ids::oversampling, 1.0f);
+    juce::MemoryBlock saved;
+    a->getStateInformation (saved);
+    const auto without = test::changed (saved, [&a] (juce::XmlElement& root)
+    {
+        auto* params = root.getChildByName (a->apvts.state.getType());
+        params->removeChildElement (params->getChildByAttribute ("id", ids::oversampling), true);
+    });
+    for (const auto* session : std::initializer_list<const juce::MemoryBlock*> { &saved, &without })
+    {
+        auto b = test::prepared();
+        test::check (juce::roundToInt (test::get (*b, ids::oversampling)) == 0, "a new instance is at 1x");
+        b->setStateInformation (session->getData(), (int) session->getSize());
+        test::runMessages (0.1);
+        test::check (juce::roundToInt (test::get (*b, ids::oversampling)) == 1, juce::String (session == &saved ? "saved at 2x" : "saved without it") + ": " + b->param (ids::oversampling).getCurrentValueAsText());
+    }
 });
 
 static test::Suite olderSound ("state: what was saved before a parameter existed opens with the sound it had", []

@@ -59,7 +59,18 @@ juce::AudioBuffer<float> heard (StGuitarProcessor& p, const std::vector<float>& 
 static test::Suite load ("presets: the factory presets load", []
 {
     auto p = test::prepared();
-    test::check (p->presets.getCurrentName() == "Heavy Rhythm", "a new instance plays Heavy Rhythm: " + p->presets.getCurrentName());
+    {
+        // what a new instance opens on: the red amp with little gain on its cab, no pedals, two cuts, a compressor that does nothing yet
+        StGuitarProcessor first;
+        const auto s = first.readSettings();
+        test::check (first.presets.getCurrentName() == "Just the Amp", "a new instance plays Just the Amp: " + first.presets.getCurrentName());
+        test::check (first.getBoard().size == 0 && toText (first.getRack()) == "comp", "an empty board, only a compressor in the rack: " + toText (first.getRack()));
+        test::check (s.amp.model == AmpModel::tight && s.cab.mics[0].cab == CabModel::modern4x12 && s.cab.mics[1].cab == CabModel::modern4x12 && s.amp.gain < 4.0f, "Tight with little gain, on its cab");
+        int cuts = 0;
+        for (const auto& b : s.eq.bands) if (b.used) cuts += (b.shape == Shape::lowCut && std::abs (b.freq - 80.0f) < 0.5f) || (b.shape == Shape::highCut && std::abs (b.freq - 14000.0f) < 20.0f) ? 1 : 100;
+        test::check (cuts == 2 && s.eq.on, "a low cut at 80 Hz, a high cut at 14 kHz, nothing else in the EQ");
+        test::check (test::get (first, ids::compOn) > 0.5f && std::abs (test::get (first, ids::compRatio) - 1.0f) < 0.001f && std::abs (test::get (first, ids::compMakeup)) < 0.001f && test::get (first, ids::doublerOn) < 0.5f, "the compressor doesn't compress");
+    }
     test::check (test::get (*p, ids::mic (1, "phase")) < 0.5f, "with both mics the same way round");
     juce::StringArray found;
     for (auto& preset : p->presets.getPresets()) if (preset.isFactory && preset.name != "Init") found.add (preset.name);
@@ -73,10 +84,11 @@ static test::Suite load ("presets: the factory presets load", []
         test::check (p->presets.getCurrentName() == name, "is called " + name);
         const auto board = p->getBoard();
         const auto rack = p->getRack();
-        test::check (board.contains (mainPedal (name)), name + ": its board is " + toText (board));
+        const bool bare = name == "Just the Amp";
+        test::check (bare ? board.size == 0 : board.contains (mainPedal (name)), name + ": its board is " + toText (board));
         for (int k = 1; k < board.size; ++k)
             test::check (pedalRank (board.slots[(size_t) k - 1]) < pedalRank (board.slots[(size_t) k]), name + ": its pedals stand where they belong");
-        test::check (rack.contains (RackId::comp) && rack.contains (RackId::delay) && rack.contains (RackId::reverb), name + ": its rack is " + toText (rack));
+        test::check (bare || (rack.contains (RackId::comp) && rack.contains (RackId::delay) && rack.contains (RackId::reverb)), name + ": its rack is " + toText (rack));
         test::check (! p->hasImpulseResponse (0), name + " leaves no impulse response behind");
         test::check (juce::roundToInt (test::get (*p, ids::oversampling)) == 2, name + " keeps the oversampling");
         test::runGuitar (*p, 20);
@@ -125,6 +137,7 @@ static test::Suite leftOver ("presets: nothing is left over from the sound befor
         {
             const auto id = child["id"].toString();
             if (! child.hasType ("PARAM") || keep.contains (id)) continue;
+            if (preset.name == "Init" && (id.endsWith ("_gain") || id.endsWith ("_dyn_range")) && id.startsWith ("eq_")) continue;      // (its bells go flat as it opens)
             auto& prm = p->param (id);
             if (std::abs (prm.getValue() - prm.convertTo0to1 ((float) child["value"])) > 1.0e-4f) other.add (id);
         }

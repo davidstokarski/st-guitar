@@ -30,6 +30,8 @@ struct ViewShot { ViewShot (const char* name, std::function<void (StGuitarProces
 
 /** Sets a parameter to a plain value, as a host would. */
 void set (StGuitarProcessor&, const juce::String& id, float plainValue);
+/** The EQ as its picture draws it, all six bands at work and one of them dynamic: the parameters' own defaults (a new session's bells are flat). */
+void pictureEq (StGuitarProcessor&);
 float get (StGuitarProcessor&, const juce::String& id);
 /** The text a parameter shows for a plain value. */
 juce::String text (StGuitarProcessor&, const juce::String& id, float plainValue);
@@ -38,6 +40,8 @@ void showView (StGuitarProcessor&, stg::View);
 /** Plays `blocks` blocks of the test guitar (tests/Guitar.h) through the plug-in (continues between calls, and starts anew with each
     suite: what one plays doesn't depend on those that ran before it). */
 void runGuitar (StGuitarProcessor&, int blocks, int blockSize = 512);
+/** One of the factory presets, by its name. */
+void loadFactoryPreset (StGuitarProcessor&, const juce::String& name);
 /** A processor prepared to play (stereo or mono in, stereo out). */
 std::unique_ptr<StGuitarProcessor> prepared (double sampleRate = 48000.0, int blockSize = 512, int inputs = 2);
 /** Plays a moment of silence and waits for the cab: it asks for what it needs with the first block. Without this a slow machine starts to

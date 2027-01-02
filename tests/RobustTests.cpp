@@ -1095,7 +1095,7 @@ static test::Suite takenBack ("robust: a setting that is back before its change 
     {
         auto p = test::prepared();
         p->presets.loadPreset (0);
-        setAll (*p, { { ids::band (4, "used"), 1.0f }, { ids::band (4, "dyn_spectral"), 1.0f } });
+        setAll (*p, { { ids::band (4, "used"), 1.0f }, { ids::band (4, "dyn_spectral"), 1.0f }, { ids::oversampling, 1.0f } });
         p->applyPendingChanges();
         const float normal = playGuitar (*p, 1.0).db (0.5, 1.0), was = test::get (*p, id);
         std::atomic<int> back { 0 };

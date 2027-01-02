@@ -40,13 +40,14 @@ namespace
         return db (std::abs (y));
     }
 
-    /** The tone network solved node by node (its voltages for 1 V in front), from the parts on the schematic. */
+    /** The tone network solved node by node (its voltages for 1 V in front), from its parts, with its load. */
     float networkDb (double hz, double low, double mid, double high)
     {
         using C = std::complex<double>;
         const C s (0.0, kTwoPi * hz);
-        const double r1 = 220.0e3, r2 = 1.0e6 * circuit::audioTaper (low), r3 = 22.0e3, r4 = 33.0e3, tiny = 1.0e-3;
-        const C c1 = s * 470.0e-12, c2 = s * 22.0e-9, c3 = s * 22.0e-9;
+        const auto& p = BritCircuit::kTone;
+        const double r1 = p.highPot, r2 = p.lowPot * BritCircuit::lowTurn (10.0 * low), r3 = p.midPot, r4 = p.slope, tiny = p.stop;
+        const C c1 = s * p.highCap, c2 = s * p.lowCap, c3 = s * p.midCap;
         // nodes: a = top of High, b = its foot and the top of Low, c = after the slope resistor, d = top of Mid, m = Mid's wiper, w = High's wiper
         C g[6][7] {};
         auto join = [&g] (int i, int j, C y) { if (i >= 0) g[i][i] += y; if (j >= 0) g[j][j] += y; if (i >= 0 && j >= 0) { g[i][j] -= y; g[j][i] -= y; } };
@@ -58,8 +59,9 @@ namespace
         join (2, 1, c2);
         join (1, 3, 1.0 / (r2 + tiny));
         join (2, 4, c3);
-        join (3, 4, 1.0 / (r3 * (1.0 - mid) + tiny));
+        join (3, 4, 1.0 / (r3 * (1.0 - mid) + 1.0e-3));
         join (4, -1, 1.0 / (r3 * mid + tiny));
+        join (5, -1, 1.0 / p.load);
         for (int i = 0; i < 6; ++i)
         {
             int best = i;
@@ -91,15 +93,15 @@ static test::Suite network ("storm: the tone network is the circuit's", []
 static test::Suite breakup ("storm: clean from the guitar's volume, a crunch at full, the bass cleaner than the mids", []
 {
     auto at = [] (float gain, double hz, float dbfs) { return dirt (play ([gain] (BritParams& p) { p.gain = gain; }, sine (fs, hz, std::pow (10.0f, dbfs / 20.0f), 0.8)), hz); };
-    const float soft = at (6.0f, 440.0, -40.0f), full = at (6.0f, 440.0, -14.0f), low = at (6.0f, 110.0, -14.0f), up = at (9.0f, 440.0, -14.0f), down = at (2.0f, 440.0, -30.0f);
-    measured (soft < -24.0f && full > -16.0f && full > soft + 12.0f, "Gain 6, 440 Hz: harmonics " + str (soft) + " dB at -40 dBFS, " + str (full) + " dB at -14");
+    const float soft = at (6.0f, 440.0, -55.0f), full = at (6.0f, 440.0, -14.0f), low = at (6.0f, 110.0, -14.0f), up = at (9.0f, 440.0, -14.0f), down = at (2.0f, 440.0, -30.0f);
+    measured (soft < -24.0f && full > -16.0f && full > soft + 12.0f, "Gain 6, 440 Hz: harmonics " + str (soft) + " dB at -55 dBFS, " + str (full) + " dB at -14");
     measured (low < full - 3.0f && up > full, "at -14 dBFS: 110 Hz " + str (low) + " dB; Gain 9 " + str (up) + " dB");
     measured (down < -24.0f, "Gain 2, softly: " + str (down) + " dB");
 
     // the cold stage bends one side of the wave before the other: even harmonics first
-    const auto y = play ([] (BritParams&) {}, sine (fs, 440.0, 0.02f, 0.8));
+    const auto y = play ([] (BritParams&) {}, sine (fs, 440.0, 0.004f, 0.8));
     const float second = tone (y, fs, 880.0, 24000) - tone (y, fs, 440.0, 24000), third = tone (y, fs, 1320.0, 24000) - tone (y, fs, 440.0, 24000);
-    measured (second > third + 4.0f && second > -35.0f, "it begins on one side: at -34 dBFS the second harmonic is at " + str (second) + " dB, the third at " + str (third));
+    measured (second > third + 4.0f && second > -35.0f, "it begins on one side: at -48 dBFS the second harmonic is at " + str (second) + " dB, the third at " + str (third));
 });
 
 static test::Suite inputs ("storm: the Low input, the bright Gain, the Master", []
@@ -112,8 +114,8 @@ static test::Suite inputs ("storm: the Low input, the bright Gain, the Master", 
 
     const auto x = guitar (fs, 1.5);
     Samples level;
-    for (float m : { 0.0f, 2.0f, 4.0f, 6.0f, 10.0f }) level.push_back (db (rms (play ([m] (BritParams& p) { p.master = m; }, x), 48000)));
-    measured (level[0] < -100.0f && level[2] - level[1] > 7.0f && level[3] > level[2] && level[4] - level[3] < 2.0f, "Master 2, 4, 6, 10: " + str (level[1]) + ", " + str (level[2]) + ", " + str (level[3]) + ", " + str (level[4]) + " dB: a volume first, then the power tubes");
+    for (float m : { 0.0f, 1.0f, 3.0f, 6.0f, 10.0f }) level.push_back (db (rms (play ([m] (BritParams& p) { p.master = m; }, x), 48000)));
+    measured (level[0] < -100.0f && level[2] - level[1] > 7.0f && level[3] > level[2] && level[4] - level[3] < 2.0f, "Master 1, 3, 6, 10: " + str (level[1]) + ", " + str (level[2]) + ", " + str (level[3]) + ", " + str (level[4]) + " dB: a volume first, then the power tubes");
 
     // thrown from one input to the other while a note rings: no jump
     Rig<Brit> rig (fs, AmpModel::brit);

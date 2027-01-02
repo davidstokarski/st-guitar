@@ -40,7 +40,10 @@ namespace
     test::Shot squeeze ("1N_pedals_squeeze", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("squeeze,drive")); test::set (p, ids::squeezeDry, 3.0f); });
     test::Shot ember   ("1Z_pedals_ember", [] (StGuitarProcessor& p) { test::showView (p, View::pedals); p.setBoard (boardFromText ("soft,drive")); });
     test::Shot cab     ("1C_cab",     [] (StGuitarProcessor& p) { test::showView (p, View::cab); });
-    test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::showView (p, View::eq); });
+    test::Shot opening ("1_opening", [] (StGuitarProcessor& p) { test::loadFactoryPreset (p, "Just the Amp"); });
+    test::Shot openEq  ("1_opening_eq", [] (StGuitarProcessor& p) { test::loadFactoryPreset (p, "Just the Amp"); test::showView (p, View::eq); });
+    test::Shot openFx  ("1_opening_effects", [] (StGuitarProcessor& p) { test::loadFactoryPreset (p, "Just the Amp"); test::showView (p, View::effects); });
+    test::Shot eq      ("1F_eq",      [] (StGuitarProcessor& p) { test::pictureEq (p); test::showView (p, View::eq); });
     /** Every unit of the rack on and at its defaults, as drawn (the preset a new instance starts on plays without the delay). */
     void rackAtWork (StGuitarProcessor& p)
     {

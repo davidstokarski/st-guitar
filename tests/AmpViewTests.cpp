@@ -326,7 +326,8 @@ static test::Suite ampControls ("amp view: every control on the head works", []
                 drag (*h, local, local - juce::Point<float> (0.0f, 20.0f));
                 test::check (test::get (*w.p, c.paramId) > before || before > 9.99f, c.caption + ": dragged up turns up");
                 click (*h, local, juce::ModifierKeys::commandModifier);
-                test::check (std::abs (test::get (*w.p, c.paramId) - before) < 0.051f, c.caption + ": Cmd-click resets");
+                auto& prm = w.p->param (c.paramId);
+                test::check (std::abs (prm.getValue() - prm.getDefaultValue()) < 0.0051f, c.caption + ": Cmd-click resets");
             }
         }
         test::check (knobs == wanted, juce::String (ampName (model)) + ": " + juce::String (knobs) + " knobs");

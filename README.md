@@ -33,7 +33,7 @@ or copy `ST Guitar.vst3` to `~/.vst3/`.
   Spring, Shimmer). Delay and Reverb can duck under the playing; Cloud and Shimmer can hold a tail to play over.
 - **In front and behind**: Input with a level helper, a Gate that learns the noise, a Doubler that plays the part a second time through a
   second amp, a tuner down to a low B, oversampling.
-- **35 factory presets** in Rhythm, Clean, Lead and Ambient.
+- **36 factory presets** in Rhythm, Clean, Lead and Ambient.
 
 What it is and how it is built: [docs/SPEC.md](docs/SPEC.md); how the parts fit together:
 [docs/FOUNDATION.md](docs/FOUNDATION.md).

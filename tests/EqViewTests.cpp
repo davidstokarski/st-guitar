@@ -16,6 +16,7 @@ namespace
         explicit Window (const std::function<void (StGuitarProcessor&)>& setup = {}, float scale = 1.0f)
         {
             p = test::prepared();
+            test::pictureEq (*p);
             test::showView (*p, View::eq);
             if (setup) setup (*p);
             p->applyPendingChanges();
@@ -66,6 +67,7 @@ namespace
     /** As the picture draws it: cuts of 24 dB / octave, the chosen band 20 % deep. */
     void asPictured (StGuitarProcessor& p)
     {
+        test::pictureEq (p);
         setBand (p, 0, "slope", 3.0f);
         setBand (p, 5, "slope", 3.0f);
         setBand (p, 3, "depth", 20.0f);

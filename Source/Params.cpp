@@ -589,7 +589,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeBool (ids::doublerOn, "Doubler", false));
         g->addChild (makeFloat (ids::doublerTime, "Doubler Time", skewed (2.0f, 30.0f, 12.0f, 0.01f), 8.0f, millis()));
         g->addChild (makeFloat (ids::outputGain, "Output", linear (-24.0f, 24.0f, 0.01f), 0.0f, decibels (1)));
-        g->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::oversampling, 1 }, "Oversampling", oversamplingNames, 1, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
+        g->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::oversampling, 1 }, "Oversampling", oversamplingNames, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
         g->addChild (makeBool (ids::bypass, "Bypass", false));
         layout.add (std::move (g));
     }

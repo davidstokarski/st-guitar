@@ -16,7 +16,7 @@ inline const char* const parameters[] = {
     "dbl_on;Doubler;0.000;;1.000;0.000;off|on",
     "dbl_time;Doubler Time;2.000;12.000;30.000;8.000;",
     "out_gain;Output;-24.000;0.000;24.000;0.000;",
-    "os;Oversampling;0.000;;2.000;1.000;3:1x|2x|4x",
+    "os;Oversampling;0.000;;2.000;0.000;3:1x|2x|4x",
     "bypass;Bypass;0.000;;1.000;0.000;off|on",
     "drv_on;Drive;0.000;;1.000;1.000;off|on",
     "drv_drive;Drive Amount;0.000;5.000;10.000;3.800;",

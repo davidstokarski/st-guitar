@@ -56,6 +56,14 @@ ViewShot::ViewShot (const char* name, std::function<void (StGuitarProcessor&)> s
     shots().push_back ({ name, std::move (setup), {}, 1.0f, ticks, std::move (make) });
 }
 
+void pictureEq (StGuitarProcessor& p)
+{
+    for (int b = 0; b < 6; ++b)
+        for (const char* suffix : { "freq", "gain", "q", "dyn_range" })
+            if (auto& prm = p.param (stg::ids::band (b, suffix)); ! juce::exactlyEqual (prm.getValue(), prm.getDefaultValue())) prm.setValueNotifyingHost (prm.getDefaultValue());
+    p.apvts.copyState();
+    p.undoManager.clearUndoHistory();
+}
 void set (StGuitarProcessor& p, const juce::String& id, float v) { auto& prm = p.param (id); prm.setValueNotifyingHost (prm.convertTo0to1 (v)); }
 float get (StGuitarProcessor& p, const juce::String& id) { auto& prm = p.param (id); return prm.convertFrom0to1 (prm.getValue()); }
 juce::String text (StGuitarProcessor& p, const juce::String& id, float v) { auto& prm = p.param (id); return prm.getText (prm.convertTo0to1 (v), 64); }
@@ -66,9 +74,17 @@ void showView (StGuitarProcessor& p, stg::View v)
     p.getEngine().levelOverride.store (0.7f);
 }
 
+void loadFactoryPreset (StGuitarProcessor& p, const juce::String& name)
+{
+    const auto& all = p.presets.getPresets();
+    for (int i = 0; i < (int) all.size(); ++i) if (all[(size_t) i].isFactory && all[(size_t) i].name == name) { p.presets.loadPreset (i); return; }
+    check (false, "there is no preset called " + name);
+}
+
 std::unique_ptr<StGuitarProcessor> prepared (double sampleRate, int blockSize, int inputs)
 {
     auto p = std::make_unique<StGuitarProcessor>();
+    loadFactoryPreset (*p, "Heavy Rhythm");
     p->setPlayConfigDetails (inputs, 2, sampleRate, blockSize);
     p->prepareToPlay (sampleRate, blockSize);
     return p;
@@ -105,6 +121,7 @@ namespace
             if (ed == nullptr)
             {
                 p = std::make_unique<StGuitarProcessor>();
+                loadFactoryPreset (*p, "Heavy Rhythm");
                 p->setPlayConfigDetails (2, 2, 48000.0, 512);
                 p->prepareToPlay (48000.0, 512);
                 if (j.setup) j.setup (*p);

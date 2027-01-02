@@ -152,6 +152,8 @@ private:
     static void turnOldPhasesBack (juce::ValueTree state);
     /** Puts what was saved while Tight's Gain and the Reaper's Drive had other scales on today's, with the sound it had. */
     void rescaleOldGains (juce::ValueTree state, const juce::ValueTree& saved) const;
+    /** What a session, a preset or Init still has of the bells that made up for the first cabs goes flat; what was set by hand stays. */
+    void flattenOldEq (juce::ValueTree state) const;
     /** What was saved before a parameter existed: gives that the value that keeps the sound. */
     void fillIn (juce::ValueTree state, const juce::ValueTree& saved, bool isSession) const;
 

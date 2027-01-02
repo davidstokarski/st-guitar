@@ -89,7 +89,7 @@ lists, so new ones come along by themselves.
   `loadImpulseResponse (side, file)`, `setImpulseResponse`, `clearImpulseResponse`, `hasImpulseResponse`,
   `getImpulseResponseName`. The processor decodes them and hands them to `Cab::setImpulseResponse`.
 - Presets keep the whole state except what is the session's own (`getSessionParameters()`). Factory presets live in
-  `FactoryPresets.cpp`; a new instance plays Heavy Rhythm.
+  `FactoryPresets.cpp`; a new instance plays Just the Amp.
 - Editor-only state is `uiState` through `ViewState` (`ui/ViewState.h`): the view (`view`, default Amp), the EQ's chosen
   band (`eqBand`, default 3) and the rest SPEC.md lists under "State".
 - `apvts.state` and `uiState` belong to the message thread. Hosts call `getStateInformation`, `setStateInformation`, `reset` and

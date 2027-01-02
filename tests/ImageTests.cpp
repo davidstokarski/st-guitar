@@ -475,7 +475,6 @@ static test::Suite fileImage ("image: impulse responses from files are in phase 
             {
                 Cab cab;
                 CabParams p;
-                p.head = AmpModel::count;
                 p.mics[0] = aMic (MicModel::dynamic57, 0, 0.22f, 2.0f, -1.0f);
                 p.mics[1] = aMic (MicModel::dynamic57, 0, 0.22f, 2.0f, 1.0f);
                 cab.prepare (rate, p);

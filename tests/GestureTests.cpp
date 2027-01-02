@@ -285,13 +285,14 @@ static test::Suite notches ("gestures: a wheel's notches step as they always did
     auto& a = *g.control (ids::ampLow);
     auto& b = *g.control (ids::ampMid);
     Watch both (*g.p, a.getParameter());
+    const float low = test::get (*g.p, ids::ampLow), mid = test::get (*g.p, ids::ampMid);
     event (a, 0.0f, notch, false);
     event (b, 0.0f, notch, false);
     test::check (both.ended == 1, "turning another knob ends the first one's turn");
     b.finish();
     test::check (both.undoSteps() == 2, "two undo steps: " + juce::String (both.undoSteps()));
     g.p->undoManager.undo();
-    test::check (std::abs (test::get (*g.p, ids::ampMid) - 3.8f) < 0.01f && test::get (*g.p, ids::ampLow) > 5.6f, "undo takes back the second alone");
+    test::check (std::abs (test::get (*g.p, ids::ampMid) - mid) < 0.01f && test::get (*g.p, ids::ampLow) > low + 0.05f, "undo takes back the second alone");
     // the window closes in the middle of a turn: the host hears its end
     event (*g.control (ids::ampLow), 0.0f, notch, false);
     g.ed.reset();

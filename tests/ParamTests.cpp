@@ -118,7 +118,7 @@ static test::Suite defaults ("parameters: defaults and ranges", []
         test::check (std::abs (got - v) <= tol, id + " = " + juce::String (got, 4) + ", wanted " + juce::String (v, 4));
     };
     near (ids::inputGain, 0.0f);       near (ids::gateThreshold, -62.0f);  near (ids::doublerTime, 8.0f);   near (ids::outputGain, 0.0f);
-    near (ids::gateOn, 1.0f);          near (ids::doublerOn, 0.0f);        near (ids::oversampling, 1.0f);  near (ids::bypass, 0.0f);
+    near (ids::gateOn, 1.0f);          near (ids::doublerOn, 0.0f);        near (ids::oversampling, 0.0f);  near (ids::bypass, 0.0f);
     near (ids::pedalsOn, 1.0f);        near (ids::cabOn, 1.0f);            near (ids::rackOn, 1.0f);
     near (ids::gateStrength, 100.0f);  near (ids::gateRelease, 15.0f, 0.01f); near (ids::gateListen, 0.0f);
     near (ids::growlAmount, 3.0f);     near (ids::growlLevel, 5.0f);       near (ids::chugAmount, 5.0f);    near (ids::chugFreq, 250.0f, 0.1f);
@@ -143,10 +143,10 @@ static test::Suite defaults ("parameters: defaults and ranges", []
     near (ids::reverbShimmer, 5.0f);   near (ids::reverbDwell, 3.0f);      near (ids::doublerWidth, 100.0f); near (ids::doublerLoose, 50.0f);
     near (ids::chorusRate, 0.5f);      near (ids::inputChannel, (float) InputChannel::automatic);
 
-    // the EQ that goes with the amp and the cab at their defaults
+    // the EQ: a low cut, a high cut and four bells that stand ready. (Their own defaults, once needed, are on hosts' lists: Init goes flat as it opens.)
     struct B { bool used; int shape; float hz, gain, q; };
-    const B bands[] = { { true, (int) Shape::lowCut, 58, 0, 0.75f }, { true, (int) Shape::bell, 155, 1.8f, 2.0f }, { true, (int) Shape::bell, 400, 4.5f, 0.7f },
-                        { true, (int) Shape::bell, 2350, 5.0f, 1.8f }, { true, (int) Shape::bell, 3850, -4.5f, 1.5f }, { true, (int) Shape::highCut, 10000, 0, 0.75f },
+    const B bands[] = { { true, (int) Shape::lowCut, 58, 0, 0.75f }, { true, (int) Shape::bell, 155, 0, 2.0f }, { true, (int) Shape::bell, 400, 0, 0.7f },
+                        { true, (int) Shape::bell, 2350, 0, 1.8f }, { true, (int) Shape::bell, 3850, 0, 1.5f }, { true, (int) Shape::highCut, 10000, 0, 0.75f },
                         { false, 0, 0, 0, 0 }, { false, 0, 0, 0, 0 } };
     for (int b = 0; b < limits::numBands; ++b)
     {
@@ -158,7 +158,7 @@ static test::Suite defaults ("parameters: defaults and ranges", []
         near (ids::band (b, "gain"), d.gain, 0.01f);
         near (ids::band (b, "q"), d.q, 0.01f);
     }
-    near (ids::band (3, "dyn_range"), -3.0f, 0.01f);
+    near (ids::band (3, "dyn_range"), 0.0f, 0.01f);
 
     auto range = [&p] (const juce::String& id, float lo, float hi)
     {

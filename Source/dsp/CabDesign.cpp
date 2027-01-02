@@ -93,76 +93,79 @@ namespace
         return 10.0f * std::log10 (std::pow (10.0f, 0.1f * edge) + std::pow (10.0f, 0.1f * rest));
     }
 
+    // How a cab sounds is balanced for both mics at their defaults: full and even from 120 Hz to 4 kHz, more body than bite, steep
+    // on both sides of that; so the heads need no help from it, nor from the EQ. What sets the five apart lies on top.
+
     /** The oversized straight 4x12: a large closed box of birch with four modern 60-watt speakers (dB). `top`: where its steep
         roll-off starts. */
     float modernDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 104.0f * s.resonance, b = s.breakup;
-        // the thump of the closed box, the scoop above it, the air standing in the box (up and across: narrow dips)
-        const float low = lowCut (hz, 0.74f * res, 2) + hump (hz, res, 0.55f, 3.2f) + hump (hz, 1.08f * res, 0.22f, 2.0f)
-             - hump (hz, 430.0f, 0.65f, 2.0f)
-             - hump (hz, 238.0f, 0.07f, 1.8f) + hump (hz, 268.0f, 0.09f, 1.2f) - hump (hz, 500.0f, 0.06f, 1.4f);
+        // the thump of the closed box, the body above it, the air standing in the box (up and across: narrow dips)
+        const float low = lowCut (hz, 0.80f * res, 2) + hump (hz, res, 0.55f, 1.2f) + hump (hz, 405.0f, 0.80f, 5.2f) + hump (hz, 1850.0f, 0.65f, 1.6f)
+             - hump (hz, 238.0f, 0.07f, 1.8f) + hump (hz, 268.0f, 0.09f, 1.2f) - hump (hz, 500.0f, 0.06f, 1.4f) - hump (hz, 622.0f, 0.12f, 1.8f);
         // the upper mids that cut: a broad peak above 2 kHz and a lower one near 4, with dips beside them
-        const float cone = hump (hz, 1600.0f * b, 0.22f, 1.5f) + hump (hz, 2350.0f * b, 0.25f, 6.0f) + hump (hz, 3600.0f * b, 0.20f, 3.0f)
-             + hump (hz, 4400.0f * b, 0.13f, 1.4f) - hump (hz, 1080.0f * b, 0.22f, 1.4f) - hump (hz, 2950.0f * b, 0.10f, 1.8f);
-        // very steep from about 5 kHz, a notch, and a little of the cone's rattle left far below
-        const float edge = highCut (hz, top * s.top, 5) - hump (hz, 6900.0f * s.top, 0.09f, 7.0f);
+        const float cone = hump (hz, 1600.0f * b, 0.22f, 0.5f) + hump (hz, 2280.0f * b, 0.25f, 5.0f) + hump (hz, 3270.0f * b, 0.20f, 2.4f)
+             + hump (hz, 4400.0f * b, 0.13f, 1.4f) - hump (hz, 2950.0f * b, 0.10f, 1.8f);
+        // very steep from just under 5 kHz, a notch, and a little of the cone's rattle left far below
+        const float edge = highCut (hz, 0.945f * top * s.top, 5) - hump (hz, 6900.0f * s.top, 0.09f, 7.0f);
         return low + cone + withRattle (edge, hz);
     }
 
     /** The compact 4x12 for low tunings: a smaller closed box, stiff and tight, with four heavy high-power speakers. Its thump
-        sits higher and is shorter, its low mids stay, its upper mids are one broad shelf instead of a spike, its top ends early. */
+        sits higher and is shorter, its low mids are the fullest, a dip at 1 kHz keeps it from honking, its top ends early. */
     float reaperDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 122.0f * s.resonance, b = s.breakup;
-        const float low = lowCut (hz, 0.72f * res, 2) + hump (hz, res, 0.48f, 3.4f) + hump (hz, 1.06f * res, 0.2f, 1.2f)
-             + hump (hz, 235.0f, 0.45f, 1.6f) - hump (hz, 520.0f, 0.5f, 1.6f)
-             - hump (hz, 276.0f, 0.07f, 1.7f) + hump (hz, 312.0f, 0.09f, 1.1f) - hump (hz, 580.0f, 0.06f, 1.3f);
-        const float cone = hump (hz, 1420.0f * b, 0.30f, 3.6f) + hump (hz, 2150.0f * b, 0.28f, 1.8f) + hump (hz, 3250.0f * b, 0.26f, 4.4f)
-             + hump (hz, 4500.0f * b, 0.14f, 1.0f) - hump (hz, 960.0f * b, 0.20f, 1.0f) - hump (hz, 2650.0f * b, 0.09f, 1.3f);
-        const float edge = highCut (hz, 0.94f * top * s.top, 5) - hump (hz, 6300.0f * s.top, 0.10f, 6.0f);
+        const float low = lowCut (hz, 0.89f * res, 2) + hump (hz, res, 0.48f, 3.3f)
+             + hump (hz, 235.0f, 0.45f, 2.4f) + hump (hz, 460.0f, 0.60f, 4.0f)
+             - hump (hz, 276.0f, 0.07f, 1.7f) + hump (hz, 312.0f, 0.09f, 1.1f) - hump (hz, 580.0f, 0.06f, 1.3f) - hump (hz, 546.0f, 0.12f, 0.9f);
+        const float cone = hump (hz, 2150.0f * b, 0.28f, 2.8f) + hump (hz, 2830.0f * b, 0.26f, 1.0f) + hump (hz, 4500.0f * b, 0.14f, 1.0f)
+             + hump (hz, 709.0f, 0.12f, 0.8f) - hump (hz, 1000.0f, 0.12f, 0.8f) - hump (hz, 4370.0f, 0.12f, 0.8f)
+             - hump (hz, 1420.0f * b, 0.30f, 1.3f) - hump (hz, 1080.0f * b, 0.20f, 2.5f) - hump (hz, 2650.0f * b, 0.09f, 1.3f);
+        const float edge = highCut (hz, 0.785f * top * s.top, 5) - hump (hz, 6300.0f * s.top, 0.10f, 6.0f);
         return low + cone + withRattle (edge, hz);
     }
 
     /** The 2x12 for bright, early breakup: open at the back, thin wood, two light 15-watt speakers with a bell-shaped magnet.
-        Hardly any thump (what leaves the back takes the lows away), warm low mids, then the bark and a tall, glassy double
-        peak that is the sound of it. */
+        Little thump (what leaves the back takes the lows away), warm low mids, a dip above 1.2 kHz and then a broad,
+        glassy 3 kHz. */
     float chimeDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 84.0f * s.resonance, b = s.breakup;
-        const float low = lowCut (hz, 0.95f * res, 1) + lowCut (hz, 165.0f, 1) + hump (hz, res, 0.3f, 1.5f)
-             - hump (hz, 405.0f, 0.30f, 1.6f) + hump (hz, 317.0f, 0.08f, 1.2f) - hump (hz, 462.0f, 0.07f, 1.5f);
-        const float cone = hump (hz, 870.0f, 0.65f, 4.4f) - hump (hz, 1330.0f * b, 0.18f, 1.6f) + hump (hz, 2250.0f * b, 0.28f, 5.4f)
-             + hump (hz, 3500.0f * b, 0.30f, 7.2f) + hump (hz, 4900.0f * b, 0.16f, 2.6f) - hump (hz, 2850.0f * b, 0.09f, 2.0f);
-        const float edge = highCut (hz, 1.06f * top * s.top, 4) - hump (hz, 7300.0f * s.top, 0.10f, 5.0f);
+        const float low = lowCut (hz, 0.30f * res, 1) + lowCut (hz, 62.0f, 1)
+             + hump (hz, 176.0f, 0.60f, 4.9f) - hump (hz, 325.0f, 0.12f, 1.5f) + hump (hz, 317.0f, 0.08f, 1.2f) + hump (hz, 460.0f, 0.12f, 2.4f) - hump (hz, 462.0f, 0.07f, 1.5f);
+        const float cone = hump (hz, 795.0f, 0.65f, 4.6f) + hump (hz, 570.0f, 0.26f, 1.5f) - hump (hz, 1245.0f, 0.22f, 1.2f) - hump (hz, 1330.0f * b, 0.20f, 4.0f) + hump (hz, 1760.0f, 0.12f, 2.2f) + hump (hz, 2300.0f * b, 0.28f, 1.9f)
+             + hump (hz, 3020.0f * b, 0.30f, 1.8f) - hump (hz, 5000.0f * b, 0.24f, 3.4f) - hump (hz, 2060.0f, 0.16f, 2.2f) - hump (hz, 2850.0f * b, 0.09f, 2.0f);
+        const float edge = highCut (hz, 0.88f * top * s.top, 4) - hump (hz, 7300.0f * s.top, 0.10f, 5.0f);
         return low + cone + withRattle (edge, hz);
     }
 
-    /** The 2x12 for clean headroom: open at the back too, but deep, with two 100-watt speakers that hardly break up. Firmer
-        lows than the other open one, scooped low mids, one smooth rise into the treble. */
+    /** The 2x12 for clean headroom: open at the back too, but deep, with two 100-watt speakers that hardly break up. Dry
+        lows, a notch at 620 Hz that clears the chords, a smooth, even treble. */
     float glassDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 92.0f * s.resonance, b = s.breakup;
-        const float low = lowCut (hz, 0.78f * res, 1) + lowCut (hz, 88.0f, 1) + hump (hz, res, 0.35f, 1.8f)
-             - hump (hz, 440.0f, 0.45f, 1.6f) + hump (hz, 292.0f, 0.08f, 0.9f) - hump (hz, 535.0f, 0.07f, 1.1f);
-        const float cone = hump (hz, 700.0f, 0.5f, 1.6f) + hump (hz, 1750.0f * b, 0.35f, 1.6f) + hump (hz, 2700.0f * b, 0.42f, 4.6f)
-             + hump (hz, 4100.0f * b, 0.22f, 1.8f) - hump (hz, 1180.0f * b, 0.20f, 0.9f) - hump (hz, 3350.0f * b, 0.09f, 1.2f);
-        const float edge = highCut (hz, top * s.top, 4) - hump (hz, 7000.0f * s.top, 0.10f, 5.0f);
+        const float low = lowCut (hz, 0.58f * res, 1) + lowCut (hz, 58.0f, 1) + hump (hz, 190.0f, 0.68f, 4.2f) - hump (hz, 98.0f, 0.35f, 2.0f)
+             - hump (hz, 440.0f, 0.45f, 0.9f) + hump (hz, 292.0f, 0.08f, 0.9f) - hump (hz, 535.0f, 0.07f, 1.1f) + hump (hz, 440.0f, 0.12f, 2.4f) - hump (hz, 625.0f, 0.13f, 6.4f) + hump (hz, 843.0f, 0.12f, 2.2f);
+        const float cone = hump (hz, 705.0f, 0.5f, 2.7f) + hump (hz, 1170.0f * b, 0.20f, 1.2f) + hump (hz, 2730.0f * b, 0.40f, 3.2f)
+             + hump (hz, 3520.0f * b, 0.22f, 2.6f) - hump (hz, 3350.0f * b, 0.09f, 1.2f);
+        const float edge = highCut (hz, 0.925f * top * s.top, 4) - hump (hz, 7000.0f * s.top, 0.10f, 5.0f);
         return low + cone + withRattle (edge, hz);
     }
 
     /** The straight 4x12 for crunch: a closed box of birch, less tall than the oversized one, with four light 25-watt speakers of the old
-        kind. A soft, round thump, warm low mids that stay, a bark around 1.4 kHz, one broad peak at 3 kHz, and a
-        top that leaves gently. */
+        kind. A soft, round thump, warm low mids that stay, a bark above 2 kHz, and a top that leaves gently. */
     float britDb (const Speaker& s, float hz, float top) noexcept
     {
         const float res = 96.0f * s.resonance, b = s.breakup;
-        const float low = lowCut (hz, 0.80f * res, 2) + hump (hz, res, 0.50f, 1.4f) + hump (hz, 210.0f, 0.55f, 1.8f)
-             + hump (hz, 720.0f, 0.45f, 1.4f)
+        const float low = lowCut (hz, 0.98f * res, 2) + hump (hz, res, 0.50f, 0.3f) + hump (hz, 203.0f, 0.55f, 2.8f)
+             + hump (hz, 424.0f, 0.70f, 3.7f) + hump (hz, 705.0f, 0.45f, 1.6f)
              - hump (hz, 256.0f, 0.07f, 1.5f) + hump (hz, 290.0f, 0.09f, 1.0f) - hump (hz, 540.0f, 0.06f, 1.2f);
-        const float cone = hump (hz, 1450.0f * b, 0.32f, 3.0f) - hump (hz, 1980.0f * b, 0.13f, 1.6f) + hump (hz, 2950.0f * b, 0.36f, 5.0f)
-             + hump (hz, 4300.0f * b, 0.20f, 2.8f) - hump (hz, 3450.0f * b, 0.09f, 1.4f);
-        const float edge = highCut (hz, 0.97f * top * s.top, 4) - hump (hz, 6600.0f * s.top, 0.11f, 5.0f);
+        const float cone = hump (hz, 1500.0f * b, 0.32f, 0.9f) - hump (hz, 1980.0f * b, 0.13f, 1.6f) + hump (hz, 2450.0f * b, 0.36f, 6.4f)
+             - hump (hz, 1047.0f, 0.12f, 1.6f) + hump (hz, 2093.0f, 0.12f, 2.4f) - hump (hz, 2835.0f, 0.12f, 2.6f) + hump (hz, 3840.0f, 0.12f, 2.4f)
+             - hump (hz, 3450.0f * b, 0.09f, 1.4f) - hump (hz, 5140.0f * b, 0.20f, 4.0f);
+        const float edge = highCut (hz, 1.17f * top * s.top, 4) - hump (hz, 6600.0f * s.top, 0.11f, 5.0f);
         return low + cone + withRattle (edge, hz);
     }
 
@@ -367,41 +370,10 @@ float CabDesign::loudnessWeight (float hz) noexcept
     return std::pow (10.0f, 0.1f * (amp + ear));
 }
 
-float CabDesign::headDb (AmpModel head, CabModel cab, float hz) noexcept
+float CabDesign::evenDb (CabModel cab) noexcept
 {
-    // so that a head is as loud on every cab as on the first, in the whole plug-in (dB; Tight, Reaper, Chime, Glass, Storm across)
-    static constexpr float even[(size_t) CabModel::count][(size_t) AmpModel::count] {
-        { -1.9f, -1.2f, 0.0f, 0.0f, 0.0f },                     // 4x12 Modern
-        { -1.7f, -2.9f, 0.3f, 0.1f, 0.8f },                     // 4x12 Reaper
-        { -1.6f, -0.8f, 2.7f, -2.7f, -1.1f },                     // 2x12 Chime
-        { -1.2f, -0.7f, 3.4f, -2.3f, -0.7f },                    // 2x12 Glass
-        { -1.8f, -1.8f, 0.1f, 0.1f, 0.3f } };                  // 4x12 Storm
-    if ((int) head < 0 || head >= AmpModel::count) return 0.0f;
-    cab = cabOf (cab);
-    const float level = even[(size_t) cab][(size_t) head];
-    const bool open = isOpen (cab);
-    switch (head)
-    {
-        case AmpModel::tight:      // less of a closed box's thump, more of the mids that carry the note
-            if (open) return hump (hz, 330.0f, 0.3f, 2.0f) + hump (hz, 860.0f, 0.6f, 2.5f) + hump (hz, 3500.0f, 0.4f, -2.0f) + level;
-            return hump (hz, 80.0f, 0.35f, -6.5f) + hump (hz, 330.0f, 0.3f, 2.5f) + hump (hz, 860.0f, 0.6f, 6.5f) + hump (hz, 2400.0f, 0.3f, -1.5f)
-                 + hump (hz, 3500.0f, 0.35f, 2.5f) + level;
-        case AmpModel::reaper:     // a little of the body the head itself leaves out, and none of the mics' presence on top of its own
-            if (open) return hump (hz, 760.0f, 0.5f, -3.0f) + hump (hz, 2800.0f, 0.6f, -5.0f) + hump (hz, 6430.0f, 0.3f, -6.6f) + level;
-            if (cab == CabModel::reaper4x12) return hump (hz, 345.0f, 0.76f, 3.0f) + hump (hz, 6430.0f, 0.3f, -2.5f) + level;
-            return hump (hz, 86.0f, 0.41f, -3.8f) + hump (hz, 345.0f, 0.76f, 2.9f) + hump (hz, 2250.0f, 0.25f, -5.3f) + hump (hz, 6430.0f, 0.3f, -6.6f) + level;
-        case AmpModel::chime:      // in a closed box as if it were open at the back: hardly any thump, the voice forward, and its own sparkle
-            if (open) return hump (hz, 190.0f, 0.9f, cab == CabModel::chime2x12 ? -3.2f : -6.5f) + level;
-            return hump (hz, 118.0f, 0.65f, -12.5f) + hump (hz, 870.0f, 0.75f, 6.0f) + hump (hz, 3550.0f, 0.48f, 5.5f) + level;
-        case AmpModel::glass:      // the same, and smoother on top
-            if (open) return level;
-            return hump (hz, 118.0f, 0.55f, -6.5f) + hump (hz, 620.0f, 0.5f, 3.0f) + hump (hz, 2500.0f, 0.35f, -2.5f) + hump (hz, 5200.0f, 0.4f, -3.0f) + level;
-        case AmpModel::brit:       // its own top is enough for a mic with a presence peak
-            return hump (hz, 118.0f, 0.5f, open ? 0.0f : -1.5f) + hump (hz, 760.0f, 0.75f, 4.5f) + hump (hz, 2700.0f, 0.4f, -2.0f) + hump (hz, 6200.0f, 0.4f, -2.0f) + level;
-        case AmpModel::count:
-        default:
-            return 0.0f;
-    }
+    static constexpr float even[(size_t) CabModel::count] { 0.0f, 2.1f, 1.9f, 0.2f, 0.3f };
+    return even[(size_t) cab];
 }
 
 float CabDesign::levelDb (const CabDesignInput& in) noexcept
@@ -424,7 +396,7 @@ float CabDesign::levelDb (const CabDesignInput& in) noexcept
         weights += (double) w;
     }
     const float farther = -0.05f * clampedCm (in);                                           // a little softer from afar: 1.5 dB at 30 cm
-    const float db = farther - (float) (10.0 * std::log10 (juce::jmax (1.0e-12, power / weights)));
+    const float db = farther + evenDb (in.cab) - (float) (10.0 * std::log10 (juce::jmax (1.0e-12, power / weights)));
     kept.store (((uint64_t) key << 32) | std::bit_cast<uint32_t> (db), std::memory_order_relaxed);
     return db;
 }
@@ -435,7 +407,7 @@ float CabDesign::magnitudeDb (const CabDesignInput& in, float hz) noexcept
     const int n = echoes (in, e);
     Cpx h (1.0f, 0.0f);
     for (int k = 0; k < n; ++k) h += echoAt (e[k], hz) * std::polar (1.0f, -twoPi * hz * e[k].seconds);
-    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in) + headDb (in.head, in.cab, hz);
+    return directDb (in, hz) + 20.0f * std::log10 (juce::jmax (1.0e-6f, std::abs (h))) + levelDb (in);
 }
 
 std::vector<float> CabDesign::design (const CabDesignInput& in, double sampleRate, int maxLength)
@@ -533,7 +505,7 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
     jassert (tables != nullptr);
     const auto& common = *tables;
     takeRoom();
-    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, common.gridHz[(size_t) i]) + CabDesign::headDb (in.head, in.cab, common.gridHz[(size_t) i]);
+    for (int i = 0; i < gridSize; ++i) curve[(size_t) i] = directDb (in, common.gridHz[(size_t) i]);
 
     minimumPhase (common);
     auto* w = work.data();
@@ -550,7 +522,7 @@ void CabDesigner::design (const CabDesignInput& in, float* ir)
 
     // What still falls in front of the start is cut off; the curve makes up for what that takes, so each mic keeps its tone.
     // The later cabs have so little left in their lowest octave that the cut could drown it: there the wave itself is put
-    // right, not only its size. (The first cab stays as sessions know it.)
+    // right, not only its size. (The first cab, whose phase the others follow, has enough.)
     wanted = logMag;
     const int lowBins = in.cab == CabModel::modern4x12 ? 0 : (int) lows.size(), rounds = lowBins > 0 ? 4 : 2;
     for (int k = 0; k < lowBins; ++k) { lowsWanted[(size_t) k] = std::polar (std::exp (logMag[(size_t) k]), phase[(size_t) k]); lows[(size_t) k] = {}; }

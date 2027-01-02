@@ -97,7 +97,7 @@ StGuitarProcessor::StGuitarProcessor()
     addListener (this);
     syncChain (apvts.state);
     syncImpulseResponses (apvts.state);
-    presets.loadPreset (1);                        // a new instance starts on the first preset (Heavy Rhythm), not on Init
+    presets.loadPreset (1);                        // a new instance starts on the first preset (Just the Amp), not on Init
     startTimerHz (20);
 }
 
@@ -394,6 +394,7 @@ void StGuitarProcessor::prepareState (juce::ValueTree& state, const juce::ValueT
     }
     markGains (state);
     repair (state);                                // sessions and presets are files that can be broken
+    flattenOldEq (state);
     turnOldPhasesBack (state);
     if (from == Origin::session)
         for (const auto& id : { ids::gateListen, ids::reverbHold }) setIn (state, id, 0.0f);    // they belong to an open panel and to a moment, not to a session
@@ -465,11 +466,33 @@ void StGuitarProcessor::rescaleOldGains (juce::ValueTree state, const juce::Valu
     put (ids::reaperDrive, Reaper::fromWiderDrive (was (ids::reaperDrive, 5.0f)));
 }
 
+/** The parameters' own defaults have four bells that a new session once needed (they stay as they are: a default is part of what
+    hosts know). A bell that still stands at all of its defaults was never touched. */
+void StGuitarProcessor::flattenOldEq (juce::ValueTree state) const
+{
+    if (state.getChildWithName (flatType).isValid()) return;
+    for (int b = 0; b < limits::numBands; ++b)
+    {
+        const auto isAsItCame = [&] (const char* suffix)
+        {
+            const auto id = ids::band (b, suffix);
+            const auto* p = apvts.getParameter (id);
+            const auto child = state.getChildWithProperty (idProperty, id);
+            return ! child.hasProperty (valueProperty) || std::abs (p->convertTo0to1 (child[valueProperty]) - p->getDefaultValue()) < 1.0e-4f;
+        };
+        if (! isAsItCame ("used") || ! isAsItCame ("shape") || ! isAsItCame ("freq") || ! isAsItCame ("gain") || ! isAsItCame ("q") || ! isAsItCame ("dyn_range")) continue;
+        for (const char* suffix : { "gain", "dyn_range" })
+            if (const auto id = ids::band (b, suffix); ! juce::exactlyEqual (apvts.getParameter (id)->convertFrom0to1 (apvts.getParameter (id)->getDefaultValue()), 0.0f)) setIn (state, id, 0.0f);
+    }
+    markFlat (state);
+}
+
 void StGuitarProcessor::fillIn (juce::ValueTree state, const juce::ValueTree& saved, bool isSession) const
 {
     // The others have a default that changes nothing. (The Doubler is another one now: its old sound can't be had.)
     const std::pair<const juce::String&, float> asItWas[] { { ids::delayMod, 0.0f },                                        // the repeats stood still
-                                                            { ids::inputChannel, (float) InputChannel::stereo } };          // the input went in as it came
+                                                            { ids::inputChannel, (float) InputChannel::stereo },           // the input went in as it came
+                                                            { ids::oversampling, 1.0f } };                                 // 2x was the default up to 0.1.2
     std::set<juce::String> known;
     for (const auto& child : saved) if (child.hasType (paramType)) known.insert (child[idProperty].toString());
     const auto ofTheSession = getSessionParameters();
@@ -656,7 +679,6 @@ EngineSettings StGuitarProcessor::readSettings() const noexcept
 
     s.amp.model = pick<AmpModel> (refs.ampModel, (int) AmpModel::count);
     s.amp.power = refs.ampPower.getBool();
-    s.cab.head = s.amp.power ? s.amp.model : AmpModel::count;
     s.amp.standby = refs.ampStandby.getBool();
     s.amp.input = pick<AmpInput> (refs.ampInput, 2);
     s.amp.gain = refs.ampGain.get();

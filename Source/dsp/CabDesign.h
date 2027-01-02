@@ -13,9 +13,8 @@ struct CabDesignInput
     MicModel mic = MicModel::dynamic57;
     float position = 0.22f;                                     // 0 = cap centre .. 1 = cone edge
     float distanceCm = 2.0f;
-    AmpModel head = AmpModel::count;                            // the head in front of it; count = the cab by itself
 
-    static CabDesignInput from (const MicParams& m, AmpModel head) noexcept { return { m.cab, m.speaker, m.model, m.position, m.distanceCm, head }; }
+    static CabDesignInput from (const MicParams& m) noexcept { return { m.cab, m.speaker, m.model, m.position, m.distanceCm }; }
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
     bool operator== (const CabDesignInput&) const = default;
     JUCE_END_IGNORE_WARNINGS_GCC_LIKE
@@ -37,9 +36,6 @@ public:
     /** The response in dB at a frequency for displays and tests: the direct sound with its early
         reflections and the loudness scaling. Any thread, no allocation. */
     static float magnitudeDb (const CabDesignInput&, float hz) noexcept;
-    /** How a head and a cab meet (dB, part of the design): a head drives a speaker in its own way, and each pair is balanced
-        with the EQ's defaults as one sound (its own cab brings most of what a head needs, so little is left to do there). The mics, the loudness scaling and files know nothing of it. */
-    static float headDb (AmpModel, CabModel, float hz) noexcept;
     /** When the direct sound of every design and every aligned file starts: as if all mics were 10 cm from the speaker. */
     static constexpr float leadSeconds = 0.0003f;
     /** The impulse response at a sample rate, at most maxLength samples. Allocates. */
@@ -52,6 +48,8 @@ public:
     /** Loudness weight of a frequency, per octave (linear power): the spectrum of a guitar amp as the ear hears it. Designs
         and files are scaled to the same weighted loudness. */
     static float loudnessWeight (float hz) noexcept;
+    /** What is left between the cabs when the five heads play through them, and is made up for in levelDb. */
+    static float evenDb (CabModel) noexcept;
     /** The gain (dB) that brings a design to that loudness. Any thread, no allocation. */
     static float levelDb (const CabDesignInput&) noexcept;
 };

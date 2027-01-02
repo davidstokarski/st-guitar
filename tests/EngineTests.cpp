@@ -125,6 +125,33 @@ static test::Suite latency ("engine: the latency is what it says", []
     }
 });
 
+static test::Suite opensAtOnce ("engine: a new instance adds no latency, and no factory preset does", []
+{
+    auto p = test::prepared();
+    test::check (p->getEngine().getOversampling() == 0 && p->getLatencySamples() == 0, "opens at " + oversamplingNames[p->getEngine().getOversampling()] + " with a latency of "
+                                                                                       + juce::String (p->getLatencySamples()));
+    for (int i = 0; i < (int) p->presets.getPresets().size(); ++i)
+    {
+        p->presets.loadPreset (i);
+        p->applyPendingChanges();
+        test::check (p->getLatencySamples() == 0, p->presets.getCurrentName() + " adds " + juce::String (p->getLatencySamples()) + " samples");
+    }
+
+    // what is played comes out at once: a click has left the cab within a millisecond (a mic stands a little away from it)
+    test::loadFactoryPreset (*p, "Just the Amp");
+    test::waitForCab (*p);
+    play (*p, 40, [] (int64_t) { return 0.0f; });
+    juce::AudioBuffer<float> b (2, 4096);
+    b.clear();
+    for (int c = 0; c < 2; ++c) b.setSample (c, 1000, 0.05f);
+    juce::MidiBuffer midi;
+    p->processBlock (b, midi);
+    const float peak = b.getMagnitude (0, b.getNumSamples());
+    int at = 0;
+    while (at < b.getNumSamples() - 1 && std::abs (b.getSample (0, at)) < 0.1f * peak) ++at;
+    test::check (peak > 1.0e-3f && at >= 1000 && at - 1000 < 48, "a click is heard after " + juce::String ((at - 1000) / 48.0, 2) + " ms");
+});
+
 static test::Suite osChange ("engine: changing the oversampling while playing", []
 {
     auto p = test::prepared();
