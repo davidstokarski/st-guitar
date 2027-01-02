@@ -112,7 +112,8 @@ private:
     void childBoundsChanged (juce::Component*) override;
 };
 
-/** Plain text that is a switch; a small light comes on in front of it while it is on. No undo step (Delta is none). */
+/** Plain text that is a switch to listen with; a small light comes on in front of it while it is on. A click switches it and is one
+    undo step; pressed and held it is on until released, which is none (as st::ToggleChip::setPressAndHold). */
 class TextSwitch : public ParameterControl
 {
 public:
@@ -121,9 +122,18 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    /** Ends a press that is still held: back to how it was. */
+    void letGo() { release (wasOn); }
 
 private:
     const juce::String text;
+    bool wasOn = false;
+    double pressedAt = 0.0;
+    void hold();
+    void release (bool on);
+    void press() override { hold(); release (! wasOn); }
+    void resetToDefault() override { if (normValue >= 0.5f) press(); }
     void valueChanged() override { repaint(); }
 };
 
@@ -164,7 +174,7 @@ private:
     bool paintedPlaying = false;
     juce::String paintedNumber;
 
-    void openChanged() override { if (! isOpen()) endDelta(); }
+    void openChanged() override;
     void tickContent (double dt) override;
     juce::Rectangle<int> lightArea() const;
 };

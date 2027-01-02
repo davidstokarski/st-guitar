@@ -18,8 +18,9 @@ namespace stg
     Gestures as ST EQ / ST AG: drag a handle (frequency and gain; Shift = fine, Alt = one axis), the wheel = Q (Cmd: gain,
     Alt: dynamic range; cuts step their slope), double-click on the display adds a band there, double-click a handle types its
     values (Tab: the next one), Cmd-click a handle resets its gain, Shift-Cmd-click inverts it, Alt-click turns it off or on,
-    right-click a handle for its menu; drag the small arrow for the dynamic range; a click beside everything lets go of the band;
-    Delete removes the chosen band, Escape (the window) leaves the sketch, then lets go of the band. The chosen band is ViewState's `eqBand`.
+    right-click a handle for its menu. The small arrow is the dynamic range and answers like a knob (Cmd- or Alt-click clears it). A
+    click beside everything lets go of the band; Delete removes the chosen band, Escape (the window) leaves the sketch, then lets go of
+    the band. The chosen band is ViewState's `eqBand`.
 
     Drawing: the frame, grid, scales and range box are one image (made once per size and range); each band's woven lines an
     image of its own (made again only when that band changes), the curve with its glow a row of small ones (only those where it
@@ -201,7 +202,7 @@ private:
     Spot spot = Spot::none;
     Spot spotAt (juce::Point<float>) const;
     juce::Point<float> pressed, lastDrag;
-    float movedX = 0.0f, movedDb = 0.0f;
+    float movedX = 0.0f, movedY = 0.0f, movedDb = 0.0f;
     BandParams start;
     juce::RangedAudioParameter* held[3] {};
     void hold (int band, std::initializer_list<const char*> suffixes);
@@ -210,6 +211,8 @@ private:
     void beginBandDrag (int band, juce::Point<float>, bool newStep);
     void dragBand (const juce::MouseEvent&);
     void catchUp();
+    bool onRangeMarker (juce::Point<float>) const noexcept;
+    void clearRange (int band);
     void showRangeMenu();
     void showAnalyserMenu();
     int wheelBand = -1;
@@ -217,7 +220,7 @@ private:
     float wheelAt = 0.0f;                            // where the turn has got to (0..1): small moves add up
     double wheelLeft = 0.0;
     st::WheelTurn wheel;
-    bool wheelStays = false;
+    bool wheelStays = false, wheelOnRange = false;    // on the arrow of the dynamic range, not on a band
     bool goesOn (const juce::MouseEvent&);
     void endWheel();
 

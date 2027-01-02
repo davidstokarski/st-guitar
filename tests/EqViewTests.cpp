@@ -1,6 +1,10 @@
 #include "Harness.h"
 #include <ui/EqView.h>
 #include <st_shell/testing/st_gestures.h>
+#if JUCE_MAC
+ #include <objc/message.h>
+ #include <objc/runtime.h>
+#endif
 
 using namespace stg;
 using test::check;
@@ -43,6 +47,23 @@ namespace
         }
         float band (int b, const char* suffix) { return test::get (*p, ids::band (b, suffix)); }
     };
+
+   #if JUCE_MAC
+    /** The system's menus are read instead of opened: the titles of their entries. */
+    juce::StringArray menuTitles;
+    template <typename R, typename... A> R send (id o, const char* s, A... a) { return reinterpret_cast<R (*) (id, SEL, A...)> (objc_msgSend) (o, sel_registerName (s), a...); }
+    BOOL popUp (id menu, SEL, id, CGPoint, id)
+    {
+        for (long i = 0; i < send<long> (menu, "numberOfItems"); ++i)
+            menuTitles.add (juce::String::fromUTF8 (send<const char*> (send<id> (send<id> (menu, "itemAtIndex:", i), "title"), "UTF8String")));
+        return YES;
+    }
+    void catchMenus()
+    {
+        if (Method m = class_getInstanceMethod ((Class) objc_getClass ("NSMenu"), sel_registerName ("popUpMenuPositioningItem:atLocation:inView:")))
+            method_setImplementation (m, reinterpret_cast<IMP> (&popUp));
+    }
+   #endif
 
     bool near (float a, float b, float tolerance) { return std::abs (a - b) <= tolerance; }
 
@@ -282,6 +303,59 @@ static test::Suite handles ("eq view: dragging a handle", []
             check (near (w.band (3, "dyn_range"), range - 2.0f, 0.1f) && near (w.band (3, "gain"), gain, 0.01f), what + "it can be dragged: " + juce::String (w.band (3, "dyn_range")));
         }
     v.setRange (12.0f);
+
+    // the arrow answers like a knob: the wheel turns the range and stays with it, a right-click opens its menu
+    setBand (*w.p, 3, "gain", 0.0f);
+    setBand (*w.p, 3, "dyn_range", -4.0f);
+    w.frames (60);
+    w.p->apvts.copyState();
+    w.p->undoManager.clearUndoHistory();
+    const auto arrow = v.rangeMarker();
+    const float q = w.band (3, "q");
+    for (int i = 0; i < 30; ++i)
+    {
+        v.mouseWheelMove (st::testing::mouseEvent (v, arrow), test::wheelMove (0.0f, -0.25f));
+        v.mouseMove (st::testing::mouseEvent (v, arrow));
+        w.frames (1);
+    }
+    check (near (w.band (3, "dyn_range"), -10.0f, 0.02f) && near (w.band (3, "q"), q, 0.0f), "30 notches over the arrow: 6 dB more range, and Q stays: " + juce::String (w.band (3, "dyn_range")));
+    w.frames (45);
+    w.p->apvts.copyState();
+    check (w.p->undoManager.getUndoDescriptions().size() == 1, "one undo step");
+   #if JUCE_MAC
+    menuTitles.clear();
+    catchMenus();
+    const auto right = [&] (juce::Point<float> at)
+    {
+        auto e = st::testing::mouseEvent (v, at);
+        return juce::MouseEvent (e.source, at, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &v, &v, e.eventTime, at, e.eventTime, 1, false);
+    };
+    v.mouseDown (right (v.rangeMarker()));
+    v.mouseUp (right (v.rangeMarker()));
+    test::runMessages (0.1);
+    check (menuTitles.contains (w.p->param (ids::band (3, "dyn_range")).getName (64)) && menuTitles.contains ("Reset to default"), "a right-click on it: " + menuTitles.joinIntoString (", "));
+   #endif
+});
+
+/** A notch and a band pass have no gain: up and down is Q, at the family's speed however much the display shows. */
+static test::Suite dragQ ("eq view: dragging Q", []
+{
+    Window w;
+    auto& v = w.view();
+    for (auto shape : { Shape::notch, Shape::bandPass })
+        for (float range : { 3.0f, 12.0f, 24.0f })
+        {
+            v.setRange (range);
+            setBand (*w.p, 3, "shape", (float) shape);
+            setBand (*w.p, 3, "q", 1.0f);
+            w.frames (60);
+            const auto h = v.handle (3);
+            const juce::String what = shapeNames[(int) shape] + " at " + juce::String (range) + " dB: ";
+            drag (v, h, h.translated (0.0f, -st::feel::pixelsPerOctave));
+            check (near (w.band (3, "q"), 2.0f, 0.02f), what + "up by " + juce::String (st::feel::pixelsPerOctave) + " px doubles Q: " + juce::String (w.band (3, "q")));
+            drag (v, h, h.translated (0.0f, st::feel::pixelsPerOctave), juce::ModifierKeys::shiftModifier);
+            check (near (w.band (3, "q"), 2.0f * std::exp2 (-st::feel::fine), 0.02f), what + "Shift is fine: " + juce::String (w.band (3, "q")));
+        }
 });
 
 //==============================================================================

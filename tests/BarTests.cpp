@@ -1,5 +1,6 @@
 #include "Harness.h"
 #include "Guitar.h"
+#include <st_shell/testing/st_gestures.h>
 
 using namespace stg;
 
@@ -202,6 +203,12 @@ static test::Suite doublerPanel ("doubler panel: its switch and knobs set their 
     click (panel.getPower(), { 60.0f, 19.0f });
     test::check (on() == before, "its words are part of it");
     test::check (panel.getPower().getTooltip().isNotEmpty(), "it has a tooltip");
+    for (float dy : { 0.5f, -0.5f })
+    {
+        const float was = test::get (p, ids::doublerOn);
+        panel.getPower().mouseWheelMove (st::testing::mouseEvent (panel.getPower(), { 15.0f, 19.0f }), test::wheelMove (0.0f, dy));
+        test::check (juce::exactlyEqual (test::get (p, ids::doublerOn), was), "the wheel leaves it alone");
+    }
     const juce::String knobs[] { ids::doublerTime, ids::doublerLoose, ids::doublerWidth };
     for (int i = 0; i < 3; ++i)
     {

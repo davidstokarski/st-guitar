@@ -340,7 +340,7 @@ void HardwareControl::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
     if (auto* shelf = findParentComponentOfClass<Shelf>(); shelf != nullptr && shelf->takesWheel (w)) return;
     switch (kind)
     {
-        case Kind::toggle: wheelFlips (e, w); break;
+        case Kind::toggle: juce::Component::mouseWheelMove (e, w); break;        // as over the hardware beside it
         case Kind::choice: wheelSteps (e, w); break;
         case Kind::knob:   wheelTurns (e, w); break;
     }

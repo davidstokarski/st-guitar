@@ -10,15 +10,6 @@ namespace
     constexpr float plotTop = 12.0f, plotFoot = 6.0f;   // of the levels' height
     constexpr float handleW = 42.0f, handleH = 15.0f, handleIn = 34.0f;
 
-    juce::String resetTip()
-    {
-       #if JUCE_MAC
-        return "Cmd-click resets it.";
-       #else
-        return "Ctrl-click resets it.";
-       #endif
-    }
-
     juce::String decibels (float db) { return withMinus (juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1)) + " dB"; }
 }
 
@@ -59,8 +50,8 @@ void GateReadout::tick (double dt)
 GateLevels::GateLevels (StGuitarProcessor& p)
     : ParameterControl (p.param (ids::gateThreshold), &p.undoManager), proc (p), reader (p.getEngine().gate.history, 4096, 600.0f)
 {
-    setTooltip ("White goes on to the pedals, red is the noise that is taken away. Drag the line just above the noise, below your quietest note. "
-                "Double-click it to type a value. " + resetTip());
+    setTooltip (juce::String ("White goes on to the pedals, red is the noise that is taken away. Drag the line just above the noise, below your quietest note. "
+                              "Double-click it to type a value, ") + st::platform::kCmdKey + "-click resets it.");
     threshold.snap (param.convertFrom0to1 (param.getValue()));
     on.snap (p.param (ids::gateOn).getValue() >= 0.5f ? 1.0f : 0.0f);
 }
@@ -357,7 +348,7 @@ void LineKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 
 //==============================================================================
 TextSwitch::TextSwitch (StGuitarProcessor& p, const juce::String& id, const juce::String& t, const juce::String& tooltip)
-    : ParameterControl (p.param (id)), text (t)
+    : ParameterControl (p.param (id), &p.undoManager), text (t)
 {
     setTooltip (tooltip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -379,8 +370,34 @@ void TextSwitch::paint (juce::Graphics& g)
 
 void TextSwitch::mouseDown (const juce::MouseEvent& e)
 {
+    if (gestureActive) return;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
-    setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f);
+    hold();
+}
+
+void TextSwitch::mouseUp (const juce::MouseEvent& e)
+{
+    const bool held = juce::Time::getMillisecondCounterHiRes() - pressedAt > 350.0;        // (the shell's switches, too)
+    release (! held && (getLocalBounds().contains (e.getPosition()) ? ! wasOn : wasOn));
+}
+
+void TextSwitch::hold()
+{
+    wasOn = normValue >= 0.5f;
+    pressedAt = juce::Time::getMillisecondCounterHiRes();
+    beginEdit();                                            // one gesture from press to release
+    setNormalisedDuringEdit (1.0f);
+    st::StateUndoManager::writePastOf (undo, param);
+}
+
+/** Ends a press. Only a click that has changed something is a step of the history. */
+void TextSwitch::release (bool on)
+{
+    if (! gestureActive) return;
+    setNormalisedDuringEdit (on ? 1.0f : 0.0f);
+    st::StateUndoManager::writePastOf (undo, param, on != wasOn ? std::optional<float> (wasOn ? 1.0f : 0.0f) : std::nullopt);
+    endEdit();
+    if (on != wasOn) undo->setCurrentTransactionName (text + (on ? " on" : " off"));
 }
 
 namespace
@@ -400,7 +417,7 @@ GatePanel::GatePanel (StGuitarProcessor& p)
       threshold (p, ids::gateThreshold, "Threshold", "Threshold: anything quieter is treated as noise. Set it just above the noise, so the pick attack and your quietest notes pass"),
       strength (p, ids::gateStrength, "Strength", "Strength: how far the noise is turned down"),
       release (p, ids::gateRelease, "Release", "Release: how fast the noise is turned down once a note has faded. Short for tight stops, long for notes that ring out"),
-      delta (p, ids::gateListen, "Delta", "Hear only what is being taken away. If you hear guitar in it, lower the threshold")
+      delta (p, ids::gateListen, "Delta", "Hear only what is being taken away. Click to switch it, or press and hold to listen until you let go. If you hear guitar in it, lower the threshold")
 {
     for (juce::Component* c : std::initializer_list<juce::Component*> { &levels, &response, &threshold, &strength, &release, &delta, &time }) addAndMakeVisible (c);
     time.setDropdownArrow (true);
@@ -426,8 +443,15 @@ void GatePanel::setSeconds (float s)
     time.setDimmedText ("Time  ");
 }
 
+void GatePanel::openChanged()
+{
+    proc.gatePanelOpen = isOpen();
+    if (! isOpen()) endDelta();
+}
+
 void GatePanel::endDelta()
 {
+    delta.letGo();
     auto& listen = proc.param (ids::gateListen);
     if (listen.getValue() < 0.5f) return;
     listen.beginChangeGesture();

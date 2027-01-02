@@ -325,8 +325,13 @@ void StGuitarProcessor::syncImpulseResponses (const juce::ValueTree& state)
 
 void StGuitarProcessor::valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& property)
 {
-    // what the host automates gets into the history, too: Hold stays as it is now
-    if (property == valueProperty && undoManager.isPerformingUndoRedo() && t[idProperty].toString() == ids::reverbHold) t.setProperty (valueProperty, holdNow.load(), nullptr);
+    if (property == valueProperty && undoManager.isPerformingUndoRedo())
+    {
+        // what the host automates gets into the history, too: Hold stays as it is now. Delta's clicks count in its open panel only
+        const auto id = t[idProperty].toString();
+        if (id == ids::reverbHold) t.setProperty (valueProperty, holdNow.load(), nullptr);
+        if (id == ids::gateListen && ! gatePanelOpen) t.setProperty (valueProperty, 0.0f, nullptr);
+    }
     treeChanged (t);
 }
 
@@ -530,7 +535,7 @@ void StGuitarProcessor::letGoOfHold()
 }
 
 /** Hold's and Delta's changes go into the state before the state's own timer would write them into the undo history: they
-    belong to a moment and to an open panel, and undo brings back neither. */
+    belong to a moment and to an open panel. Only a click on Delta is a step, which its switch writes itself. */
 void StGuitarProcessor::parameterChanged (const juce::String& id, float value)
 {
     const bool here = juce::MessageManager::existsAndIsCurrentThread();

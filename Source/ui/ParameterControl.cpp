@@ -176,14 +176,6 @@ int ParameterControl::wheelClicks (const juce::MouseEvent& e, const juce::MouseW
     return wheelTurn.entries (this, steps);
 }
 
-void ParameterControl::wheelFlips (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
-{
-    const float steps = st::feel::wheelSteps (e, w);
-    if (juce::exactlyEqual (steps, 0.0f) || (gestureActive && ! turning)) return;
-    keepTurning();
-    if (const int by = wheelTurn.entries (this, steps); by != 0) setNormalisedDuringEdit (by > 0 ? 1.0f : 0.0f);
-}
-
 //==============================================================================
 ParameterControl::Spoken ParameterControl::spokenAs() const
 {

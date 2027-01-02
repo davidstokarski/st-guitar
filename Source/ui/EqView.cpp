@@ -216,6 +216,14 @@ juce::Point<float> EqView::rangeMarker() const noexcept
     return juce::Point<float> (x, (y - from) * side >= away ? y : clear >= lo && clear <= hi ? clear : from - side * away).transformedBy (toLocal);
 }
 
+bool EqView::onRangeMarker (juce::Point<float> p) const noexcept { return rangeMarker().getDistanceFrom (p) < 11.0f; }
+
+void EqView::clearRange (int band)
+{
+    const EqStep undoStep (proc, "Clear dynamics");
+    eqbands::set (proc, band, "dyn_range", 0.0f);
+}
+
 //==============================================================================
 /** Works out what changed since the last frame. */
 EqView::Moved EqView::updateCurves (double dt)
@@ -1279,7 +1287,7 @@ void EqView::mouseMove (const juce::MouseEvent& e)
     if (e.eventComponent != this) return;
     const auto s = spotAt (e.position);
     const int h = s != Spot::none || sketching ? -1 : wheel.isResting (e) ? hover : bandAt (e.position);
-    const bool r = h < 0 && s == Spot::none && rangeMarker().getDistanceFrom (e.position) < 11.0f;
+    const bool r = h < 0 && s == Spot::none && (wheel.isResting (e) ? hoverRange : onRangeMarker (e.position));
     if (h == hover && r == hoverRange && s == spot) return;
     hover = h;
     hoverRange = r;
@@ -1329,7 +1337,7 @@ void EqView::beginBandDrag (int band, juce::Point<float> at, bool newStep)
     hold (band, { "freq", gains ? "gain" : "q" });
     drag = Drag::band;
     pressed = lastDrag = at;
-    movedX = movedDb = 0.0f;
+    movedX = movedY = movedDb = 0.0f;
     axisFree = true;
     axisX = axisY = true;
 }
@@ -1340,6 +1348,7 @@ void EqView::dragBand (const juce::MouseEvent& e)
     const auto d = e.position - lastDrag;
     lastDrag = e.position;
     movedX += d.x * fine;
+    movedY += d.y * fine;
     movedDb += (dbForY (e.position.y) - dbForY (e.position.y - d.y)) * fine;
     if (e.mods.isAltDown())
     {
@@ -1357,7 +1366,7 @@ void EqView::dragBand (const juce::MouseEvent& e)
     const float x = axisX ? movedX : 0.0f, db = axisY ? movedDb : 0.0f;
     setHeld (band, "freq", hzForX (xForHz (start.freq) + x));
     if (st::dsp::eq::hasGain (start.shape)) setHeld (band, "gain", start.gain + db * (start.shape == Shape::tiltShelf ? 2.0f : 1.0f));
-    else if (! eqbands::isCut (start.shape)) setHeld (band, "q", start.q * std::exp2 (db * 0.25f));
+    else if (! eqbands::isCut (start.shape)) setHeld (band, "q", start.q * std::exp2 (axisY ? -movedY / st::feel::pixelsPerOctave : 0.0f));
     else if (slopeToOrder (start.slope) >= 2) setHeld (band, "q", eqbands::qForCutDb (eqbands::cutDb (start.q, start.slope) + db));
 }
 
@@ -1478,6 +1487,11 @@ void EqView::mouseDown (const juce::MouseEvent& e)
             st::showMenu (eqbands::bandMenu (proc, h, [safe = juce::Component::SafePointer<EqView> (this), h] { if (safe != nullptr) safe->typeValue (h); }), nullptr, {}, true);
             return;
         }
+        if (onRangeMarker (e.position))
+        {
+            st::showParameterMenu (*this, proc.param (ids::band (selected, "dyn_range")), [this, band = selected] { clearRange (band); });
+            return;
+        }
         if (inside) st::showMenu (displayMenu (e.position), nullptr, {}, true);
         return;
     }
@@ -1507,15 +1521,10 @@ void EqView::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    if (rangeMarker().getDistanceFrom (e.position) < 11.0f)
+    if (onRangeMarker (e.position))
     {
         const int band = selected;
-        if (e.mods.isCommandDown() || e.mods.isAltDown())
-        {
-            const EqStep undoStep (proc, "Clear dynamics");
-            eqbands::set (proc, band, "dyn_range", 0.0f);
-            return;
-        }
+        if (e.mods.isCommandDown() || e.mods.isAltDown()) { clearRange (band); return; }
         { const EqStep undoStep (proc, "Dynamic range"); }
         start = proc.readBand (band);
         hold (band, { "dyn_range" });
@@ -1589,7 +1598,7 @@ void EqView::mouseDoubleClick (const juce::MouseEvent& e)
     drag = Drag::none;
     letGo();
     if (const int h = bandAt (e.position); h >= 0) { view.setEqBand (h); typeValue (h); return; }
-    if (rangeMarker().getDistanceFrom (e.position) < 11.0f) { typeValue (selected, 3); return; }
+    if (onRangeMarker (e.position)) { typeValue (selected, 3); return; }
     if (! displayArea().reduced (4.0f).contains (e.position) || e.position.y >= G::floor * u - (float) top) return;
     const float f = hzForX (e.position.x), line = curveDb (f);
     const bool onLine = std::abs (e.position.y - yForDb (line)) < 8.0f;
@@ -1600,13 +1609,15 @@ void EqView::mouseDoubleClick (const juce::MouseEvent& e)
 void EqView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (entry != nullptr) return;                    // what is being typed counts
-    const int over = goesOn (e) ? wheelBand : bandAt (e.position), band = over >= 0 ? over : selected;
+    const bool same = goesOn (e);
+    const int over = same ? wheelBand : bandAt (e.position), band = over >= 0 ? over : selected;
     if (band < 0 || drag != Drag::none || ! displayArea().contains (e.position)) { juce::Component::mouseWheelMove (e, w); return; }
     const float steps = st::feel::wheelSteps (e, w);
     if (juce::exactlyEqual (steps, 0.0f)) return;
+    if (! same) wheelOnRange = over < 0 && onRangeMarker (e.position);
     const auto shape = proc.readBand (band).shape;
     const bool gains = st::dsp::eq::hasGain (shape);
-    const char* suffix = gains && e.mods.isAltDown() ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain"
+    const char* suffix = gains && (wheelOnRange || e.mods.isAltDown()) ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain"
                          : eqbands::isCut (shape) && ! e.mods.isShiftDown() ? "slope" : "q";
     if (wheelBand != band || wheelSuffix != suffix)
     {

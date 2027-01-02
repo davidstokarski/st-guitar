@@ -103,6 +103,7 @@ namespace
         test::check ((norm (p, id) >= 0.5f) != before, what + ": a click turns it over");
         click (*t, t->getLocalBounds().getCentre().toFloat());
         test::check ((norm (p, id) >= 0.5f) == before, what + ": and back");
+        for (float dy : { 0.5f, 0.5f, -0.5f, -0.5f }) { wheel (*t, dy); test::check ((norm (p, id) >= 0.5f) == before, what + ": the wheel leaves it alone"); }
         test::check (t->getTooltip().isNotEmpty(), what + ": has a tooltip");
     }
 
@@ -868,6 +869,13 @@ static test::Suite shelfDown ("views: the rack keeps its size and scrolls up and
         w.frames (60);
         test::check (w.effects().getShelf().getReach() > 0.0f, "four don't");
         const auto four = hint();
+        auto* sync = w.effects().getUnit (RackId::delay).findControl (ids::delaySync);
+        const float from = w.effects().getShelf().getPosition(), was = norm (*w.p, ids::delaySync);
+        wheel (*sync, -0.25f);
+        w.frames (60);
+        test::check (w.effects().getShelf().getPosition() > from + 1.0f && juce::exactlyEqual (norm (*w.p, ids::delaySync), was), "the wheel over a switch scrolls the rack, as beside it");
+        w.effects().getShelf().goTo (from, false);
+        w.frames (2);
         int written = 0, kept = 0;
         for (int y = 0; y < three.getHeight(); ++y)
             for (int x = 0; x < three.getWidth(); ++x)
@@ -1217,7 +1225,8 @@ static test::Suite tuner ("views: the tuner opens, reads and closes", []
         click (t, at (TunerView::closeArea()), juce::ModifierKeys::rightButtonModifier);           // (on the others it opens a menu)
         test::check (p.getEngine().tunerOpen.load(), "a right-click is no click");
         turn (mute, -0.2f, false);
-        test::check (! t.mutes(), "the wheel turns Mute off");
+        test::check (t.mutes(), "the wheel leaves Mute alone");
+        click (t, mute);
         click (t, mute, alt);
         test::check (t.mutes(), "Alt-click resets that, too");
         const auto field = [&t]() -> juce::TextEditor* { for (auto* c : t.getChildren()) if (auto* f = dynamic_cast<juce::TextEditor*> (c)) return f; return nullptr; };

@@ -467,13 +467,9 @@ void TunerView::Outside::listen (bool on)
 void TunerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     const auto on = spotAt (e.position);
-    const bool pitch = on == lower || on == higher || on == referenceText;
-    if (! pitch && on != muteSwitch) return;
+    if (on != lower && on != higher && on != referenceText) return;
     const float steps = st::feel::wheelSteps (e, w);
-    const int by = juce::exactlyEqual (steps, 0.0f) ? 0 : wheel.entries (pitch ? (const void*) &reference : &muting, steps);
-    if (by == 0) return;
-    if (pitch) setReference (reference + by);
-    else setMutes (by > 0);
+    if (const int by = juce::exactlyEqual (steps, 0.0f) ? 0 : wheel.entries (&reference, steps); by != 0) setReference (reference + by);
 }
 
 void TunerView::close()

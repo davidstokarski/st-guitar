@@ -151,25 +151,29 @@ static test::Suite deltaUndo ("hands: undo never brings Delta back", []
         w.frames (30);
         click (panel.getDelta());
         test::check (w.get (ids::gateListen) > 0.5f, how + "Delta is on");
-        test::check (w.undoSteps() == 0, how + "which is no undo step");
+        test::check (w.undoSteps() == 1 && w.p->undoManager.getUndoDescription() == "Delta on", how + "which is one undo step: " + w.p->undoManager.getUndoDescription());
         const float before = w.get (ids::gateThreshold);
         auto& knob = panel.getKnob (0);
         press (knob, middle (knob));
         pull (knob, middle (knob), { 0.0f, 25.0f });
         release (knob, middle (knob));
         const float after = w.get (ids::gateThreshold);
-        test::check (w.undoSteps() == 1 && std::abs (after - before) > 1.0f, how + "the threshold is one");
+        test::check (w.undoSteps() == 2 && std::abs (after - before) > 1.0f, how + "the threshold is another");
 
         Host host (*w.p);
         if (end == byClick) w.e->clickedSomewhere (w.e->getViewComponent (View::amp));
         if (end == byFader) w.e->getBar().gate.onExpand();
         if (end == byWindow) w.ed.reset();
         test::check (w.get (ids::gateListen) < 0.5f && host.wrong().isEmpty(), how + "ends Delta, as an edit for the host" + (host.wrong().isEmpty() ? "" : ": " + host.wrong()));
-        test::check (w.undoSteps() == 1, how + "and that is no undo step either");
+        test::check (w.undoSteps() == 2, how + "and that is no undo step");
         w.undo();
         test::check (std::abs (w.get (ids::gateThreshold) - before) < 0.01f && w.get (ids::gateListen) < 0.5f, how + "undo: the threshold goes back, Delta stays off");
         w.redo();
         test::check (std::abs (w.get (ids::gateThreshold) - after) < 0.01f && w.get (ids::gateListen) < 0.5f, how + "redo: the threshold alone");
+        w.undo();
+        w.undo();
+        w.redo();
+        test::check (w.p->undoManager.canRedo() && w.get (ids::gateListen) < 0.5f, how + "redo of the click itself leaves it off behind the closed panel");
     }
 
     // by the bar's mark and by undo while it is on
@@ -179,14 +183,52 @@ static test::Suite deltaUndo ("hands: undo never brings Delta back", []
     w.e->getBar().output.setTo (asItWas + 1.0f);
     click (w.e->getGatePanel().getDelta());
     w.undo();
-    test::check (std::abs (w.get (ids::outputGain) - asItWas) < 0.01f && w.get (ids::gateListen) > 0.5f, "undo while it is on leaves it on");
+    test::check (std::abs (w.get (ids::outputGain) - asItWas - 1.0f) < 0.01f && w.get (ids::gateListen) < 0.5f, "undo takes back the click alone");
+    w.redo();
+    test::check (w.get (ids::gateListen) > 0.5f, "in the open panel redo switches it on again");
+    w.undo();
+    w.undo();
+    test::check (std::abs (w.get (ids::outputGain) - asItWas) < 0.01f, "and the next undo is the one before");
+    test::set (*w.p, ids::gateListen, 1.0f);
     w.frames (30);
     click (w.e->getBar().delta);
     test::check (w.get (ids::gateListen) < 0.5f && w.p->undoManager.canRedo(), "its mark on the bar ends it, and there is still something to redo");
+
+    // pressed and held: it lasts until released, as one edit for the host and no step
+    auto& gate = w.e->getGatePanel();
+    auto& delta = gate.getDelta();
+    for (const float was : { 0.0f, 1.0f })
+    {
+        test::set (*w.p, ids::gateListen, was);
+        w.undoSteps();
+        w.p->undoManager.clearUndoHistory();
+        Host host (*w.p);
+        press (delta, middle (delta));
+        juce::Thread::sleep (400);
+        test::check (w.get (ids::gateListen) > 0.5f, "held: it is on");
+        release (delta, middle (delta));
+        test::check (w.get (ids::gateListen) < 0.5f && host.wrong().isEmpty() && w.undoSteps() == (was > 0.5f ? 1 : 0), "let go: off " + host.wrong());
+    }
     w.p->undoManager.clearUndoHistory();
-    click (w.e->getGatePanel().getDelta());
+    press (delta, middle (delta));
+    release (delta, { 10.0f, 200.0f });
+    test::check (w.get (ids::gateListen) < 0.5f && w.undoSteps() == 0, "a press that is taken elsewhere changes nothing");
+    press (delta, middle (delta));
+    juce::Thread::sleep (400);
+    release (delta, middle (delta));
     test::set (*w.p, ids::outputGain, -5.0f);
-    test::check (w.undoSteps() == 1 && ! w.p->undoManager.getUndoDescription().contains ("Listen"), "what the host moves next is not called after it: \"" + w.p->undoManager.getUndoDescription() + "\"");
+    test::check (w.undoSteps() == 1 && ! w.p->undoManager.getUndoDescription().contains ("Delta"), "what the host moves next is not called after it: \"" + w.p->undoManager.getUndoDescription() + "\"");
+    w.p->undoManager.clearUndoHistory();
+    Host host (*w.p);
+    press (delta, middle (delta));
+    gate.setOpen (false);
+    test::check (w.get (ids::gateListen) < 0.5f && host.wrong().isEmpty() && w.undoSteps() == 0, "the panel closes while it is held: off, and no edit stays open " + host.wrong());
+    release (delta, middle (delta));
+    test::check (w.get (ids::gateListen) < 0.5f, "the release after that switches nothing");
+    gate.setOpen (true);
+    press (delta, middle (delta));
+    w.ed.reset();
+    test::check (w.get (ids::gateListen) < 0.5f && host.wrong().isEmpty() && w.undoSteps() == 0, "the window closes while it is held: the same " + host.wrong());
 });
 
 //==============================================================================

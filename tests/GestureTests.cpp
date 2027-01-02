@@ -200,7 +200,7 @@ namespace
 
 static test::Suite trackpad ("gestures: a swipe turns every control as slowly as the family's, as one edit", []
 {
-    int knobs = 0, others = 0;
+    int knobs = 0, lists = 0, switches = 0;
     for (View v : { View::pedals, View::amp, View::cab, View::eq, View::effects })
     {
         Window w (v, [v] (StGuitarProcessor& p) { if (v == View::eq) p.uiState.setProperty ("eqBand", 3, nullptr); });
@@ -238,9 +238,17 @@ static test::Suite trackpad ("gestures: a swipe turns every control as slowly as
                 test::check (low < 0.001f && prm.getValue() > 0.999f, name + ": from one end to the other (" + juce::String (low) + ", " + juce::String (prm.getValue()) + ")");
                 c->finish();
             }
+            else if (what == What::flip)
+            {
+                ++switches;
+                for (float way : { 48.0f, -48.0f, 48.0f }) swipe (*c, way);
+                event (*c, 0.0f, 0.25f, false);
+                c->finish();
+                test::check (seen.changes == 0 && seen.begun == 0, name + ": the wheel never flips a switch");
+            }
             else
             {
-                ++others;
+                ++lists;
                 swipe (*c, 20.0f);
                 c->finish();
                 test::check (seen.changes <= 1 && seen.begun <= 1 && seen.begun == seen.ended, name + ": one step for the length of a notch, not " + juce::String (seen.changes));
@@ -251,7 +259,7 @@ static test::Suite trackpad ("gestures: a swipe turns every control as slowly as
             }
         }
     }
-    test::check (knobs > 45 && others > 25, "all of them: " + juce::String (knobs) + " knobs, " + juce::String (others) + " lists and switches");
+    test::check (knobs > 45 && lists > 5 && switches > 15, "all of them: " + juce::String (knobs) + " knobs, " + juce::String (lists) + " lists, " + juce::String (switches) + " switches");
 });
 
 static test::Suite notches ("gestures: a notch of a wheel is a small step", []
@@ -300,18 +308,19 @@ static test::Suite notches ("gestures: a notch of a wheel is a small step", []
     g.ed.reset();
     test::check (both.begun == both.ended, "closing the window ends the turn");
 
-    // lists and switches: one step for each notch
+    // lists: one step for each notch; a switch never answers
     Window fx (View::effects);
     auto& type = *fx.control (ids::reverbType);
     type.getParameter().setValueNotifyingHost (0.0f);
     event (type, 0.0f, notch, false);
     event (type, 0.0f, notch, false);
     test::check (juce::roundToInt (test::get (*fx.p, ids::reverbType)) == 2, "two notches, two entries on");
-    auto& sync = *fx.control (ids::delaySync);
-    event (sync, 0.0f, -notch, false);
-    test::check (test::get (*fx.p, ids::delaySync) < 0.5f, "down is off");
-    event (sync, 0.0f, notch, false);
-    test::check (test::get (*fx.p, ids::delaySync) > 0.5f, "up is on");
+    const float was = test::get (*fx.p, ids::delaySync);
+    for (float way : { -notch, notch })
+    {
+        event (*fx.control (ids::delaySync), 0.0f, way, false);
+        test::check (juce::exactlyEqual (test::get (*fx.p, ids::delaySync), was), "a switch stays");
+    }
 });
 
 static test::Suite takenBack ("gestures: undo right after a click takes back the click, and nothing else", []
@@ -491,6 +500,8 @@ static test::Suite footer ("gestures: the oversampling is found in the footer an
     const auto at = f.getLocalBounds().getCentre().toFloat();
     f.mouseMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &f, &f, now, at, now, 1, false));
     test::check (f.getTooltip().contains ("Click"), "over it: " + f.getTooltip());
+    for (float way : { notch, -notch }) event (f, 0.0f, way, false);
+    test::check (test::get (*w.p, ids::oversampling) < 0.5f, "the wheel leaves what changes the latency alone");
     auto entries = [] (const juce::PopupMenu& m)
     {
         juce::StringArray names;

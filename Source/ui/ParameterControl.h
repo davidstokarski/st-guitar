@@ -50,15 +50,13 @@ protected:
     void moveDrag (const juce::MouseEvent& e) { if (drag.isActive()) setNormalisedDuringEdit (drag.move (e)); }
     void endDrag (const juce::MouseEvent&);
 
-    // ---- the wheel: a control's mouseWheelMove calls the one that suits it
+    // ---- the wheel: a control's mouseWheelMove calls the one that suits it; a switch never answers to it
     /** A knob or a slider. */
     void wheelTurns (const juce::MouseEvent&, const juce::MouseWheelDetails&);
     /** A list: `up` is what up does, +1 for the next entry, -1 for the one before. */
     void wheelSteps (const juce::MouseEvent&, const juce::MouseWheelDetails&, int up = 1);
     /** Something else than the parameter, in steps: + up, - down, 0 for none. */
     int wheelClicks (const juce::MouseEvent&, const juce::MouseWheelDetails&);
-    /** A switch: up is on, down is off. */
-    void wheelFlips (const juce::MouseEvent&, const juce::MouseWheelDetails&);
 
     /** What a turn turns, and its edit, for a control with a second parameter. */
     virtual juce::RangedAudioParameter& turnedParameter() { return param; }

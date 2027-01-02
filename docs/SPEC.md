@@ -247,7 +247,8 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
   notes will be. The notes come from `Doubler::getLook()`.
 - **Gate panel** (x 44..604, y 121..437), ST DN's controls: the levels scrolling by with the threshold as a line
   to drag (white = goes on, red = taken away, dotted = the noise it has learned), the detection light, Threshold, Strength,
-  Release, the live response, the display's time (2 to 16 s) and Delta (ends when the panel closes).
+  Release, the live response, the display's time (2 to 16 s) and Delta (a click switches it, held down it is on until released; it
+  ends when the panel closes).
 - **Pedals** (1A): the board, grey; pedals stand on it in a row, left to right is the signal order; drag one to move it,
   right-click to take it off; its footswitch turns it on and off (the lamp); the dashed place after the last pedal adds one:
   it opens pictures of the pedals that are not on the board (`AddPicker`), two in a row, scrolling, without names; the one under
@@ -295,7 +296,9 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 - **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures. The wheel over a band turns Q (a cut's slope, one step; Shift = its Q),
-  with Cmd the gain, with Alt the dynamic range. A range changed by hand (ring, wheel, typed) switches dynamics on in the same step. The panel stays while the pointer is on its
+  with Cmd the gain, with Alt or over the range's arrow the dynamic range; a right-click on the arrow opens the range's menu. A notch and a
+  band pass are dragged up and down for their Q (`st::feel::pixelsPerOctave`). A range changed by hand (ring, wheel, typed) switches
+  dynamics on in the same step. The panel stays while the pointer is on its
   frequency, then goes to its band. Shift + Cmd-click on a handle turns its gain over. Dynamics that are new to a band begin with a range
   of -1 dB, and its arrow stays clear of the handle however small the range. The panel stays right of the pen and analyser buttons.
 - **Effects** (1G): the units on grey rails; drag a unit by its ears; double-click to turn it on or off; right-click to take it off; the rack
@@ -314,11 +317,13 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 - **Controls.** Every control of a parameter derives from `stg::ParameterControl`. Typed values take a decimal comma or point, units in any
   case ("2k", "0.35 s"), "-inf", "off" and the names of choices; text without a value changes nothing; a click elsewhere takes what is typed.
   Fields open with `stg::openField`. **Wheel** (`st::feel`, `st::WheelTurn`): a notch is a small step, 0.2 dB or half
-  a percent, Shift a quarter of it; a trackpad moves in proportion, and what comes after the fingers have left is ignored; switches and lists
-  step once per notch. A turn is one gesture and one undo step, and stays with what it began on while the pointer rests, also where
+  a percent, Shift a quarter of it; a trackpad moves in proportion, and what comes after the fingers have left is ignored; a list
+  steps once per notch, a switch never answers. A turn is one gesture and one undo step, and stays with what it began on while the
+  pointer rests, also where
   that has moved away (a handle, the gate's line, a mic on the cab).
 - **Undo.** What the plug-in does itself starts its step with `proc.beginUndoStep (name)`. What a gesture has set is in the history as soon
-  as the gesture ends, so every control, menu and switch must end its gesture. Delta and Hold are never in the history.
+  as the gesture ends, so every control, menu and switch must end its gesture. Hold is never in the history. A click on Delta is a step, which
+  redo brings back in its open panel only; held down (on until released) or ended with its panel it is none.
 - **Esc** closes one thing at a time, the topmost, in the window that has the keyboard: a field being typed in, the multiview, a panel of
   the bar, the tuner, then what the view has open or going on (`ViewBase::closeTopmost`; a pedal or unit being dragged goes back first of
   all). The plug-in takes the key only when it closed something. Handled in `StGuitarEditor::keyPressed`.

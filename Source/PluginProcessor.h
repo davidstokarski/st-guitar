@@ -69,6 +69,9 @@ public:
         false: a tail is held, or the parameter is off, and the press turns it over. */
     bool holdAfresh() noexcept;
 
+    /** The gate's panel is open. Delta is only heard there: undo and redo leave it off while the panel is closed. Message thread. */
+    bool gatePanelOpen = false;
+
     /** Applies a pending change of oversampling or of the EQ's spectral stage (normally done by a 20 Hz timer) and tells the
         host the latency. Message thread, which waits some milliseconds for the audio thread; or a rendering thread between two blocks. */
     void applyPendingChanges();
