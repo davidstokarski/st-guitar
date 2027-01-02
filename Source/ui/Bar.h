@@ -68,9 +68,6 @@ private:
     bool bipolar;
     std::atomic<float>* switchValue = nullptr;
     float x0 = 0.0f, baseline = 0.0f, width = 116.875f;       // parent coordinates
-    bool dragging = false;
-    float position = 0.0f;
-    juce::Point<float> last;
     st::Animated lit, expanded;
     double waiting = 0.0, sinceExpanded = 100.0;              // until a click opens it; since one did
     bool onLabel (juce::Point<float>) const;

@@ -50,9 +50,10 @@ Only these, even where a picture shows more:
   | Reverb | purple `#a873f2` |
   | pedal board, rack rails, a side that is off, an impulse-response cab | grey (lines only, no glow) |
   | a mic panel | the colour of the cab on its side |
-- Gestures of the family on every control: drag, Shift = fine, double-click types a value, Cmd-click (Ctrl on Windows) or
-  Alt-click resets, wheel nudges, right-click menu. Every control has a tooltip and a name for screen readers. Menus with
-  `st::showMenu`. See "Controls, keys and undo".
+- Gestures of the family on every control: drag (the pointer is hidden and comes back), Shift = fine, double-click types a value,
+  Cmd-click (Ctrl on Windows) or Alt-click resets, wheel nudges, right-click menu. How far and how fast is the shell's (`st::feel`);
+  what lies under the pointer (the EQ's handles, a mic on the cab, the gate's line, Bend's treadle) goes with it, 1:1.
+  Every control has a tooltip and a name for screen readers. Menus with `st::showMenu`. See "Controls, keys and undo".
 - Nothing pops: things ease with the frame's `dt` (`st::FrameClock`). Repaint only what changed, and nothing at rest: once the sound
   has died away and the displays have scrolled empty, no view and no open panel draws. A frame of the whole window stays under
   10 ms at 2x.
@@ -310,8 +311,9 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 ## Controls, keys and undo
 - **Controls.** Every control of a parameter derives from `stg::ParameterControl`. Typed values take a decimal comma or point, units in any
   case ("2k", "0.35 s"), "-inf", "off" and the names of choices; text without a value changes nothing; a click elsewhere takes what is typed.
-  Fields open with `stg::openField`. **Wheel** (`Wheel.h`): a notch steps; a trackpad moves in proportion, Shift a tenth, and what comes
-  after the fingers have left is ignored; switches and lists step once per notch or clear swipe. A turn is one gesture and one undo step.
+  Fields open with `stg::openField`. **Wheel** (`st::feel`, `st::WheelTurn`): a notch is a small step, 0.2 dB or half
+  a percent, Shift a quarter of it; a trackpad moves in proportion, and what comes after the fingers have left is ignored; switches and lists
+  step once per notch. A turn is one gesture and one undo step.
 - **Undo.** What the plug-in does itself starts its step with `proc.beginUndoStep (name)`. What a gesture has set is in the history as soon
   as the gesture ends, so every control, menu and switch must end its gesture. Delta and Hold are never in the history.
 - **Esc** closes one thing at a time, the topmost, in the window that has the keyboard: a field being typed in, the multiview, a panel of
@@ -358,7 +360,7 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 | `dsp/Rack*.*`, `DelayTypes.*`, `Cloud.*`, `OctaveUp.*`, `SpringTank.*`, `ReverbTools.*` | the rack |
 | `dsp/Shared.*` | tables every instance shares |
 | `ui/Editor.*`, `Bar.*`, `BarPanel.*`, `GatePanel.*`, `DoublerPanel.*`, `InputLevel.*`, `TunerView.*` | the window, the bar and its panels |
-| `ui/ParameterControl.*`, `Wheel.h`, `SpokenPart.h`, `Style.*`, `ViewBase.h`, `ViewState.h`, `Source/art/*` | what every view builds on |
+| `ui/ParameterControl.*`, `SpokenPart.h`, `Style.*`, `ViewBase.h`, `ViewState.h`, `Source/art/*` | what every view builds on |
 | `ui/PedalsView.*`, `PedalArt.*`, `PedalKit.*`, `EffectsView.*`, `RackArt.*`, `AddPicker.*`, `Shelf.*` | pedals and rack |
 | `ui/AmpView.*`, `AmpArt*.*`, `AmpControls.*`, `CabView.*`, `MicPanel.*`, `MicArt.*`, `Dock*.*` | amp and cab |
 | `ui/EqView.*`, `Eq*.*` | the EQ |

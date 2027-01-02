@@ -124,6 +124,8 @@ public:
     /** A switch whose lamp doesn't just follow the parameter: what a press does (false: it turns the parameter over, as others
         do), and whether the lamp burns. */
     std::function<bool()> onPress, isLit;
+    /** A treadle, which is played: it goes with the pointer. */
+    bool played = false;
     /** Where the value is typed (art units). */
     juce::Rectangle<float> entryArea;
 
@@ -159,11 +161,9 @@ private:
     const Kind kind;
     juce::Rectangle<float> artArea;
     art::LineArt art;
-    bool dragging = false, showsValue = false;
+    bool showsValue = false;
     juce::Point<float> valueAt;
     float valueSize = 9.0f, valueCover = 0.0f;
-    float position = 0.0f;
-    juce::Point<float> last;
     void valueChanged() override;
     juce::Component& fieldHost() override;
     void press() override { flip(); }

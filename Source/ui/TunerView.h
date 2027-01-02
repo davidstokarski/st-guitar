@@ -82,9 +82,7 @@ private:
     int reference = usualReference;
     bool muting = true;
     float held = 0.0f;
-    Wheel wheel;
-    float glided = 0.0f;                                 // Hz of a swipe that are no whole one yet
-    double sinceWheel = 0.0;
+    st::WheelTurn wheel;
     st::ValueEntry entry;
     /** While something is typed: a click anywhere else takes it. */
     struct Outside : juce::MouseListener

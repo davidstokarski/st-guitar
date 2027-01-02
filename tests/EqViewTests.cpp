@@ -201,7 +201,7 @@ static test::Suite handles ("eq view: dragging a handle", []
     // Shift: fine
     const auto h2 = v.handle (b);
     drag (v, h2, h2 + juce::Point<float> (0.0f, dy), juce::ModifierKeys::shiftModifier);
-    check (near (w.band (b, "gain"), before.gain + 3.0f * 0.15f, 0.05f), "Shift moves it finely: " + juce::String (w.band (b, "gain")));
+    check (near (w.band (b, "gain"), before.gain + 3.0f * st::feel::fine, 0.05f), "Shift moves it finely: " + juce::String (w.band (b, "gain")));
     w.p->undoManager.undo();
 
     // Alt: along one axis
@@ -228,7 +228,7 @@ static test::Suite handles ("eq view: dragging a handle", []
     // the wheel: Q
     const float q0 = w.band (b, "q");
     v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (b)), test::wheelMove (0.0f, 0.1f));
-    check (w.band (b, "q") > q0 * 1.05f, "the wheel widens or narrows it: Q " + juce::String (w.band (b, "q")));
+    check (near (w.band (b, "q") / q0, std::pow (300.0f, st::feel::wheelStep), 0.005f), "a notch of the wheel widens or narrows it a little: Q " + juce::String (w.band (b, "q")));
     w.frames (40);
 
     // a cut: dragging up raises its corner
@@ -515,16 +515,16 @@ static test::Suite turning ("eq view: the wheel on a band is one step, and turns
         void parameterValueChanged (int, float) override {}
         void parameterGestureChanged (int, bool starting) override { ++(starting ? begun : ended); }
     } gestures (begun, ended);
-    // a swipe of `points` (512 are the whole travel), then the momentum that comes after it
+    // a swipe of `points` (16 are a notch), then the momentum that comes after it
     auto swipe = [&] (float points, int mods)
     {
         auto turn = [&] (float d, bool inertial) { v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (1), 1, mods), test::wheelMove (0.0f, d / 512.0f, true, inertial)); };
         for (int i = 0; i < 16; ++i) { turn (points / 16.0f, false); w.frames (1); }
         for (int i = 0; i < 10; ++i) { turn (points / 8.0f, true); w.frames (1); }
-        w.frames (20);
+        w.frames (45);                                          // (the turn is over after 0.6 s)
     };
-    for (auto& [suffix, mods, points, change] : { std::tuple<const char*, int, float, float> { "gain", juce::ModifierKeys::commandModifier, 32.0f, 3.0f },
-                                                  { "dyn_range", juce::ModifierKeys::altModifier, -64.0f, -6.0f } })
+    for (auto& [suffix, mods, points, change] : { std::tuple<const char*, int, float, float> { "gain", juce::ModifierKeys::commandModifier, 240.0f, 3.0f },
+                                                  { "dyn_range", juce::ModifierKeys::altModifier, -480.0f, -6.0f } })
     {
         auto& p = w.p->param (ids::band (1, suffix));
         const float was = w.band (1, suffix), q = w.band (1, "q");
@@ -539,14 +539,14 @@ static test::Suite turning ("eq view: the wheel on a band is one step, and turns
         check (juce::exactlyEqual (w.band (1, "q"), q), "Q stays");
     }
     const float q = w.band (1, "q");
-    swipe (62.2f, 0);                                                          // an octave of the 8.2
+    swipe (16.0f / (st::feel::wheelStep * std::log2 (300.0f)), 0);             // an octave of the 8.2
     check (near (w.band (1, "q") / q, 2.0f, 0.05f), "without a key it is Q, in octaves: " + juce::String (w.band (1, "q") / q, 2) + " times");
     w.ed->getViewState().setEqBand (0);
     const float slope = w.band (0, "slope");
     w.frames (20);
     v.mouseMove (st::testing::mouseEvent (v, {}));
-    for (int i = 0; i < 12; ++i) v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (0)), test::wheelMove (0.0f, 0.02f, true));
-    check (near (w.band (0, "slope"), slope + 1.0f, 0.01f), "a cut takes one step of its slope for a swipe: " + juce::String (w.band (0, "slope") - slope));
+    for (int i = 0; i < 20; ++i) v.mouseWheelMove (st::testing::mouseEvent (v, v.handle (0)), test::wheelMove (0.0f, 1.0f / 512.0f, true));
+    check (near (w.band (0, "slope"), slope + 1.0f, 0.01f), "a cut takes one step of its slope for 16 points of a swipe: " + juce::String (w.band (0, "slope") - slope));
     w.frames (20);
 
     // values typed at a handle are read like everywhere else

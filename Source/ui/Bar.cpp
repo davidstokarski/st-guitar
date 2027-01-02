@@ -174,28 +174,21 @@ void FillSlider::mouseDown (const juce::MouseEvent& e)
     waiting = 0.0;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
-    dragging = true;
-    position = normValue;
-    last = e.position;
+    drag.begin (*this, e, normValue, st::feel::pixelsFor (param), st::ValueDrag::Axis::either);
     repaint();
 }
 
 void FillSlider::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! dragging) return;
+    if (! drag.isActive()) return;
     beginEdit();                                                // not before it moves: a click is no edit
-    const auto d = e.position - last;
-    last = e.position;
-    const float move = d.x / juce::jmax (40.0f, width) - d.y / 200.0f;
-    position = juce::jlimit (0.0f, 1.0f, position + move / (e.mods.isShiftDown() ? 8.0f : 1.0f));
-    setNormalisedDuringEdit (position);
+    moveDrag (e);
 }
 
 void FillSlider::mouseUp (const juce::MouseEvent& e)
 {
-    if (! dragging) return;
-    dragging = false;
-    endEdit();
+    if (! drag.isActive()) return;
+    endDrag (e);
     repaint();
     if (onExpand == nullptr || e.mouseWasDraggedSinceMouseDown() || e.getNumberOfClicks() != 1) return;
     if (onLabel (e.position)) onExpand();

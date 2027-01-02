@@ -73,17 +73,16 @@ namespace
         test::check (k != nullptr && k->isVisible() && ! k->getBounds().isEmpty(), what + ": there is a knob");
         if (k == nullptr) return;
         const auto id = k->getParameter().getParameterID();
-        k->getParameter().setValueNotifyingHost (0.4f);
+        auto& prm = k->getParameter();
+        const auto& range = prm.getNormalisableRange();
+        const float pixels = k->played ? (float) k->getHeight() : st::feel::pixelsFor (prm), step = 0.002f + range.interval / (range.end - range.start);
+        prm.setValueNotifyingHost (0.4f);
         const float v0 = norm (p, id);
-        dragBy (*k, { 0.0f, -18.0f });
+        dragBy (*k, { 0.0f, -0.3f * pixels });
         const float v1 = norm (p, id);
-        test::check (v1 > v0 + 0.05f, what + ": dragging up turns it up (" + juce::String (v0) + " -> " + juce::String (v1) + ")");
-        dragBy (*k, { 0.0f, 18.0f }, juce::ModifierKeys::shiftModifier);
-        const float v2 = norm (p, id);
-        // a choice (the delay's note) may not move at all for so little
-        test::check (v2 <= v1 && v1 - v2 < (v1 - v0) * 0.3f, what + ": Shift is finer");
-        dragBy (*k, { 0.0f, 90.0f }, juce::ModifierKeys::shiftModifier);
-        test::check (norm (p, id) < v1, what + ": and moves it, slowly");
+        test::check (std::abs (v1 - v0 - 0.3f) < step, what + ": dragging up turns it up, as slowly as every control (" + juce::String (v0) + " -> " + juce::String (v1) + ")");
+        dragBy (*k, { 0.0f, 0.5f * pixels }, juce::ModifierKeys::shiftModifier);
+        test::check (std::abs (v1 - norm (p, id) - 0.5f * st::feel::fine) < step, what + ": Shift is fine (" + juce::String (v1) + " -> " + juce::String (norm (p, id)) + ")");
         click (*k, k->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
         test::check (std::abs (norm (p, id) - k->getParameter().getDefaultValue()) < 1.0e-4f, what + ": Alt-click resets");
         click (*k, k->getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::commandModifier));
@@ -1050,7 +1049,7 @@ static test::Suite gatePanel ("views: a click on the gate's fader opens all of t
     w.frames (30);
     test::check (panel.isOpen() && panel.isVisible() && panel.getPresence() > 0.99f, "a click opens it");
     test::check (juce::exactlyEqual (norm (p, ids::gateThreshold), before), "and leaves the threshold alone");
-    dragBy (fader, { 20.0f, 0.0f });
+    dragBy (fader, { 48.0f, 0.0f });
     w.frames (2);
     test::check (panel.isOpen() && norm (p, ids::gateThreshold) > before + 0.05f, "dragging the fader moves the threshold, the panel stays");
 
@@ -1078,10 +1077,11 @@ static test::Suite gatePanel ("views: a click on the gate's fader opens all of t
         auto& k = panel.getKnob (i);
         test::set (p, knobs[i], i == 1 ? 50.0f : i == 0 ? -60.0f : 20.0f);
         const float from = norm (p, knobs[i]);
-        dragBy (k, { 0.0f, -20.0f });
-        test::check (std::abs (norm (p, knobs[i]) - from - 0.1f) < 0.02f, knobs[i] + ": drag up raises it");
-        dragBy (k, { 0.0f, -20.0f }, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
-        test::check (norm (p, knobs[i]) - from < 0.13f, knobs[i] + ": Shift is finer");
+        const float tenth = 0.1f * st::feel::pixelsFor (p.param (knobs[i]));
+        dragBy (k, { 0.0f, -tenth });
+        test::check (std::abs (norm (p, knobs[i]) - from - 0.1f) < 0.003f, knobs[i] + ": drag up raises it");
+        dragBy (k, { 0.0f, -tenth }, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        test::check (std::abs (norm (p, knobs[i]) - from - 0.1f - 0.1f * st::feel::fine) < 0.003f, knobs[i] + ": Shift is fine");
         click (k, k.getLocalBounds().getCentre().toFloat(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
         test::check (std::abs (norm (p, knobs[i]) - p.param (knobs[i]).getDefaultValue()) < 1.0e-4f, knobs[i] + ": Alt-click resets it");
         wheel (k, 0.2f);
@@ -1195,8 +1195,8 @@ static test::Suite tuner ("views: the tuner opens, reads and closes", []
         turn (pitch, -0.9f, false);
         turn (pitch, -0.9f, false);
         test::check (t.getReference() == 439, "and down");
-        for (int i = 0; i < 26; ++i) turn (pitch, 0.01f, true);
-        test::check (t.getReference() == 444, "a swipe of a quarter of its travel is 5 Hz: " + juce::String (t.getReference()));
+        for (int i = 0; i < 17; ++i) turn (pitch, 0.01f, true);
+        test::check (t.getReference() == 444, "a swipe of 85 points is 5 Hz: " + juce::String (t.getReference()));
         for (int i = 0; i < 26; ++i) turn (pitch, 0.01f, true, false, true);
         test::check (t.getReference() == 444, "what runs on when the fingers have left moves nothing: " + juce::String (t.getReference()));
         t.mouseWheelMove (mouse (t, pitch, juce::ModifierKeys::shiftModifier), { 0.5f, 0.0f, false, false, false });

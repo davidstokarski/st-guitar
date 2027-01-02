@@ -85,18 +85,12 @@ bool HotSpot::hitTest (int x, int y)
 
 void HotSpot::mouseDown (const juce::MouseEvent& e)
 {
-    dragging = false;
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); if (onChosen) onChosen(); return; }
     switch (kind)
     {
-        case Kind::knob:
-        case Kind::slider:
-            dragging = true;
-            position = displayed();
-            last = e.position;
-            beginEdit();
-            break;
+        case Kind::knob:   beginDrag (e); break;
+        case Kind::slider: beginDrag (e, st::ValueDrag::Axis::either); break;
         case Kind::toggle:
             setNormalisedAsGesture (normValue > 0.5f ? 0.0f : 1.0f);
             break;
@@ -109,23 +103,13 @@ void HotSpot::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void HotSpot::mouseDrag (const juce::MouseEvent& e)
-{
-    if (! dragging) return;
-    const auto d = e.position - last;
-    last = e.position;
-    float move = kind == Kind::slider ? d.x / juce::jmax (40.0f, travel) - d.y / 400.0f
-                                      : (d.x - d.y) / juce::jmax (40.0f, travel);
-    if (e.mods.isShiftDown()) move /= 8.0f;
-    position = juce::jlimit (0.0f, 1.0f, position + move);
-    setTravel (position);
-}
+void HotSpot::mouseDrag (const juce::MouseEvent& e) { moveDrag (e); }
 
 void HotSpot::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragging) endEdit();
-    dragging = false;
-    if (onHover && ! isMouseOver (true) && ! contains (e.position)) onHover (false);
+    const bool back = isDragging() && e.source.isMouse();       // the pointer comes back to where the drag began
+    endDrag (e);
+    if (onHover && ! back && ! isMouseOver (true) && ! contains (e.position)) onHover (false);
 }
 
 void HotSpot::mouseDoubleClick (const juce::MouseEvent& e)
@@ -133,8 +117,7 @@ void HotSpot::mouseDoubleClick (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isCommandDown()) return;
     if (kind == Kind::knob || kind == Kind::slider)
     {
-        endEdit();
-        dragging = false;
+        endDrag (e);
         openValueEntry (entryArea.isEmpty() ? getLocalBounds().withSizeKeepingCentre (juce::jmin (getWidth(), 72), 22) : entryArea);
     }
 }
@@ -144,7 +127,7 @@ void HotSpot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     switch (kind)
     {
         case Kind::knob:
-        case Kind::slider: wheelTurns (e, w, 0.02f, 0.002f, false); break;
+        case Kind::slider: wheelTurns (e, w); break;
         case Kind::menu:
             if (! onStep) wheelSteps (e, w, -1);                    // up the list
             else if (const int by = wheelClicks (e, w); by != 0) onStep (by);

@@ -200,7 +200,7 @@ void GateLevels::mouseDown (const juce::MouseEvent& e)
 void GateLevels::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragging) return;
-    const float dbPerPixel = rangeDb / ((float) getHeight() - plotTop - plotFoot) * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+    const float dbPerPixel = rangeDb / ((float) getHeight() - plotTop - plotFoot) * (e.mods.isShiftDown() ? st::feel::fine : 1.0f);
     const auto& range = param.getNormalisableRange();
     held = juce::jlimit (range.start, range.end, held - (e.position.y - lastY) * dbPerPixel);
     lastY = e.position.y;
@@ -222,9 +222,7 @@ void GateLevels::mouseDoubleClick (const juce::MouseEvent& e)
 
 void GateLevels::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! hits (e.position)) return;
-    const float decibel = 1.0f / param.getNormalisableRange().getRange().getLength();
-    wheelTurns (e, w, 0.5f * decibel, 0.1f * decibel, false);
+    if (hits (e.position)) wheelTurns (e, w);
 }
 
 //==============================================================================
@@ -336,27 +334,11 @@ void LineKnob::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
-    dragging = true;
-    position = normValue;
-    last = e.position;
-    beginEdit();
+    beginDrag (e);
 }
 
-void LineKnob::mouseDrag (const juce::MouseEvent& e)
-{
-    if (! dragging) return;
-    const auto d = e.position - last;
-    last = e.position;
-    position = juce::jlimit (0.0f, 1.0f, position + (d.x - d.y) / 200.0f * (e.mods.isShiftDown() ? 0.15f : 1.0f));
-    setNormalisedDuringEdit (position);
-}
-
-void LineKnob::mouseUp (const juce::MouseEvent&)
-{
-    if (! dragging) return;
-    dragging = false;
-    endEdit();
-}
+void LineKnob::mouseDrag (const juce::MouseEvent& e) { moveDrag (e); }
+void LineKnob::mouseUp (const juce::MouseEvent& e) { endDrag (e); }
 
 void LineKnob::mouseDoubleClick (const juce::MouseEvent& e)
 {

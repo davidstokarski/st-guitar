@@ -173,12 +173,12 @@ static test::Suite dragMic ("cab view: dragging a mic sets its speaker and posit
     w.frames (1);
     test::check (test::get (*w.p, ids::mic (0, "pos")) > 0.99f, "dragged past the cone's edge: position 1");
 
-    // Shift drags finely: 40 pixels move it 5
+    // Shift drags finely: 40 pixels move it 8
     const auto before = cab.micOnScreen (0);
     drag (h2, h2.getLocalPoint (&cab, before), h2.getLocalPoint (&cab, before + juce::Point<float> (40.0f, 0.0f)), juce::ModifierKeys::shiftModifier);
     w.frames (1);
     const float moved = cab.micOnScreen (0).getDistanceFrom (before);
-    test::check (moved > 3.5f && moved < 6.5f, "Shift: 40 px move the mic " + juce::String (moved, 2) + " px");
+    test::check (std::abs (moved - 40.0f * st::feel::fine) < 1.0f, "Shift: 40 px move the mic " + juce::String (moved, 2) + " px");
 
     // Cmd-click puts it back, the wheel moves it in and out
     click (h2, h2.getLocalBounds().getCentre().toFloat(), juce::ModifierKeys::commandModifier);
@@ -186,7 +186,7 @@ static test::Suite dragMic ("cab view: dragging a mic sets its speaker and posit
     test::check (juce::roundToInt (test::get (*w.p, ids::mic (0, "speaker"))) == 0 && std::abs (test::get (*w.p, ids::mic (0, "pos")) - 0.22f) < 0.002f,
                  "Cmd-click: back on the upper left speaker at the cap's edge");
     wheel (h2, 0.2f);
-    test::check (test::get (*w.p, ids::mic (0, "pos")) > 0.23f, "the wheel moves it out");
+    test::check (test::get (*w.p, ids::mic (0, "pos")) > 0.223f, "the wheel moves it out");
     test::check (dynamic_cast<juce::TooltipClient&> (h2).getTooltip().isNotEmpty(), "the mic has a tooltip");
 
     // the right mic: hover lights it; with an impulse response it can't be dragged (the mic isn't used)
@@ -225,20 +225,21 @@ static test::Suite panelControls ("mic panel: its controls set their parameters"
     for (auto* c : { level, pos, dist, pan, room, phase, power, model })
         test::check (c->getTooltip().isNotEmpty() && ! c->getBounds().isEmpty(), c->getParameter().getName (32) + ": a tooltip and a place");
 
-    // a knob: drag up 40 px (a fifth of its travel); Level's middle is 0 dB, so 0 -> +4.8 dB
+    // a knob: 480 px are its 36 dB, wherever it stands
     const auto centre = level->getLocalBounds().getCentre().toFloat();
-    drag (*level, centre, centre - juce::Point<float> (0.0f, 40.0f));
-    test::check (std::abs (test::get (*w.p, ids::mic (0, "level")) - 4.8f) < 0.1f, "Level dragged up: " + test::text (*w.p, ids::mic (0, "level"), test::get (*w.p, ids::mic (0, "level"))));
+    drag (*level, centre, centre - juce::Point<float> (0.0f, 64.0f));
+    test::check (std::abs (test::get (*w.p, ids::mic (0, "level")) - 4.8f) < 0.02f, "Level dragged up: " + test::text (*w.p, ids::mic (0, "level"), test::get (*w.p, ids::mic (0, "level"))));
     drag (*level, centre, centre - juce::Point<float> (0.0f, 40.0f), juce::ModifierKeys::shiftModifier);
-    test::check (std::abs (test::get (*w.p, ids::mic (0, "level")) - 5.4f) < 0.1f, "Shift drags finely");
+    test::check (std::abs (test::get (*w.p, ids::mic (0, "level")) - 5.4f) < 0.02f, "Shift drags finely");
     click (*level, centre, juce::ModifierKeys::commandModifier);
     test::check (std::abs (test::get (*w.p, ids::mic (0, "level"))) < 0.01f, "Cmd-click resets");
     click (*level, centre, juce::ModifierKeys::altModifier);
     test::check (std::abs (test::get (*w.p, ids::mic (0, "level"))) < 0.01f, "Alt-click resets");
     wheel (*pan, 0.2f);
     test::check (test::get (*w.p, ids::mic (0, "pan")) > -60.0f, "the wheel nudges Pan");
-    drag (*dist, centre, centre + juce::Point<float> (40.0f, 0.0f));
-    test::check (test::get (*w.p, ids::mic (0, "dist")) > 7.0f, "dragging right turns up too");
+    const float from = dist->getParameter().getValue();
+    drag (*dist, centre, centre + juce::Point<float> (48.0f, 0.0f));
+    test::check (std::abs (dist->getParameter().getValue() - from - 0.1f * st::feel::sideways) < 0.003f, "dragging right turns up too, a little");
 
     // double-click types a value
     dist->mouseDoubleClick (mouse (*dist, centre, {}, centre, 2));
@@ -256,8 +257,8 @@ static test::Suite panelControls ("mic panel: its controls set their parameters"
     const auto rc = room->getLocalBounds().getCentre().toFloat();
     drag (*room, rc, rc - juce::Point<float> (1000.0f, 0.0f));
     test::check (test::text (*w.p, ids::mic (0, "room"), test::get (*w.p, ids::mic (0, "room"))) == "Off", "Room send at the left: Off");
-    drag (*room, rc, rc + juce::Point<float> ((float) room->getWidth() * 0.6125f, 0.0f));
-    test::check (std::abs (test::get (*w.p, ids::mic (0, "room")) + 6.0f) < 0.6f, "61 % filled: about -6 dB (" + juce::String (test::get (*w.p, ids::mic (0, "room")), 1) + ")");
+    drag (*room, rc, rc + juce::Point<float> (540.0f, 0.0f));
+    test::check (std::abs (test::get (*w.p, ids::mic (0, "room")) + 6.0f) < 0.05f, "to the right a tenth of a decibel per pixel (" + juce::String (test::get (*w.p, ids::mic (0, "room")), 1) + ")");
     test::check (std::abs (MicPanel::fillToRoom (MicPanel::roomToFill (-12.0f)) + 12.0f) < 0.01f && MicPanel::roomToFill (-60.0f) == 0.0f, "the slider's taper goes both ways");
 
     // phase and power are clicked
@@ -407,6 +408,9 @@ static test::Suite ampValues ("amp view: a touched knob shows its value in place
         test::check (unlike (touched, picture(), area, true) > 50, "it follows a drag");
         h.mouseDrag (mouse (h, middle, {}, middle, 1, true));
         h.mouseUp (mouse (h, { -200.0f, -200.0f }, {}, middle, 1, true));
+        w.frames (30);
+        test::check (amp.getValueShown (h) > 0.99f, "the pointer is back on the knob after a drag: the value stays");
+        h.mouseExit (mouse (h, { -200.0f, -200.0f }));
         w.frames (60);
         test::check (juce::exactlyEqual (amp.getValueShown (h), 0.0f) && unlike (before, picture(), amp.getLocalBounds(), true) == 0, "let go: its name again, as if nothing had been there");
         wheel (h, 0.1f);

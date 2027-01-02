@@ -214,9 +214,9 @@ private:
     void showAnalyserMenu();
     int wheelBand = -1;
     juce::String wheelSuffix;                        // what of it is being turned
-    float wheelAt = 0.0f, wheelLeftAt = 0.0f;        // where the turn has got to, and what the parameter made of that
+    float wheelAt = 0.0f;                            // where the turn has got to (0..1): small moves add up
     double wheelLeft = 0.0;
-    Wheel wheel;
+    st::WheelTurn wheel;
     void endWheel();
 
     // ---- EQ Sketch

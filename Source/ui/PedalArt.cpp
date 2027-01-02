@@ -368,6 +368,7 @@ void PedalUnit::build()
         auto& c = addControl (*knobs[1].id, HardwareControl::Kind::knob, well.expanded (0.0f, 14.0f).withBottom (well.getBottom()), knobs[1].tooltip);
         c.drawValue = [well, name] (art::LineArt& la, float v) { treadle (la, well, v, name); };
         c.showValueAt ({ cx, well.getBottom() - 5.0f }, hw::captionSize);
+        c.played = true;
         engrave (cx, 454.0f, spec.sub, 11.0f, 0.2f);
         feats.push_back (art::Feature::box (well.expanded (4.0f, 16.0f), 16.0f));
         feats.push_back (art::Feature::box ({ cx - 70.0f, 444.0f, 140.0f, 14.0f }, 7.0f));

@@ -41,8 +41,6 @@ public:
     /** Hovering and dragging, for the view's feedback. */
     std::function<void (bool)> onHover;
     float selectValue = 0.0f;
-    /** Pixels of drag across the whole range. */
-    float travel = 200.0f;
     /** Where the field for a typed value opens (local coordinates). */
     juce::Rectangle<int> entryArea;
 
@@ -50,7 +48,7 @@ public:
     void setHitCircle (juce::Point<float> centre, float radius);
     void setHitBox (juce::Rectangle<float>);
     Kind getKind() const noexcept { return kind; }
-    bool isDragging() const noexcept { return dragging; }
+    bool isDragging() const noexcept { return drag.isActive(); }
 
     bool hitTest (int x, int y) override;
     void paint (juce::Graphics&) override {}
@@ -60,13 +58,10 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseEnter (const juce::MouseEvent&) override { if (onHover) onHover (true); }
-    void mouseExit (const juce::MouseEvent&) override { if (! dragging && onHover) onHover (false); }
+    void mouseExit (const juce::MouseEvent&) override { if (! isDragging() && onHover) onHover (false); }
 
 private:
     const Kind kind;
-    bool dragging = false;
-    float position = 0.0f;
-    juce::Point<float> last;
     enum class Hit { all, circle, box } hit = Hit::all;
     juce::Rectangle<float> hitArea;
     void valueChanged() override { if (onChange) onChange(); }

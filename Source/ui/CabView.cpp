@@ -119,7 +119,7 @@ struct CabView::MicHandle : public ParameterControl
     {
         if (! dragging) return;
         const auto p = inStack (e);
-        anchor += (p - last) * (e.mods.isShiftDown() ? 0.125f : 1.0f);
+        anchor += (p - last) * (e.mods.isShiftDown() ? st::feel::fine : 1.0f);
         last = p;
         int s = 0;
         float pos = 0.0f, angle = 0.0f;
@@ -153,7 +153,7 @@ struct CabView::MicHandle : public ParameterControl
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        wheelTurns (e, w, 0.02f, 0.002f, false);
+        wheelTurns (e, w);
         owner.tick (0.0);
     }
 };

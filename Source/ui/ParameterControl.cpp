@@ -59,7 +59,6 @@ void ParameterControl::finish()
     auto& u = unfinished();
     if (u.control == this) { u.finish(); return; }
     stopTimer();
-    wheel.swipeEnded();
     if (std::exchange (turning, false)) endTurn();
     if (auto* open = std::exchange (field, nullptr).getComponent(); open != nullptr && open->onReturnKey != nullptr)
     {
@@ -118,61 +117,70 @@ float ParameterControl::ownStep() const
     return range.interval >= 1.0f ? range.interval / (range.end - range.start) : 0.0f;
 }
 
+void ParameterControl::beginDrag (const juce::MouseEvent& e, st::ValueDrag::Axis axis)
+{
+    beginEdit();
+    drag.begin (*this, e, normValue, st::feel::pixelsFor (param), axis);
+}
+
+void ParameterControl::endDrag (const juce::MouseEvent& e)
+{
+    if (! drag.isActive()) return;
+    endEdit();
+    drag.end (e);
+}
+
+//==============================================================================
 void ParameterControl::keepTurning()
 {
     if (! turning)
     {
         beginTurn();
         turning = true;
-        turned = leftAt = getTravel();
+        turned = turnedParameter().getValue();
     }
     unfinished().set (this);
-    startTimer (Wheel::endsAfterMs);
+    startTimer (st::WheelTurn::pauseMs);
 }
 
-void ParameterControl::wheelTurns (const juce::MouseEvent& e, const juce::MouseWheelDetails& w, float notch, float fineNotch, bool spins)
+void ParameterControl::wheelTurns (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const auto move = wheel.read (w, e.mods);
-    if (! move || valueEntry.isOpen() || (gestureActive && ! turning)) return;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (juce::exactlyEqual (steps, 0.0f) || valueEntry.isOpen() || (gestureActive && ! turning)) return;
     keepTurning();
-    const float own = ownStep();
-    if (std::abs (getTravel() - leftAt) > 1.0e-4f) turned = getTravel();        // something else moved it meanwhile
-    float by = move.glide;
-    if (move.notch != 0)
-        by = (float) move.notch * juce::jmax (own, move.fine ? fineNotch : notch) * (spins && own <= 0.0f ? juce::jmin (4.0f, 1.0f + 4.0f * move.size) : 1.0f);
-    // small moves add up, also where the parameter's next value is further away than one of them
-    turned = juce::jlimit (0.0f, 1.0f, turned + by);
-    setTravel (turned);
-    leftAt = getTravel();
+    auto& p = turnedParameter();
+    if (std::abs (p.convertTo0to1 (p.convertFrom0to1 (turned)) - p.getValue()) > 1.0e-5f) turned = p.getValue();      // something else moved it meanwhile
+    turnTo (turned = st::feel::wheelTarget (p, turned, steps));
 }
 
 void ParameterControl::wheelSteps (const juce::MouseEvent& e, const juce::MouseWheelDetails& w, int up)
 {
-    const auto move = wheel.read (w, e.mods);
-    if (! move || valueEntry.isOpen() || (gestureActive && ! turning)) return;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (juce::exactlyEqual (steps, 0.0f) || valueEntry.isOpen() || (gestureActive && ! turning)) return;
     keepTurning();
+    const int by = wheelTurn.entries (this, steps);
+    if (by == 0) return;
     const auto* list = dynamic_cast<juce::AudioParameterChoice*> (&param);
     const auto& range = param.getNormalisableRange();
     const float last = list != nullptr ? (float) (list->choices.size() - 1) : range.end;
-    const float to = std::round (param.convertFrom0to1 (normValue)) + (float) (wheel.step (move) * up);
-    setNormalisedDuringEdit (param.convertTo0to1 (juce::jlimit (range.start, last, to)));
+    setNormalisedDuringEdit (param.convertTo0to1 (juce::jlimit (range.start, last, std::round (param.convertFrom0to1 (normValue)) + (float) (by * up))));
 }
 
 int ParameterControl::wheelClicks (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const auto move = wheel.read (w, e.mods);
-    if (! move) return 0;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (juce::exactlyEqual (steps, 0.0f)) return 0;
     if (! isTimerRunning()) ++turn;
-    startTimer (Wheel::endsAfterMs);
-    return wheel.step (move);
+    startTimer (st::WheelTurn::pauseMs);
+    return wheelTurn.entries (this, steps);
 }
 
 void ParameterControl::wheelFlips (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const auto move = wheel.read (w, e.mods);
-    if (! move || (gestureActive && ! turning)) return;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (juce::exactlyEqual (steps, 0.0f) || (gestureActive && ! turning)) return;
     keepTurning();
-    if (const int s = wheel.step (move); s != 0) setNormalisedDuringEdit (s > 0 ? 1.0f : 0.0f);
+    if (const int by = wheelTurn.entries (this, steps); by != 0) setNormalisedDuringEdit (by > 0 ? 1.0f : 0.0f);
 }
 
 //==============================================================================
@@ -246,9 +254,9 @@ private:
         void setValue (double v) override
         {
             unfinished().finish();
-            control.beginTurn();
+            control.beginEdit();
             control.setTravel (juce::jlimit (0.0f, 1.0f, (float) v));
-            control.endTurn();
+            control.endEdit();
             changed();
         }
         void setValueAsString (const juce::String& text) override { control.setNormalisedAsGesture (control.param.getValueForText (text)); changed(); }

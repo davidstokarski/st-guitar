@@ -170,7 +170,6 @@ void MicPanel::resized()
     }
     const float ry = y + kRoomY;
     place (*roomSlider, { X, ry + 16.0f, W, 38.0f });
-    roomSlider->travel = W * kMockupUnit;
     roomSlider->entryArea = roomSlider->getLocalBounds().withSizeKeepingCentre (juce::jmin (roomSlider->getWidth(), 90), juce::jmin (roomSlider->getHeight(), 22));
     place (*phaseButton, { x + w * 0.5f - kPhaseW * 0.5f, y + kPhaseY, kPhaseW, 34.0f });
     refresh();

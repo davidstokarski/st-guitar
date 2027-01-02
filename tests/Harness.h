@@ -51,8 +51,7 @@ void waitForCab (StGuitarProcessor&);
 void runMessages (double seconds);
 /** A saved session with something changed in it. */
 juce::MemoryBlock changed (const juce::MemoryBlock& saved, const std::function<void (juce::XmlElement&)>& change);
-/** What this system sends for a turn that a Mac would send like this: a mouse's notch is never smaller than 0.23 on Windows, and a
-    trackpad's moves add up to four times as much there (ui/Wheel.h). */
+/** What this system sends for a turn that a Mac would send like this: a mouse's notch is never smaller than 0.23 on Windows. */
 juce::MouseWheelDetails wheelMove (float dx, float dy, bool smooth = false, bool inertial = false, bool reversed = false);
 /** Milliseconds of work of this thread, for timing drawing (clock time on Windows). */
 double threadMs();

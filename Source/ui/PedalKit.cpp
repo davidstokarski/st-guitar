@@ -255,7 +255,7 @@ juce::Point<float> HardwareControl::toArt (juce::Point<float> local) const
 void HardwareControl::paint (juce::Graphics& g)
 {
     art.paint (g, owner.glow(), 0.35f + 0.65f * owner.isOn());
-    if (showsValue && (isMouseOverOrDragging() || dragging || valueEntry.isOpen()))
+    if (showsValue && (isMouseOverOrDragging() || drag.isActive() || valueEntry.isOpen()))
     {
         // the value instead of the caption while it is touched
         const auto toHere = owner.toLocal().translated ((float) -getX(), (float) -getY());
@@ -312,30 +312,19 @@ void HardwareControl::mouseDown (const juce::MouseEvent& e)
                 if (const int i = choiceAt (toArt (e.position)); i >= 0) setNormalisedAsGesture (param.convertTo0to1 ((float) i));
             break;
         case Kind::knob:
-            dragging = true;
-            position = normValue;
-            last = e.position;
+            if (! played) { beginDrag (e); break; }
             beginEdit();
+            drag.begin (*this, e, normValue, (float) getHeight(), st::ValueDrag::Axis::either, false);
             break;
     }
 }
 
-void HardwareControl::mouseDrag (const juce::MouseEvent& e)
-{
-    if (! dragging) return;
-    const auto d = e.position - last;
-    last = e.position;
-    const float move = (d.x - d.y) / 180.0f;
-    position = juce::jlimit (0.0f, 1.0f, position + move / (e.mods.isShiftDown() ? 8.0f : 1.0f));
-    setNormalisedDuringEdit (position);
-}
+void HardwareControl::mouseDrag (const juce::MouseEvent& e) { moveDrag (e); }
 
-void HardwareControl::mouseUp (const juce::MouseEvent&)
+void HardwareControl::mouseUp (const juce::MouseEvent& e)
 {
-    if (! dragging) return;
-    dragging = false;
-    endEdit();
     repaint();
+    endDrag (e);
 }
 
 void HardwareControl::mouseDoubleClick (const juce::MouseEvent& e)

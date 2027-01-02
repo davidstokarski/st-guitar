@@ -1331,7 +1331,7 @@ void EqView::beginBandDrag (int band, juce::Point<float> at, bool newStep)
 
 void EqView::dragBand (const juce::MouseEvent& e)
 {
-    const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
+    const float fine = e.mods.isShiftDown() ? st::feel::fine : 1.0f;
     const auto d = e.position - lastDrag;
     lastDrag = e.position;
     movedX += d.x * fine;
@@ -1550,7 +1550,7 @@ void EqView::mouseDrag (const juce::MouseEvent& e)
     {
         const float dy = e.position.y - lastDrag.y;
         lastDrag = e.position;
-        movedDb += (dbForY (e.position.y) - dbForY (e.position.y - dy)) * (e.mods.isShiftDown() ? 0.15f : 1.0f);
+        movedDb += (dbForY (e.position.y) - dbForY (e.position.y - dy)) * (e.mods.isShiftDown() ? st::feel::fine : 1.0f);
         setHeld (dragged, "dyn_range", start.dynRange + movedDb * (start.shape == Shape::tiltShelf ? 2.0f : 1.0f));
     }
 }
@@ -1591,8 +1591,8 @@ void EqView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDe
     if (entry != nullptr) return;                    // what is being typed counts
     const int over = bandAt (e.position), band = over >= 0 ? over : selected;
     if (band < 0 || drag != Drag::none || ! displayArea().contains (e.position)) { juce::Component::mouseWheelMove (e, w); return; }
-    const auto move = wheel.read (w, e.mods);
-    if (! move) return;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (juce::exactlyEqual (steps, 0.0f)) return;
     const auto shape = proc.readBand (band).shape;
     const bool gains = st::dsp::eq::hasGain (shape);
     const char* suffix = gains && e.mods.isAltDown() ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain"
@@ -1605,28 +1605,22 @@ void EqView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDe
         hold (band, { suffix });
         wheelBand = band;
         wheelSuffix = suffix;
-        wheelLeftAt = std::numeric_limits<float>::max();
+        wheelAt = proc.param (ids::band (band, suffix)).getValue();
+        st::WheelTurn::endAny();
     }
-    wheelLeft = 0.001 * Wheel::endsAfterMs;
+    wheelLeft = 0.001 * st::WheelTurn::pauseMs;
 
-    // Q goes in octaves, the others as they are
     const auto& p = proc.param (ids::band (band, suffix));
-    const auto span = p.getNormalisableRange().getRange();
-    const float value = p.convertFrom0to1 (p.getValue()), notch = move.size * (float) move.notch * (move.fine ? 0.25f : 1.0f);
-    const bool octaves = wheelSuffix == "q";
-    if (wheelSuffix == "slope") { setHeld (band, suffix, std::round (value) + (float) wheel.step (move)); return; }
-    if (std::abs (value - wheelLeftAt) > 1.0e-4f) wheelAt = octaves ? std::log2 (value) : value;                // something else moved it meanwhile
-    const float lo = octaves ? std::log2 (span.getStart()) : span.getStart(), hi = octaves ? std::log2 (span.getEnd()) : span.getEnd();
-    wheelAt = juce::jlimit (lo, hi, wheelAt + notch * (octaves ? 1.5f : 4.0f) + move.glide * (hi - lo));
-    setHeld (band, suffix, octaves ? std::exp2 (wheelAt) : wheelAt);
-    wheelLeftAt = p.convertFrom0to1 (p.getValue());
+    if (wheelSuffix == "slope") { setHeld (band, suffix, std::round (p.convertFrom0to1 (p.getValue())) + (float) wheel.entries (&p, steps)); return; }
+    if (std::abs (p.convertTo0to1 (p.convertFrom0to1 (wheelAt)) - p.getValue()) > 1.0e-5f) wheelAt = p.getValue();      // something else moved it meanwhile
+    wheelAt = st::feel::wheelTarget (p, wheelAt, steps);
+    setHeld (band, suffix, p.convertFrom0to1 (wheelAt));
 }
 
 void EqView::endWheel()
 {
     if (wheelBand < 0) return;
     wheelBand = -1;
-    wheel.swipeEnded();
     letGo();
 }
 

@@ -121,7 +121,7 @@ void EqKnob::tick (double dt)
     if (key() == builtKey) return;
     // what changes from elsewhere (a handle dragged in the display) is drawn at most 40 times a second: the knob's picture
     // is the dearest part of the panel to draw
-    if (dt > 0.0 && ! dragging && ! ringDrag && sinceBuilt < 1.0 / 40.0) return;
+    if (dt > 0.0 && ! drag.isActive() && sinceBuilt < 1.0 / 40.0) return;
     sinceBuilt = 0.0;
     rebuild();
     repaint();
@@ -253,74 +253,41 @@ void EqKnob::mouseDown (const juce::MouseEvent& e)
         else resetToDefault();
         return;
     }
-    last = e.position;
-    if (ring)
-    {
-        finish();
-        ringDrag = true;
-        held = rangeDb;
-        repaint();
-        return;
-    }
-    dragging = true;
-    held = kind == Kind::slope ? plainValue() : position();
-    beginEdit();
+    if (! ring) { beginDrag (e); return; }
+    finish();
+    ringDrag = true;
+    pressed = e.position;
+    drag.begin (*this, e, range->getValue(), st::feel::pixelsFor (*range));
+    repaint();
 }
 
 void EqKnob::mouseDrag (const juce::MouseEvent& e)
 {
-    if (ringDrag && ! rangeMoves && e.position.getDistanceFrom (last) < 4.0f) return;       // a click is no edit, also in an unsteady hand
-    const auto d = e.position - last;
-    last = e.position;
-    const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
-    if (ringDrag)
+    if (! ringDrag) { moveDrag (e); return; }
+    if (! rangeMoves && e.position.getDistanceFrom (pressed) < 4.0f) return;      // a click is no edit, also in an unsteady hand
+    if (! std::exchange (rangeMoves, true))
     {
-        if (! std::exchange (rangeMoves, true))
+        beginRange();
+        if (auto& on = panel.proc.param (ids::band (band, "dyn_on")); on.getValue() < 0.5f)
         {
-            beginRange();
-            if (auto& on = panel.proc.param (ids::band (band, "dyn_on")); on.getValue() < 0.5f)
-            {
-                on.beginChangeGesture();
-                on.setValueNotifyingHost (1.0f);
-                on.endChangeGesture();
-            }
+            on.beginChangeGesture();
+            on.setValueNotifyingHost (1.0f);
+            on.endChangeGesture();
         }
-        held = juce::jlimit (-24.0f, 24.0f, held - d.y * 0.12f * fine + d.x * 0.06f * fine);
-        setRange (held);
-        return;
     }
-    if (! dragging) return;
-    const float move = (d.x - d.y) / 200.0f * fine;
-    switch (kind)
-    {
-        case Kind::gain:
-            held = juce::jlimit (0.0f, 1.0f, held + move);
-            setNormalisedDuringEdit (param.convertTo0to1 (positionToGain (held)));
-            break;
-        case Kind::slope:
-            held = juce::jlimit (0.0f, (float) (slopeNames.size() - 1), held + move * 10.0f);
-            setNormalisedDuringEdit (param.convertTo0to1 (std::round (held)));
-            break;
-        case Kind::q: case Kind::depth:
-            held = juce::jlimit (0.0f, 1.0f, held + move);
-            setNormalisedDuringEdit (held);
-            break;
-    }
+    setRange (range->convertFrom0to1 (drag.move (e)));
 }
 
-void EqKnob::mouseUp (const juce::MouseEvent&)
+void EqKnob::mouseUp (const juce::MouseEvent& e)
 {
-    if (ringDrag)
+    if (! std::exchange (ringDrag, false)) { endDrag (e); return; }
+    if (std::exchange (rangeMoves, false))
     {
-        ringDrag = false;
-        if (std::exchange (rangeMoves, false))
-        {
-            rangeAttachment->endGesture();
-            nameUndoStep (*range);
-        }
-        repaint();
+        rangeAttachment->endGesture();
+        nameUndoStep (*range);
     }
-    if (dragging) { dragging = false; endEdit(); }
+    repaint();
+    drag.end (e);
 }
 
 void EqKnob::mouseDoubleClick (const juce::MouseEvent& e)
@@ -345,14 +312,15 @@ void EqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDe
         finish();                           // another parameter: another edit
         ringTurn = ring;
     }
-    if (ringTurn) wheelTurns (e, w, 0.5f / 48.0f, 0.05f / 48.0f);
-    else wheelTurns (e, w);
+    wheelTurns (e, w);
 }
 
-void EqKnob::setTravel (float t)
+void EqKnob::setTravel (float t) { setNormalisedDuringEdit (kind == Kind::gain ? param.convertTo0to1 (positionToGain (t)) : t); }
+
+void EqKnob::turnTo (float normalised)
 {
-    if (ringTurn) setRange (t * 48.0f - 24.0f);
-    else setNormalisedDuringEdit (kind == Kind::gain ? param.convertTo0to1 (positionToGain (t)) : t);
+    if (ringTurn) setRange (range->convertFrom0to1 (normalised));
+    else setNormalisedDuringEdit (normalised);
 }
 
 void EqKnob::beginTurn()
@@ -441,19 +409,15 @@ void EqArc::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
     dragging = true;
     startHz = hz();
-    moved = 0.0f;
-    last = e.position;
+    trail.begin (e);
     beginEdit();
 }
 
 void EqArc::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragging) return;
-    const float dx = (e.position.x - last.x) / u;
-    last = e.position;
-    // a tape: what is dragged right brings lower frequencies under the mark
-    moved -= dx / perOctave * (e.mods.isShiftDown() ? 0.15f : 1.0f);
-    setNormalisedDuringEdit (param.convertTo0to1 (juce::jlimit (20.0f, 20000.0f, startHz * std::exp2 (moved))));
+    // a tape that lies under the pointer: what is dragged right brings lower frequencies under the mark
+    setNormalisedDuringEdit (param.convertTo0to1 (juce::jlimit (20.0f, 20000.0f, startHz * std::exp2 (-trail.move (e).x / (u * perOctave)))));
 }
 
 void EqArc::mouseUp (const juce::MouseEvent&)
@@ -470,12 +434,7 @@ void EqArc::mouseDoubleClick (const juce::MouseEvent& e)
     openValueEntry (juce::Rectangle<float> (-48.0f, EqPanel::top + 24.0f, 96.0f, 22.0f).transformedBy (t).getSmallestIntegerContainer());
 }
 
-void EqArc::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
-{
-    // a semitone or more
-    const float semitone = 1.0f / (12.0f * std::log2 (1000.0f));
-    wheelTurns (e, w, semitone, 0.1f * semitone);
-}
+void EqArc::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { wheelTurns (e, w); }
 
 //==============================================================================
 EqMenu::EqMenu (EqPanel& p, int b, bool shape)

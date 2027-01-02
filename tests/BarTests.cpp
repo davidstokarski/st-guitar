@@ -125,9 +125,10 @@ static test::Suite gestures ("bar: Gate and Doubler answer the mouse alike", []
         click (s.fader, onLabel (s.fader));
         test::check (s.panel.isOpen(), s.id + ": a click on the label opens it at once");
         w.frames (5);
-        dragBy (s.fader, { 25.0f, 0.0f });
+        const float fifth = 0.2f * st::feel::pixelsFor (p);
+        dragBy (s.fader, { 0.5f * fifth, -0.5f * fifth });
         w.frames (20);
-        test::check (p.getValue() > before + 0.1f && s.panel.isOpen(), s.id + ": a drag sets the value and leaves the panel as it is");
+        test::check (std::abs (p.getValue() - before - 0.2f) < 0.005f && s.panel.isOpen(), s.id + ": a drag sets the value and leaves the panel as it is");
         click (s.fader, onBar (s.fader), Mods (Mods::leftButtonModifier | Mods::altModifier));
         w.frames (20);
         test::check (std::abs (p.getValue() - p.getDefaultValue()) < 1.0e-4f && s.panel.isOpen(), s.id + ": Alt-click resets it");
@@ -208,7 +209,7 @@ static test::Suite doublerPanel ("doubler panel: its switch and knobs set their 
         auto& param = p.param (knobs[i]);
         param.setValueNotifyingHost (0.4f);
         const float from = param.getValue();
-        dragBy (k, { 0.0f, -20.0f });
+        dragBy (k, { 0.0f, -48.0f });
         test::check (param.getValue() > from + 0.05f, knobs[i] + ": drag up raises it");
         click (k, k.getLocalBounds().getCentre().toFloat(), Mods (Mods::leftButtonModifier | Mods::altModifier));
         test::check (std::abs (param.getValue() - param.getDefaultValue()) < 1.0e-4f, knobs[i] + ": Alt-click resets it");

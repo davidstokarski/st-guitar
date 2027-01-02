@@ -147,7 +147,6 @@ void TunerView::tick (double dt)
     const bool open = proc.getEngine().tunerOpen.load (std::memory_order_relaxed);
     if (open && ! isVisible()) { needle.clear(); there.snap (0.0f); tuned.snap (0.0f); centsText = hertzText = {}; }
     if (! open && entry.isOpen()) finishTyping();
-    if ((sinceWheel += dt) > 0.001 * Wheel::endsAfterMs) { wheel.swipeEnded(); glided = 0.0f; }
     presence.setTarget (open ? 1.0f : 0.0f);
     if (presence.tick (dt, 14.0f) || open != isVisible())
     {
@@ -470,18 +469,11 @@ void TunerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     const auto on = spotAt (e.position);
     const bool pitch = on == lower || on == higher || on == referenceText;
     if (! pitch && on != muteSwitch) return;
-    const auto move = wheel.read (w, e.mods);
-    if (! move) return;
-    sinceWheel = 0.0;
-    if (! pitch)
-    {
-        if (const int s = wheel.step (move); s != 0) setMutes (s > 0);
-        return;
-    }
-    glided += move.glide * (float) (highestReference - lowestReference);
-    const int whole = (int) glided;
-    glided -= (float) whole;
-    setReference (reference + move.notch + whole);
+    const float steps = st::feel::wheelSteps (e, w);
+    const int by = juce::exactlyEqual (steps, 0.0f) ? 0 : wheel.entries (pitch ? (const void*) &reference : &muting, steps);
+    if (by == 0) return;
+    if (pitch) setReference (reference + by);
+    else setMutes (by > 0);
 }
 
 void TunerView::close()

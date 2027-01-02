@@ -107,9 +107,6 @@ public:
 private:
     const juce::String caption;
     art::LineArt art;
-    bool dragging = false;
-    float position = 0.0f;
-    juce::Point<float> last;
     void rebuild();
     void valueChanged() override { rebuild(); repaint(); }
     void childBoundsChanged (juce::Component*) override;

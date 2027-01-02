@@ -189,8 +189,6 @@ namespace
     }
 
     enum class What { knob, list, flip };
-    /** Where a control stands along its travel as it is drawn. */
-    float travel (ParameterControl& c) { return (float) c.createAccessibilityHandler()->getValueInterface()->getCurrentValue(); }
     What whatIs (ParameterControl& c)
     {
         auto& p = c.getParameter();
@@ -200,7 +198,7 @@ namespace
     }
 }
 
-static test::Suite trackpad ("gestures: a swipe turns every control as far as the fingers go, as one edit", []
+static test::Suite trackpad ("gestures: a swipe turns every control as slowly as the family's, as one edit", []
 {
     int knobs = 0, others = 0;
     for (View v : { View::pedals, View::amp, View::cab, View::eq, View::effects })
@@ -212,36 +210,40 @@ static test::Suite trackpad ("gestures: a swipe turns every control as far as th
             auto& prm = c->getParameter();
             const juce::String name = juce::String (viewName (v)) + ", " + prm.paramID;
             const auto what = whatIs (*c);
+            const auto rounded = [&prm] (float n) { return prm.convertTo0to1 (prm.convertFrom0to1 (n)); };
             prm.setValueNotifyingHost (what == What::knob ? 0.4f : 0.0f);
-            const float before = travel (*c);
+            const float before = prm.getValue();
             Watch seen (*w.p, prm);
-            swipe (*c, 43.0f);
-            const float moved = travel (*c) - before;
             if (what == What::knob)
             {
                 ++knobs;
-                test::check (moved > 0.02f && moved < 0.16f, name + ": a small swipe moves it by " + juce::String (moved));
+                const auto& range = prm.getNormalisableRange();
+                const float step = 0.0005f + range.interval / (range.end - range.start);
+                swipe (*c, 48.0f);
+                const float three = prm.getValue() - before, wanted = rounded (st::feel::wheelTarget (prm, before, 3.0f)) - before;
+                test::check (three > 0.0f && std::abs (three - wanted) < step, name + ": 48 points are three notches, " + juce::String (three, 4) + " of " + juce::String (wanted, 4));
                 // what comes after the fingers have left moves nothing; another swipe right after is still the same turn
                 swipe (*c, 43.0f, 5);
                 c->finish();
                 test::check (seen.begun == 1 && seen.ended == 1, name + ": one edit for the host, not " + juce::String (seen.begun) + "/" + juce::String (seen.ended));
                 test::check (seen.undoSteps() == 1, name + ": one undo step, not " + juce::String (seen.undoSteps()));
                 const float now = prm.getValue();
-                swipe (*c, 43.0f, 20, juce::ModifierKeys::shiftModifier);
+                swipe (*c, 48.0f, 20, juce::ModifierKeys::shiftModifier);
                 c->finish();
-                const auto& range = prm.getNormalisableRange();
-                test::check (std::abs (prm.getValue() - now) < juce::jmax (0.02f, range.interval / (range.end - range.start)), name + ": Shift is fine");
-                swipe (*c, -560.0f, 60);
-                swipe (*c, 512.0f, 60);
-                test::check (prm.getValue() > 0.97f, name + ": a long swipe is its whole travel (" + juce::String (prm.getValue()) + ")");
+                test::check (std::abs (prm.getValue() - rounded (st::feel::wheelTarget (prm, now, 3.0f * st::feel::wheelFine))) < step, name + ": Shift is fine");
+                const float all = 17.0f * (st::feel::isDecibels (prm) ? (range.end - range.start) / st::feel::wheelDb : 1.0f / st::feel::wheelStep);
+                swipe (*c, -all, 100);
+                const float low = prm.getValue();
+                swipe (*c, all, 100);
+                test::check (low < 0.001f && prm.getValue() > 0.999f, name + ": from one end to the other (" + juce::String (low) + ", " + juce::String (prm.getValue()) + ")");
                 c->finish();
             }
             else
             {
                 ++others;
-                swipe (*c, 300.0f);                  // however long: one step
+                swipe (*c, 20.0f);
                 c->finish();
-                test::check (seen.changes <= 2 && seen.begun <= 1 && seen.begun == seen.ended, name + ": steps once for a swipe, not " + juce::String (seen.changes) + " times");
+                test::check (seen.changes <= 1 && seen.begun <= 1 && seen.begun == seen.ended, name + ": one step for the length of a notch, not " + juce::String (seen.changes));
                 Watch touched (*w.p, prm);
                 for (int i = 0; i < 30; ++i) event (*c, 0.0f, (i % 2 == 0 ? 1.0f : -1.0f) * point * 4.0f, true);
                 c->finish();
@@ -252,7 +254,7 @@ static test::Suite trackpad ("gestures: a swipe turns every control as far as th
     test::check (knobs > 45 && others > 25, "all of them: " + juce::String (knobs) + " knobs, " + juce::String (others) + " lists and switches");
 });
 
-static test::Suite notches ("gestures: a wheel's notches step as they always did", []
+static test::Suite notches ("gestures: a notch of a wheel is a small step", []
 {
     Window w (View::amp);
     auto& gain = *w.control (ids::ampGain);
@@ -260,20 +262,20 @@ static test::Suite notches ("gestures: a wheel's notches step as they always did
     prm.setValueNotifyingHost (0.4f);
     Watch seen (*w.p, prm);
     event (gain, 0.0f, notch, false);
-    test::check (std::abs (prm.getValue() - 0.42f) < 0.001f, "a notch is a fiftieth of the travel");
+    test::check (std::abs (prm.getValue() - 0.405f) < 0.0005f, "a notch is half a percent of the travel: " + juce::String (prm.getValue()));
     for (int i = 0; i < 4; ++i) event (gain, 0.0f, notch, false);
-    test::check (std::abs (prm.getValue() - 0.50f) < 0.001f, "five of them five");
+    test::check (std::abs (prm.getValue() - 0.425f) < 0.0005f, "five of them five");
     event (gain, 0.0f, -notch, false);
     test::check (seen.begun == 1 && seen.ended == 0, "all in one edit that is still going on");
-    // it ends by itself a quarter of a second after the last one
-    juce::Thread::sleep (Wheel::endsAfterMs + 120);           // (a busy machine lets the turn begin its wait late)
+    // it ends by itself a moment after the last one
+    juce::Thread::sleep (st::WheelTurn::pauseMs + 120);           // (a busy machine lets the turn begin its wait late)
     juce::Timer::callPendingTimersSynchronously();
     test::check (seen.ended == 1 && seen.undoSteps() == 1, "and is over a moment later: " + juce::String (seen.ended) + ", " + juce::String (seen.undoSteps()) + " undo steps");
     test::check (w.p->undoManager.getUndoDescription().startsWith ("Amp Gain"), "the step has the knob's name: " + w.p->undoManager.getUndoDescription());
     // with Shift the system sends the turn sideways, up still positive
     float before = prm.getValue();
     event (gain, notch, 0.0f, false, false, juce::ModifierKeys::shiftModifier);
-    test::check (std::abs (prm.getValue() - before - 0.002f) < 0.0005f, "Shift: a tenth of it, the same way");
+    test::check (std::abs (prm.getValue() - before - 0.005f * st::feel::wheelFine) < 0.0006f, "Shift: a quarter of it, the same way");
     gain.finish();
     // reversed by the system: the fingers' own direction counts
     before = prm.getValue();
@@ -292,7 +294,7 @@ static test::Suite notches ("gestures: a wheel's notches step as they always did
     b.finish();
     test::check (both.undoSteps() == 2, "two undo steps: " + juce::String (both.undoSteps()));
     g.p->undoManager.undo();
-    test::check (std::abs (test::get (*g.p, ids::ampMid) - mid) < 0.01f && test::get (*g.p, ids::ampLow) > low + 0.05f, "undo takes back the second alone");
+    test::check (std::abs (test::get (*g.p, ids::ampMid) - mid) < 0.01f && test::get (*g.p, ids::ampLow) > low + 0.02f, "undo takes back the second alone");
     // the window closes in the middle of a turn: the host hears its end
     event (*g.control (ids::ampLow), 0.0f, notch, false);
     g.ed.reset();

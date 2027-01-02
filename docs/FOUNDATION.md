@@ -136,8 +136,8 @@ the view, so you can build art with the numbers in `docs/design/mockup/gtr/*.mjs
 and `release()` lets go of its pictures when nobody has looked at it for a while; they are drawn again when it is painted.
 
 A control of a parameter derives from `stg::ParameterControl` (`ui/ParameterControl.h`), which brings the gestures, the typed value, the
-menu and what a screen reader says. Its `mouseWheelMove` calls the one that suits it: `wheelTurns` (something that goes along its travel),
-`wheelSteps` (a list), `wheelFlips` (a switch). Every gesture must end (`endChangeGesture`), or undo doesn't have it. A part that is no
+menu and what a screen reader says. A drag that turns a value goes through its `beginDrag`, `moveDrag` and
+`endDrag`. Its `mouseWheelMove` calls the one that suits it: `wheelTurns` (something that goes along its travel), `wheelSteps` (a list), `wheelFlips` (a switch). Every gesture must end (`endChangeGesture`), or undo doesn't have it. A part that is no
 parameter's control but can be pressed or read is a `SpokenPart`. What changes the board, the rack, a file or several parameters at once
 starts with `proc.beginUndoStep (name)`.
 

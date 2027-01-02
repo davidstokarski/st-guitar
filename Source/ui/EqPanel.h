@@ -57,9 +57,8 @@ private:
     art::LineArt art;
     juce::String builtKey;
     double sinceBuilt = 1.0;
-    bool ringHover = false, ringDrag = false, rangeMoves = false, dragging = false, dim = false;       // rangeMoves: the ring's drag has begun its edit
-    float held = 0.0f;
-    juce::Point<float> last;
+    bool ringHover = false, ringDrag = false, rangeMoves = false, dim = false;       // rangeMoves: the ring's drag has begun its edit
+    juce::Point<float> pressed;
     st::ValueEntry rangeEntry;
 
     juce::AffineTransform toLocal() const;
@@ -72,12 +71,14 @@ private:
     void clearRange();
     // the wheel turns what is under the pointer: the knob or, over its scale, the dynamic range
     bool ringTurn = false;
-    float getTravel() const override { return ringTurn ? (rangeDb + 24.0f) / 48.0f : position(); }
-    void setTravel (float) override;
+    juce::RangedAudioParameter& turnedParameter() override { return ringTurn ? *range : param; }
     void beginTurn() override;
+    void turnTo (float normalised) override;
     void endTurn() override;
+    float getTravel() const override { return position(); }
+    void setTravel (float) override;
     // at once when it is turned here; changes from elsewhere (a handle dragged in the display) wait for the next frame
-    void valueChanged() override { tick (dragging || ringDrag ? 0.0 : 1.0e-9); }
+    void valueChanged() override { tick (drag.isActive() ? 0.0 : 1.0e-9); }
     float plainValue() const { return param.convertFrom0to1 (normValue); }
     juce::Rectangle<int> valueArea() const;
 };
@@ -107,8 +108,8 @@ private:
     EqPanel& panel;
     art::LineArt mark;
     bool dragging = false;
-    float startHz = 1000.0f, moved = 0.0f;
-    juce::Point<float> last;
+    float startHz = 1000.0f;
+    st::PointerTrail trail;
     bool pending = false;
     double sinceShown = 1.0;
     void show() { pending = false; sinceShown = 0.0; repaint(); }

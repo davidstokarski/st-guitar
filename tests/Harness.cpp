@@ -242,7 +242,7 @@ void waitForCab (StGuitarProcessor& p)
 juce::MouseWheelDetails wheelMove (float dx, float dy, bool smooth, bool inertial, bool reversed)
 {
    #if JUCE_WINDOWS
-    const auto sent = [smooth] (float d) { return smooth ? 4.0f * d : juce::exactlyEqual (d, 0.0f) ? 0.0f : std::copysign (juce::jmax (60.0f / 256.0f, std::abs (d)), d); };
+    const auto sent = [smooth] (float d) { return smooth || juce::exactlyEqual (d, 0.0f) ? d : std::copysign (juce::jmax (60.0f / 256.0f, std::abs (d)), d); };
    #else
     const auto sent = [] (float d) { return d; };
    #endif
