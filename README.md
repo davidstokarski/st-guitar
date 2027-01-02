@@ -35,6 +35,16 @@ or copy `ST Guitar.vst3` to `~/.vst3/`.
   second amp, a tuner down to a low B, oversampling.
 - **36 factory presets** in Rhythm, Clean, Lead and Ambient.
 
+Gestures, as everywhere in the family: drag or use the wheel to change, hold Shift for fine steps with both, double-click to type a
+value, Cmd-click (Ctrl-click on Windows and Linux) or Alt-click to reset, right-click for the menu. While a knob turns the pointer is
+hidden; afterwards it is back where the drag began. Switches take a click, never the wheel.
+
+In the EQ's display, double-click to add a band and drag its dot for frequency and gain (Alt holds to one axis). The wheel over a dot sets
+Q, with Cmd the gain, with Alt the dynamic range, and over a cut its slope. Cmd-click takes the gain away, Alt-click switches the band off
+and on, and **Shift-Cmd-click** (Shift-Ctrl-click on Windows and Linux) **inverts the gain**. Pedals and rack units are dragged to another
+place, and a double-click on one switches it. **Delta** in the gate's panel plays only what the gate takes away: click to switch it, or
+press and hold to listen until you let go. It ends when the panel closes.
+
 What it is and how it is built: [docs/SPEC.md](docs/SPEC.md); how the parts fit together:
 [docs/FOUNDATION.md](docs/FOUNDATION.md).
 
