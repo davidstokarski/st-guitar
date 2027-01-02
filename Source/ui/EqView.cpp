@@ -12,6 +12,7 @@ namespace
     using G = EqView::Geometry;
     constexpr float u = art::kMockupUnit;                     // window pixels per unit of the pictures
     constexpr float handleReach = 12.0f;                      // pixels
+    constexpr float markerAway = 18.0f;
     constexpr float floorDb = -100.0f, perDb = 4.6f, tallest = 350.0f;  // the analyser: dB to the pictures' units
     constexpr float enoughToSee = 0.25f;                      // window pixels: half a pixel of a 2x screen
     constexpr float analyserStep = 6.0f;                      // the pictures' units from one of its points to the next
@@ -207,9 +208,12 @@ juce::Point<float> EqView::rangeMarker() const noexcept
     if (selected < 0 || areaIn.target < 0.5f) return { -100.0f, -100.0f };
     const auto& band = bands[(size_t) selected];
     if (! band.params.isDynamic() || band.far.size() != hz.size()) return { -100.0f, -100.0f };
-    const float x = artX (band.params.freq);
-    const float y = artY (juce::jlimit (-30.0f, 20.0f, sampleAt (band.far, x)));
-    return juce::Point<float> (x, juce::jlimit (G::y + 16.0f, handleBottom (x), y)).transformedBy (toLocal);
+    const float x = artX (band.params.freq), lo = G::y + 16.0f, hi = handleBottom (x), from = handleArt (selected).y;
+    const float y = juce::jlimit (lo, hi, artY (juce::jlimit (-30.0f, 20.0f, sampleAt (band.far, x))));
+    // a small range ends under the handle: the arrow stays far enough away to be taken, on the other side where there is no room
+    const float side = band.params.dynRange < 0.0f ? 1.0f : -1.0f, away = markerAway / u;
+    const float clear = from + side * away;
+    return juce::Point<float> (x, (y - from) * side >= away ? y : clear >= lo && clear <= hi ? clear : from - side * away).transformedBy (toLocal);
 }
 
 //==============================================================================
@@ -1479,6 +1483,12 @@ void EqView::mouseDown (const juce::MouseEvent& e)
 
     if (h >= 0)
     {
+        if (e.mods.isCommandDown() && e.mods.isShiftDown())
+        {
+            view.setEqBand (h);
+            eqbands::invertGain (proc, h);
+            return;
+        }
         if (e.mods.isCommandDown())
         {
             // back to nothing: no gain, or the flat corner of a cut

@@ -145,8 +145,16 @@ void toggleDynamics (StGuitarProcessor& p, int band)
 {
     const auto now = p.readBand (band);
     const EqStep step (p, now.isDynamic() ? "Dynamics off" : "Dynamics on");
-    if (! now.isDynamic() && std::abs (now.dynRange) <= 0.05f) set (p, band, "dyn_range", -6.0f);
+    if (! now.isDynamic() && std::abs (now.dynRange) <= 0.05f) set (p, band, "dyn_range", newRangeDb);
     set (p, band, "dyn_on", now.isDynamic() ? 0.0f : 1.0f);
+}
+
+void invertGain (StGuitarProcessor& p, int band)
+{
+    const auto b = p.readBand (band);
+    if (! b.used || ! st::dsp::eq::hasGain (b.shape) || std::abs (b.gain) < 0.005f) return;
+    const EqStep step (p, "Invert gain");
+    set (p, band, "gain", -b.gain);
 }
 
 float cutDb (float q, int slope) noexcept { return slopeToOrder (slope) < 2 ? -3.01f : 20.0f * std::log10 (q / 0.7071f) - 3.01f; }
@@ -336,15 +344,15 @@ juce::PopupMenu bandMenu (StGuitarProcessor& p, int band, std::function<void()> 
         const bool moves = std::abs (b.dynRange) > 0.05f;
         if (! moves)
         {
-            dyn.addItem (juce::PopupMenu::Item ("Turn Down When Loud").setAction ([&p, band] { const EqStep s (p, "Make dynamic"); set (p, band, "dyn_range", -6.0f); set (p, band, "dyn_on", 1.0f); }));
-            dyn.addItem (juce::PopupMenu::Item ("Turn Up When Loud").setAction ([&p, band] { const EqStep s (p, "Make dynamic"); set (p, band, "dyn_range", 6.0f); set (p, band, "dyn_on", 1.0f); }));
+            dyn.addItem (juce::PopupMenu::Item ("Turn Down When Loud").setAction ([&p, band] { const EqStep s (p, "Make dynamic"); set (p, band, "dyn_range", newRangeDb); set (p, band, "dyn_on", 1.0f); }));
+            dyn.addItem (juce::PopupMenu::Item ("Turn Up When Loud").setAction ([&p, band] { const EqStep s (p, "Make dynamic"); set (p, band, "dyn_range", -newRangeDb); set (p, band, "dyn_on", 1.0f); }));
         }
         else dyn.addItem (juce::PopupMenu::Item ("Dynamics On").setTicked (b.dynOn).setAction (chooser (p, band, "dyn_on", b.dynOn ? 0.0f : 1.0f, b.dynOn ? "Dynamics off" : "Dynamics on")));
         const bool spectral = b.isSpectral();
         dyn.addItem (juce::PopupMenu::Item ("Spectral").setTicked (spectral).setAction ([&p, band, spectral, moves]
         {
             const EqStep s (p, spectral ? "Spectral off" : "Make spectral");
-            if (! spectral && ! moves) set (p, band, "dyn_range", -6.0f);
+            if (! spectral && ! moves) set (p, band, "dyn_range", newRangeDb);
             if (! spectral) set (p, band, "dyn_on", 1.0f);
             set (p, band, "dyn_spectral", spectral ? 0.0f : 1.0f);
         }));
@@ -353,7 +361,7 @@ juce::PopupMenu bandMenu (StGuitarProcessor& p, int band, std::function<void()> 
     }
     m.addSeparator();
     if (type) m.addItem (juce::PopupMenu::Item ("Enter Value...").setAction (std::move (type)));
-    if (st::dsp::eq::hasGain (b.shape)) m.addItem (juce::PopupMenu::Item ("Invert Gain").setAction (chooser (p, band, "gain", -b.gain, "Invert gain")));
+    if (st::dsp::eq::hasGain (b.shape)) m.addItem (juce::PopupMenu::Item ("Invert Gain").setAction ([&p, band] { invertGain (p, band); }));
     m.addItem (juce::PopupMenu::Item ("Band On").setTicked (b.on).setAction ([&p, band] { toggle (p, band); }));
     m.addSubMenu ("Split", splitMenu (p, band));
     m.addSeparator();

@@ -17,9 +17,9 @@ namespace stg
 
     Gestures as ST EQ / ST AG: drag a handle (frequency and gain; Shift = fine, Alt = one axis), the wheel = Q (Cmd: gain,
     Alt: dynamic range; cuts step their slope), double-click on the display adds a band there, double-click a handle types its
-    values (Tab: the next one), Cmd-click a handle resets its gain, Alt-click turns it off or on, right-click a handle for its
-    menu; drag the small arrow for the dynamic range; a click beside everything lets go of the band; Delete removes the
-    chosen band, Escape (the window) leaves the sketch, then lets go of the band. The chosen band is ViewState's `eqBand`.
+    values (Tab: the next one), Cmd-click a handle resets its gain, Shift-Cmd-click inverts it, Alt-click turns it off or on,
+    right-click a handle for its menu; drag the small arrow for the dynamic range; a click beside everything lets go of the band;
+    Delete removes the chosen band, Escape (the window) leaves the sketch, then lets go of the band. The chosen band is ViewState's `eqBand`.
 
     Drawing: the frame, grid, scales and range box are one image (made once per size and range); each band's woven lines an
     image of its own (made again only when that band changes), the curve with its glow a row of small ones (only those where it

@@ -295,7 +295,8 @@ What the tests hold them to (`tests/PresetSoundTests.cpp`, `PresetTests.cpp`, `I
 - **EQ** (1F): the display framed like the mic panels; analyser of the output as lines under its edge; each band woven from thin
   lines, the chosen one lit; the curve glows; handles on it; the chosen band's panel floats over the display with the frequency
   along its arched top, Q / Gain / Depth as amp knobs, the shape and stereo menus, band switches and arrows. The ST EQ gestures. The wheel over a band turns Q (a cut's slope, one step; Shift = its Q),
-  with Cmd the gain, with Alt the dynamic range. The panel stays right of the pen and analyser buttons.
+  with Cmd the gain, with Alt the dynamic range. Shift + Cmd-click on a handle turns its gain over. Dynamics that are new to a band begin with a range
+  of -1 dB, and its arrow stays clear of the handle however small the range. The panel stays right of the pen and analyser buttons.
 - **Effects** (1G): the units on grey rails; drag a unit by its ears; double-click to turn it on or off; right-click to take it off; the rack
   keeps its size and scrolls up and down once more units are in it than fit (the three there are fit); the dashed place below adds a
   missing one from pictures like the board's, one in a row. The knobs stand in six columns, the same in every unit; the lesser ones stand two over each other (the pictures show an

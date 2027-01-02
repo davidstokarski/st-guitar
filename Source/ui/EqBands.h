@@ -41,8 +41,12 @@ namespace eqbands
     bool split (StGuitarProcessor&, int band, bool midSide);
     bool canSplit (const StGuitarProcessor&, int band);
     void toggle (StGuitarProcessor&, int band);
-    /** Dynamics on or off; a band without a range gets one (-6 dB). */
+    /** Where the dynamics of a band start: no hole in the sound. */
+    inline constexpr float newRangeDb = -1.0f;
+    /** Dynamics on or off; a band without a range gets newRangeDb. */
     void toggleDynamics (StGuitarProcessor&, int band);
+    /** What was boosted is cut, and the other way round. Nothing for a band without a gain. */
+    void invertGain (StGuitarProcessor&, int band);
 
     /** The height of a cut's handle (dB at its corner, which is its resonance), and back. */
     float cutDb (float q, int slope) noexcept;

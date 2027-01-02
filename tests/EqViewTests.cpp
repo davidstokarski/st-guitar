@@ -218,6 +218,22 @@ static test::Suite handles ("eq view: dragging a handle", []
     w.p->undoManager.undo();
     w.frames (2);
 
+    // Shift + Cmd-click: the gain turned over, one step; a cut has none
+    constexpr int over = juce::ModifierKeys::shiftModifier | juce::ModifierKeys::commandModifier;
+    const float g0 = w.band (b, "gain"), cutQ = w.band (0, "q");
+    w.p->apvts.copyState();
+    w.p->undoManager.clearUndoHistory();
+    st::testing::click (v, v.handle (b), over);
+    w.frames (2);
+    check (std::abs (g0) > 0.5f && near (w.band (b, "gain"), -g0, 0.01f) && w.ed->getViewState().eqBand() == b, "Shift + Cmd-click turns its gain over: " + juce::String (w.band (b, "gain")));
+    w.p->undoManager.undo();
+    w.frames (2);
+    check (near (w.band (b, "gain"), g0, 0.01f) && ! w.p->undoManager.canUndo(), "as one undo step");
+    w.p->undoManager.clearUndoHistory();
+    st::testing::click (v, v.handle (0), over);
+    check (near (w.band (0, "q"), cutQ, 0.001f) && ! w.p->undoManager.canUndo(), "on a cut it changes nothing");
+    w.frames (2);
+
     // Alt-click: off and on
     st::testing::click (v, v.handle (b), juce::ModifierKeys::altModifier);
     check (w.band (b, "on") < 0.5f, "Alt-click turns it off");
@@ -250,6 +266,22 @@ static test::Suite handles ("eq view: dragging a handle", []
     w.frames (5);
     st::testing::click (v, v.rangeMarker(), juce::ModifierKeys::commandModifier);
     check (near (w.band (3, "dyn_range"), 0.0f, 0.01f), "Cmd-click clears it");
+
+    // a small range is taken as easily: its arrow stands clear of the handle, wherever that is
+    v.setRange (24.0f);
+    for (float gain : { 0.0f, 20.0f, -20.0f })
+        for (float range : { -1.0f, 1.0f })
+        {
+            setBand (*w.p, 3, "gain", gain);
+            setBand (*w.p, 3, "dyn_range", range);
+            w.frames (30);
+            const auto at = v.rangeMarker();
+            const juce::String what = juce::String (range) + " dB of range at " + juce::String (gain) + " dB: ";
+            check (at.getDistanceFrom (v.handle (3)) > 17.0f && v.displayArea().contains (at), what + "the arrow is " + juce::String (at.getDistanceFrom (v.handle (3)), 1) + " px from the handle");
+            drag (v, at, at + juce::Point<float> (0.0f, v.yForDb (0.0f) - v.yForDb (2.0f)));
+            check (near (w.band (3, "dyn_range"), range - 2.0f, 0.1f) && near (w.band (3, "gain"), gain, 0.01f), what + "it can be dragged: " + juce::String (w.band (3, "dyn_range")));
+        }
+    v.setRange (12.0f);
 });
 
 //==============================================================================
@@ -415,6 +447,10 @@ static test::Suite panelControls ("eq view: the band's panel", []
     const bool dyn = w.p->readBand (3).isDynamic();
     st::testing::click (*panel.dynamics, panel.dynamics->getLocalBounds().toFloat().getCentre());
     check (w.p->readBand (3).isDynamic() != dyn, "the dynamics switch");
+    if (w.p->readBand (3).isDynamic()) st::testing::click (*panel.dynamics, panel.dynamics->getLocalBounds().toFloat().getCentre());
+    setBand (*w.p, 3, "dyn_range", 0.0f);
+    st::testing::click (*panel.dynamics, panel.dynamics->getLocalBounds().toFloat().getCentre());
+    check (near (w.band (3, "dyn_range"), eqbands::newRangeDb, 0.01f) && near (eqbands::newRangeDb, -1.0f, 0.0f), "dynamics that are new to a band begin with 1 dB: " + juce::String (w.band (3, "dyn_range")));
     st::testing::click (*panel.listen, panel.listen->getLocalBounds().toFloat().getCentre());
     check (w.p->getEngine().eq.soloBand.load() == 3, "listen: the band alone");
     st::testing::click (*panel.next, panel.next->getLocalBounds().toFloat().getCentre());
@@ -680,4 +716,13 @@ namespace
         setBand (p, 4, "place", (float) (int) Placement::side);
         p.uiState.setProperty ("eqAnalyser", 3, nullptr);
     });
+    void smallRange (StGuitarProcessor& p)
+    {
+        test::showView (p, View::eq);
+        asPictured (p);
+        p.uiState.setProperty ("eqRange", 24.0, nullptr);
+        setBand (p, 3, "dyn_range", eqbands::newRangeDb);
+    }
+    test::Shot small ("1F_eq_range_1dB", smallRange);
+    test::Shot small75 ("1F_eq_range_1dB_75", smallRange, {}, 0.75f);
 }
